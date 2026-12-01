@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Site blocked - Marquis</title>
+    <link rel="icon" type="image/png" href="img/46087a1c-4b4d-4a36-a268-1b57cb06908c.png">
+    <link rel="stylesheet" href="styles/bootstrap.min.css">
+    <link rel="stylesheet" href="styles/bootstrap-icons.css">
+    <link rel="stylesheet" href="styles/main.css">
+    <script src="scripts/theme_sync.js"></script>
+</head>
+<!-- Shown in place of a site on the Website Blocklist (background.js "WEBSITE BLOCKLIST"). Not Focus Mode's page. -->
+<body class="d-flex align-items-center justify-content-center min-vh-100 p-3">
+    <main class="card shadow-sm w-100" style="max-width: 440px;" id="blockedCard" hidden>
+        <div class="card-body p-4 text-center">
+            <i class="bi bi-slash-circle fs-1 text-danger" aria-hidden="true"></i>
+            <h1 class="h5 fw-bold mt-2 mb-2">This site is blocked</h1>
+            <p class="mb-1"><span class="font-monospace fw-semibold text-break" id="blockedHost">This site</span> is on your Website Blocklist in Marquis.</p>
+            <p class="small text-body-secondary mb-3" id="blockedScope"></p>
+            <div class="d-flex gap-2 justify-content-center flex-wrap">
+                <button type="button" class="btn btn-sm btn-primary" id="blockedBack">Go back</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="blockedUnblock">Unblock and open</button>
+            </div>
+            <p class="small text-danger mt-3 mb-0" id="blockedError" role="alert" hidden></p>
+        </div>
+    </main>
+    <script src="scripts/site_blocked.js"></script>
+</body>
+</html>

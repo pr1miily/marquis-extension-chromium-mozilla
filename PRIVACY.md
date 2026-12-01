@@ -1,6 +1,6 @@
 # Marquis of Meow'An: Privacy Policy
 
-_Effective: November 19, 2026._ This is the same policy shown inside the extension (popup footer → Privacy Policy).
+_Effective: December 1, 2026._ This is the same policy shown inside the extension (popup footer → Privacy Policy).
 
 ## 1. The Marquis's Vow of Discretion
 
@@ -15,6 +15,12 @@ storage (`chrome.storage.local`). Screenshots and screen recordings are kept in 
 this device (IndexedDB). Your theme, weather unit and license key are kept in `chrome.storage.sync`, so your
 browser's sync (Chrome Sync with a Google account, or Firefox Sync with a Mozilla account) copies them when sync
 for extensions or add-ons is on. Uninstalling the extension deletes its local data.
+
+Marquis Shield's settings, your own filters and your filter-list subscriptions are kept the same way. Shield's
+built-in filter lists ship inside the extension, and your browser applies them on this device: Shield does not
+send the pages you visit or what it blocks anywhere. Shield's statistics are counts kept on this device for 90
+days (by day, category, site name and blocked host name, never full page addresses); you can reset them. The
+Inspector's list of blocked requests for a tab lives only until that tab loads another page or the browser closes.
 
 ## 3. Third-Party Couriers
 
@@ -33,6 +39,9 @@ These services are contacted only when you use the tool named, except the networ
 - **Support**: the *ko-fi.com* page loads only when you open "A bowl of milk?".
 - **Network indicator**: while the popup is open it sends a small request to Cloudflare (*1.1.1.1*) every few
   seconds to measure your connection. No data of yours is included.
+- **Marquis Shield subscriptions**: only if you add a filter-list address yourself, Shield downloads that list
+  from the address you entered, when you add it and once a day. The request carries no cookies and no data of
+  yours; like any download, the site sees your IP address. Built-in lists are never downloaded.
 
 Tools that read a web page (SEO, QA, highlighter, Meet attendance) do that work inside your browser.
 After uninstalling, the browser opens a short feedback page.

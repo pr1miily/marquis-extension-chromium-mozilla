@@ -1,0 +1,12 @@
+# Downloaded lists and generated PoC output (rebuilt by the npm scripts)
+lists/
+rulesets/
+rulesets_opt/
+profiles/
+result_*.json
+ext/engine.js
+ext/engine.bin
+ext/manifest.json
+ext/rulesets/
+package-lock.json
+shots/

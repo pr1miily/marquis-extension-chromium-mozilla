@@ -61,7 +61,7 @@ function loadWorker() {
     });
     context.self = context;
     context.importScripts = (...files) => files.forEach(f => {
-        if (/notify_sources|focus_timer|url_list/.test(f)) vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), context, { filename: f });
+        if (/notify_sources|focus_timer|url_list|dnr_registry|shield|site_blocklist/.test(f)) vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), context, { filename: f });
     });
     vm.runInContext(fs.readFileSync(path.join(root, 'background.js'), 'utf8'), context, { filename: 'background.js' });
     return { ...env, context };

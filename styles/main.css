@@ -1616,3 +1616,286 @@ body,
     --bs-btn-active-color: var(--mq-on-warning, #0f172a); --bs-btn-active-bg: color-mix(in srgb, var(--mq-warning) 75%, #000); --bs-btn-active-border-color: transparent;
 }
 [data-marquis-theme="light"] .mq-field-warning { --mq-on-warning: #ffffff; } /* light theme warning is dark amber */
+
+/* ========================================== */
+/* MARQUIS SHIELD                             */
+/* ========================================== */
+/* Popup section (scripts/shield_popup.js) and the Shield page (shield.html, scripts/shield_page.js).
+   --shd-tone is the state colour: success while Shield protects, warning when it is down for a site, danger for a
+   site on the Website Blocklist, muted when Shield is off. It colours the state tile, the state text and the hero
+   tint only; borders stay neutral. */
+.shd-tone-on { --shd-tone: var(--mq-success); }
+.shd-tone-down { --shd-tone: var(--mq-warning); }
+.shd-tone-blocked { --shd-tone: var(--mq-danger); }
+.shd-tone-off, .shd-tone-none { --shd-tone: var(--mq-text-muted); }
+
+/* State tile: shield icon in the state colour. */
+.shd-badge {
+    --size: 2.75rem;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--size);
+    height: var(--size);
+    border-radius: var(--mq-radius-lg);
+    font-size: calc(var(--size) * 0.5);
+    color: color-mix(in srgb, var(--shd-tone) 80%, var(--mq-text));
+    background: color-mix(in srgb, var(--shd-tone) 20%, var(--mq-surface));
+}
+.shd-state { font-size: var(--mq-fs-sm); font-weight: 600; color: color-mix(in srgb, var(--shd-tone) 75%, var(--mq-text)); }
+
+/* Hero: state tile, site or title, state line, the main switch. */
+.shd-hero {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.875rem var(--mq-pad);
+    background: linear-gradient(135deg, color-mix(in srgb, var(--shd-tone) 14%, var(--mq-sunken)) 0%, var(--mq-sunken) 75%);
+}
+.shd-hero-text { flex: 1; min-width: 0; }
+.shd-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 1.0625rem;
+    font-weight: 700;
+    line-height: 1.3;
+    color: var(--mq-text);
+}
+
+/* Switch without a label box (the row or hero labels it). */
+.form-switch.shd-switch { flex: none; display: flex; min-height: 0; margin: 0; padding: 0; }
+.shd-switch .form-check-input { float: none; margin: 0; cursor: pointer; }
+.shd-switch-lg .form-check-input { width: 3rem; height: 1.625rem; }
+
+/* Blocked-on-this-page counter. */
+.shd-count {
+    display: flex;
+    align-items: center;
+    gap: 0.875rem;
+    padding: 0.75rem var(--mq-pad);
+    border-top: 1px solid var(--mq-divider);
+}
+.shd-count-value {
+    min-width: 2ch;
+    font-size: 2.25rem;
+    font-weight: 700;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    color: var(--mq-text);
+}
+.shd-count-text { flex: 1; min-width: 0; }
+.shd-count-label { font-size: var(--mq-fs-base); font-weight: 600; color: var(--mq-text); }
+.shd-count-meta { font-size: var(--mq-fs-xs); color: var(--mq-text-muted); }
+.shd-split { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.375rem; margin: 0; padding: 0; list-style: none; }
+.shd-split li {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 4.5rem;
+    padding: 0.25rem 0.5rem;
+    border-radius: var(--mq-radius);
+    background: var(--mq-surface-2);
+}
+.shd-split b { font-size: var(--mq-fs-base); font-variant-numeric: tabular-nums; color: var(--mq-text); }
+.shd-split span { font-size: var(--mq-fs-xs); color: var(--mq-text-muted); white-space: nowrap; }
+
+/* Setting row: icon, label (+ hint), control on the right. */
+.shd-row {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    min-height: 2.75rem;
+    padding: 0.375rem var(--mq-pad);
+    border-top: 1px solid var(--mq-divider);
+}
+.shd-row > .bi { flex: none; width: 1.25rem; font-size: 1rem; text-align: center; color: var(--mq-text-2); }
+.shd-row-text { flex: 1; min-width: 0; }
+.shd-row-label { display: block; margin: 0; font-size: var(--mq-fs-base); font-weight: 500; color: var(--mq-text); }
+.shd-row-hint { font-size: var(--mq-fs-xs); color: var(--mq-text-muted); }
+.shd-ctl { flex: none; width: 11.5rem; }
+.shd-mono { font-family: var(--bs-font-monospace); font-size: var(--mq-fs-sm); word-break: break-all; }
+
+/* Collapsible group of rows (<details class="shd-group">). */
+.shd-group > summary {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    min-height: 2.5rem;
+    padding: 0.375rem var(--mq-pad);
+    border-top: 1px solid var(--mq-divider);
+    list-style: none;
+    cursor: pointer;
+    font-size: var(--mq-fs-sm);
+    font-weight: 600;
+    color: var(--mq-text-2);
+}
+.shd-group > summary::-webkit-details-marker { display: none; }
+.shd-group > summary:hover { background: var(--mq-hover); color: var(--mq-text); }
+.shd-group > summary > .bi:first-child { width: 1.25rem; text-align: center; }
+.shd-group .shd-chev { margin-left: auto; transition: transform 120ms; }
+.shd-group[open] .shd-chev { transform: rotate(180deg); }
+
+/* Action bar, notice line, text links, footer hint. */
+.shd-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.625rem var(--mq-pad); border-top: 1px solid var(--mq-divider); }
+.shd-actions .btn .bi, .shd-panel .btn .bi { margin-right: 0.375rem; }
+.shd-note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem var(--mq-pad);
+    border-top: 1px solid var(--mq-divider);
+    font-size: var(--mq-fs-sm);
+    color: var(--mq-text);
+    background: color-mix(in srgb, var(--mq-info) 10%, transparent);
+}
+.shd-note > span { flex: 1; min-width: 12rem; }
+.shd-links { display: flex; flex-wrap: wrap; gap: 0.125rem; padding: 0.375rem calc(var(--mq-pad) - 0.5rem); border-top: 1px solid var(--mq-divider); }
+.shd-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.3125rem 0.5rem;
+    border: 0;
+    border-radius: var(--mq-radius);
+    background: none;
+    color: var(--mq-text-2);
+    font-size: var(--mq-fs-sm);
+    font-weight: 600;
+    text-decoration: none;
+}
+.shd-link:hover { background: var(--mq-hover); color: var(--mq-text); }
+.shd-hint { padding: 0 var(--mq-pad) 0.625rem; font-size: var(--mq-fs-xs); color: var(--mq-text-muted); }
+
+/* ---------- Shield page layout ---------- */
+.shd-page { display: grid; grid-template-columns: 15.5rem minmax(0, 1fr); min-height: 100vh; }
+.shd-side {
+    position: sticky;
+    top: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    height: 100vh;
+    padding: 1rem 0.75rem;
+    overflow-y: auto;
+    border-right: 1px solid var(--mq-border-subtle);
+    background: var(--mq-surface);
+}
+.shd-brand { display: flex; align-items: center; gap: 0.625rem; padding: 0 0.25rem; }
+.shd-brand .shd-badge { --size: 2.25rem; }
+.shd-brand-name { font-size: var(--mq-fs-base); font-weight: 700; line-height: 1.25; color: var(--mq-text); }
+.shd-side-switch {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    padding: 0.5rem 0.625rem;
+    border: 1px solid var(--mq-border-subtle);
+    border-radius: var(--mq-radius-lg);
+    background: var(--mq-sunken);
+}
+.shd-side-switch label { flex: 1; margin: 0; font-size: var(--mq-fs-sm); font-weight: 600; color: var(--mq-text); cursor: pointer; }
+.shd-nav { display: flex; flex-direction: column; gap: 0.125rem; }
+.shd-nav a {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    padding: 0.4375rem 0.625rem;
+    border-radius: var(--mq-radius);
+    color: var(--mq-text-2);
+    font-size: var(--mq-fs-base);
+    font-weight: 500;
+    text-decoration: none;
+    white-space: nowrap;
+}
+.shd-nav a .bi { width: 1.125rem; text-align: center; }
+.shd-nav a:hover { background: var(--mq-hover); color: var(--mq-text); }
+.shd-nav a.active { background: var(--mq-selected); color: var(--mq-text); font-weight: 600; }
+.shd-side-foot { margin-top: auto; padding: 0 0.25rem; font-size: var(--mq-fs-xs); color: var(--mq-text-muted); }
+.shd-main { min-width: 0; padding: 1.5rem 2rem 3rem; }
+.shd-main-inner { max-width: 66rem; margin: 0 auto; }
+.shd-head { margin-bottom: 1.25rem; }
+.shd-head h1 { margin: 0 0 0.25rem; font-size: 1.375rem; font-weight: 700; color: var(--mq-text); }
+.shd-head p { margin: 0; max-width: 48rem; font-size: var(--mq-fs-base); color: var(--mq-text-2); }
+@media (max-width: 900px) {
+    .shd-page { grid-template-columns: minmax(0, 1fr); }
+    .shd-side { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--mq-border-subtle); }
+    .shd-nav { flex-direction: row; overflow-x: auto; }
+    .shd-side-foot { display: none; }
+    .shd-main { padding: 1rem; }
+}
+
+/* Panel: a card with a title, a one-line purpose and optional actions; rows or a body below. */
+.shd-panel { margin-bottom: 1rem; overflow: hidden; }
+.shd-panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding: 0.75rem 1rem; }
+.shd-panel-head > div:first-child { flex: 1; min-width: 14rem; }
+.shd-panel-head h2 { margin: 0; font-size: 0.9375rem; font-weight: 700; color: var(--mq-text); }
+.shd-panel-head p { margin: 0.125rem 0 0; font-size: var(--mq-fs-sm); color: var(--mq-text-2); }
+.shd-panel-body { padding: 0.875rem 1rem; border-top: 1px solid var(--mq-divider); }
+.shd-panel .shd-row { padding-left: 1rem; padding-right: 1rem; }
+.shd-panel .shd-group > summary { padding-left: 1rem; padding-right: 1rem; }
+.shd-sub { margin: 0 0 0.5rem; font-size: var(--mq-fs-xs); font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--mq-text-muted); }
+.shd-empty {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.75rem 1rem;
+    border: 1px dashed var(--mq-border);
+    border-radius: var(--mq-radius-lg);
+    font-size: var(--mq-fs-sm);
+    color: var(--mq-text-muted);
+}
+
+/* Stat tiles. */
+.shd-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.75rem; margin-bottom: 1rem; }
+.shd-tile { padding: 0.75rem 1rem; border: 1px solid var(--mq-border-subtle); border-radius: var(--mq-radius-lg); background: var(--mq-sunken); }
+.shd-tile-label { display: flex; align-items: center; gap: 0.375rem; font-size: var(--mq-fs-sm); font-weight: 600; color: var(--mq-text-2); }
+.shd-tile-value { margin-top: 0.25rem; font-size: 1.75rem; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; color: var(--mq-text); }
+.shd-tile-sub { font-size: var(--mq-fs-xs); color: var(--mq-text-muted); }
+
+/* Daily column chart (one series: no legend; the panel title names it). Bars rise from the baseline,
+   rounded only at the data end; each bar's title is its tooltip. */
+.shd-chart { display: flex; align-items: flex-end; gap: 2px; height: 10rem; border-bottom: 1px solid var(--mq-border); }
+.shd-chart-col { flex: 1; min-width: 0; display: flex; align-items: flex-end; justify-content: center; height: 100%; border-radius: 4px 4px 0 0; }
+.shd-chart-col:hover { background: var(--mq-hover); }
+.shd-chart-bar { width: 100%; max-width: 2.75rem; min-height: 2px; border-radius: 4px 4px 0 0; background: var(--mq-accent); }
+.shd-chart-axis { display: flex; justify-content: space-between; margin-top: 0.25rem; font-size: var(--mq-fs-xs); color: var(--mq-text-muted); font-variant-numeric: tabular-nums; }
+
+/* Ranked list with a magnitude bar: label, bar, value. */
+.shd-rank { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(4rem, 1fr) auto; align-items: center; gap: 0.375rem 0.75rem; margin: 0; padding: 0; list-style: none; }
+.shd-rank > li { display: contents; }
+.shd-rank-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--mq-fs-sm); color: var(--mq-text); }
+.shd-rank-track { height: 0.5rem; border-radius: 4px; background: var(--mq-surface-2); }
+.shd-rank-bar { height: 100%; min-width: 2px; border-radius: 4px; background: var(--mq-accent); }
+.shd-rank-value { font-size: var(--mq-fs-sm); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; color: var(--mq-text); }
+
+/* Tables (Inspector, check results): sticky header, recessive rules. */
+.shd-table-wrap { max-height: 32rem; overflow: auto; border-top: 1px solid var(--mq-divider); }
+.shd-table { --bs-table-bg: transparent; margin: 0; font-size: var(--mq-fs-sm); }
+.shd-table thead th { position: sticky; top: 0; z-index: 1; background: var(--mq-surface-2); color: var(--mq-text-2); font-size: var(--mq-fs-xs); font-weight: 700; white-space: nowrap; }
+.shd-table td, .shd-table th { padding: 0.4375rem 1rem; vertical-align: middle; border-color: var(--mq-divider); }
+.shd-table tbody tr:hover > * { background: var(--mq-hover); }
+.shd-cell-url { max-width: 22rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--bs-font-monospace); font-size: var(--mq-fs-xs); }
+.shd-tag {
+    display: inline-block;
+    padding: 0.0625rem 0.4375rem;
+    border-radius: 999px;
+    background: var(--mq-surface-2);
+    font-size: var(--mq-fs-xs);
+    font-weight: 600;
+    color: var(--mq-text-2);
+    white-space: nowrap;
+}
+
+/* Inline add form above a list: field(s) and the primary button on one line. */
+.shd-form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.75rem 1rem; border-top: 1px solid var(--mq-divider); }
+.shd-form > .form-control { flex: 1 1 14rem; }
+.shd-form > .shd-ctl { width: 10.5rem; }
+.shd-form-error { flex-basis: 100%; font-size: var(--mq-fs-sm); color: var(--mq-danger); }
+.shd-form-error:empty { display: none; }
+.shd-brand > div { min-width: 0; }
+.shd-row-hint > summary { cursor: pointer; }
+/* The main area takes focus after navigation (for screen readers); it is not a control, so no ring. */
+#shieldMain:focus, #shieldMain:focus-visible { outline: none !important; }
+.shd-table .shd-row-hint { white-space: nowrap; }

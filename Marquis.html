@@ -87,6 +87,10 @@
 								<option value="homeSection" data-icon="bi bi-house-door-fill" data-color="var(--mq-accent)" selected>Home</option>
 								<option value="favoritesSection" data-icon="bi bi-star-fill" data-color="#eab308">My Favorites</option>
 
+								<optgroup label="Protection">
+									<option value="shieldSection" data-icon="bi bi-shield-check" data-color="#10b981">Marquis Shield</option>
+								</optgroup>
+
 								<optgroup label="Productivity">
 									<option value="kanbanSection" data-icon="bi bi-trello" data-color="#8b5cf6">Kanban Board</option>
 									<option value="workspaceSection" data-icon="bi bi-collection-fill" data-color="#94a3b8">Workspace Manager</option>
@@ -2823,6 +2827,19 @@
 				</template>
 
 				<!-- Focus Section -->
+				<template id="tmpl_shieldSection" class="d-none">
+					<div class="card bg-body-tertiary shadow-sm mb-2 border p-0 overflow-hidden">
+						<div class="card-header mq-section-header">
+							<h6 class="mb-0 fw-bold"><i class="bi bi-shield-check me-2" aria-hidden="true"></i>Marquis Shield</h6>
+							<button class="mq-icon-btn favorite-star" data-section="shieldSection" title="Add to favorites">
+								<i class="bi bi-star text-warning"></i>
+							</button>
+						</div>
+						<!-- Filled by scripts/shield_popup.js; the full page is shield.html. -->
+						<div class="card-body p-0" id="shieldPopup"></div>
+					</div>
+				</template>
+
 				<template id="tmpl_focusSection" class="d-none">
 					
 					<style>
@@ -3595,6 +3612,7 @@
 
                     <h6 class="fw-bold text-body mb-2 mt-3">2. Where Your Data Lives</h6>
                     <p>Workspaces, kanban boards, notes, tasks, favorites, palettes and settings are kept in your browser's extension storage (<code>chrome.storage.local</code>). Screenshots and screen recordings are kept in the extension's own database on this device (IndexedDB). Your theme, weather unit and license key are kept in <code>chrome.storage.sync</code>, so your browser's sync (Chrome Sync with a Google account, or Firefox Sync with a Mozilla account) copies them when sync for extensions or add-ons is on. Uninstalling the extension deletes its local data.</p>
+                    <p>Marquis Shield's settings, your own filters and your filter-list subscriptions are kept the same way. Shield's built-in filter lists ship inside the extension, and your browser applies them on this device: Shield does not send the pages you visit or what it blocks anywhere. Shield's statistics are counts kept on this device for 90 days (by day, category, site name and blocked host name, never full page addresses); you can reset them. The Inspector's list of blocked requests for a tab lives only until that tab loads another page or the browser closes.</p>
 
                     <h6 class="fw-bold text-body mb-2 mt-3">3. Third-Party Couriers</h6>
                     <p>These services are contacted only when you use the tool named, except the network indicator:</p>
@@ -3608,6 +3626,7 @@
                         <li><strong>Feedback</strong>: <em>web3forms.com</em> receives your message, your email if you give it, your browser's user agent and the extension version.</li>
                         <li><strong>Support</strong>: the <em>ko-fi.com</em> page loads only when you open "A bowl of milk?".</li>
                         <li><strong>Network indicator</strong>: while the popup is open it sends a small request to Cloudflare (<em>1.1.1.1</em>) every few seconds to measure your connection. No data of yours is included.</li>
+                        <li><strong>Marquis Shield subscriptions</strong>: only if you add a filter-list address yourself, Shield downloads that list from the address you entered, when you add it and once a day. The request carries no cookies and no data of yours; like any download, the site sees your IP address. Built-in lists are never downloaded.</li>
                     </ul>
                     <p>Tools that read a web page (SEO, QA, highlighter, Meet attendance) do that work inside your browser. After uninstalling, the browser opens a short feedback page.</p>
 

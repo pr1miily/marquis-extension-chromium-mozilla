@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Marquis Shield</title>
+    <link rel="icon" type="image/png" href="img/46087a1c-4b4d-4a36-a268-1b57cb06908c.png">
+    <link rel="stylesheet" href="styles/bootstrap.min.css">
+    <link rel="stylesheet" href="styles/bootstrap-icons.css">
+    <link rel="stylesheet" href="styles/main.css">
+    <script src="scripts/theme_sync.js"></script>
+</head>
+<body>
+    <!-- Layout and components: .shd-* in styles/main.css. Content: scripts/shield_page.js. -->
+    <div class="shd-page">
+        <aside class="shd-side">
+            <div class="shd-brand shd-tone-on" id="shieldBrand">
+                <span class="shd-badge"><i class="bi bi-shield-fill-check" id="brandIcon" aria-hidden="true"></i></span>
+                <div>
+                    <div class="shd-brand-name">Marquis Shield</div>
+                    <div class="shd-state" id="headerState"></div>
+                </div>
+            </div>
+            <div class="shd-side-switch">
+                <label for="globalSwitch">Shield on all sites</label>
+                <div class="form-switch shd-switch shd-switch-lg"><input class="form-check-input" type="checkbox" role="switch" id="globalSwitch"></div>
+            </div>
+            <nav class="shd-nav" id="shieldNav" aria-label="Shield sections"></nav>
+            <div class="shd-side-foot"><i class="bi bi-lock me-1" aria-hidden="true"></i>Settings and statistics stay on this device.</div>
+        </aside>
+        <main class="shd-main" id="shieldMain" tabindex="-1"></main>
+    </div>
+    <script src="scripts/bootstrap.bundle.min.js"></script>
+    <script src="scripts/mq_float.js"></script>
+    <script src="scripts/shield.js"></script>
+    <script src="scripts/site_blocklist.js"></script>
+    <script src="scripts/shield_stats.js"></script>
+    <script src="scripts/dnr_registry.js"></script>
+    <script src="scripts/shield_page.js"></script>
+</body>
+</html>

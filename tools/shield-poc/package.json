@@ -1,0 +1,19 @@
+{
+  "name": "marquis-shield-poc",
+  "private": true,
+  "description": "Stage 1 proof of concept for Marquis Shield. Not part of the extension build.",
+  "type": "module",
+  "scripts": {
+    "lists": "node fetch_lists.mjs lists",
+    "bench": "node --max-old-space-size=4096 engine_bench.mjs lists",
+    "convert": "node --max-old-space-size=8192 dnr_convert.mjs lists rulesets && node dnr_optimize.mjs rulesets rulesets_opt",
+    "ext": "node --max-old-space-size=4096 build_ext.mjs lists",
+    "mem": "node --expose-gc mem.mjs lists"
+  },
+  "devDependencies": {
+    "@adguard/dnr-converter": "2.1.1",
+    "@ghostery/adblocker": "2.20.3",
+    "esbuild": "0.28.2",
+    "puppeteer-core": "25.19.0"
+  }
+}

@@ -729,32 +729,18 @@ function _injectHighlight(issue) {
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-// Sites often refuse to be framed (X-Frame-Options / CSP frame-ancestors). Strip those
-// headers ONLY for frames inside this simulator tab, via a session rule keyed by tab id.
-// Replaces the old static rules.json rule, which stripped them for every iframe on every site.
-const simFramingReady = new Promise(resolve => chrome.tabs.getCurrent(resolve)).then(async (tab) => {
-    // Top-level only: simulator.html is web-accessible, so a site could frame it to gain the rule.
-    if (!tab || window.top !== window) return;
-    await chrome.declarativeNetRequest.updateSessionRules({
-        removeRuleIds: [tab.id],
-        addRules: [{
-            id: tab.id,
-            priority: 1,
-            action: {
-                type: 'modifyHeaders',
-                responseHeaders: [
-                    { header: 'X-Frame-Options', operation: 'remove' },
-                    { header: 'Content-Security-Policy', operation: 'remove' }
-                ]
-            },
-            condition: { tabIds: [tab.id], resourceTypes: ['sub_frame'] }
-        }]
-    });
-    // Drop the rule when this page goes away so the tab's next page gets normal protection.
-    window.addEventListener('pagehide', () => {
-        chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [tab.id] });
-    });
-}).catch(err => console.warn('[Simulator] Framing rule failed:', err));
+// Sites often refuse to be framed (X-Frame-Options / CSP frame-ancestors). The background worker strips those
+// headers ONLY for frames inside simulator tabs (background.js "DEVICE SIMULATOR FRAMING", DNR owner
+// "simulator"). Top-level only: simulator.html is web-accessible, so a site could frame it to gain the rule.
+const simFramingReady = (window.top === window
+    ? chrome.runtime.sendMessage({ action: 'simulatorFraming', on: true })
+        .then(res => { if (!res || !res.ok) throw new Error(res ? res.error : 'no answer'); })
+    : Promise.resolve()
+).catch(err => console.warn('[Simulator] Framing rule failed:', err));
+// Drop the rule when this page goes away so the tab's next page gets normal protection.
+if (window.top === window) window.addEventListener('pagehide', () => {
+    chrome.runtime.sendMessage({ action: 'simulatorFraming', on: false }).catch(() => {});
+});
 
 document.addEventListener('DOMContentLoaded', () => {
     if (!document.getElementById('simGoBtn')) return;

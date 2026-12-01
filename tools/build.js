@@ -14,7 +14,7 @@ const zlib = require('zlib');
 
 const ROOT = path.resolve(__dirname, '..');
 const DIST = path.join(ROOT, 'dist');
-const SHARED_DIRS = ['scripts', 'styles', 'img'];
+const SHARED_DIRS = ['scripts', 'styles', 'img', 'shield'];
 const SHARED_ROOT_FILE = /^(.+\.(html|js)|THIRD_PARTY_NOTICES\.md|PRIVACY\.md)$/;
 
 function walk(rel) {
@@ -48,6 +48,9 @@ function targetFiles(target, version) {
         const unlisted = imported.filter(s => !manifest.background.scripts.includes(s));
         if (unlisted.length) throw new Error(`Add to background.scripts in platform/firefox/manifest.json: ${unlisted.join(', ')}`);
     }
+    // Shield's static rulesets come from tools/shield (npm run lists); a missing file would fail at install.
+    const rulesets = (manifest.declarative_net_request?.rule_resources || []).filter(r => !files.has(r.path));
+    if (rulesets.length) throw new Error(`Missing DNR ruleset files (run tools/shield "npm run lists"): ${rulesets.map(r => r.path).join(', ')}`);
     files.set('manifest.json', Buffer.from(JSON.stringify(manifest, null, 2) + '\n'));
     return files;
 }

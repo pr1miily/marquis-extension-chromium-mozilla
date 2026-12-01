@@ -611,9 +611,11 @@ chrome.runtime.onInstalled.addListener(() => {
 //     request never reaches the site (the old tabs.onUpdated redirect let the page start loading);
 //   - ends sessions: an alarm at the end time clears focusState and shows one notification.
 // Rules and alarm are rebuilt from storage, so a restarted browser or worker resumes correctly.
-importScripts('/scripts/focus_timer.js');
+// The rules belong to the "focus" owner of MarquisDnr (ids 7000-7999, the top priority band), so Shield's
+// allow rules can never reopen a site Focus blocks.
+importScripts('/scripts/dnr_registry.js', '/scripts/focus_timer.js');
 
-const FOCUS_RULE_IDS = { first: 7000, last: 7999 }; // dynamic rule ids owned by the focus blocker
+const FOCUS_MAX_RULES = MarquisDnr.OWNERS.focus.last - MarquisDnr.OWNERS.focus.first + 1;
 const FOCUS_ALARM = 'focusTimerEnd';
 
 // Serialized: overlapping syncs could add the same rule ids twice.
@@ -631,10 +633,7 @@ async function syncFocusNow() {
         return;
     }
     const blocking = !!(state && state.isRunning && state.mode === 'focus');
-    const addRules = blocking ? await focusRules(focusBlockedSites || FocusTimer.DEFAULT_SITES) : [];
-    const removeRuleIds = (await chrome.declarativeNetRequest.getDynamicRules())
-        .map(r => r.id).filter(id => id >= FOCUS_RULE_IDS.first && id <= FOCUS_RULE_IDS.last);
-    await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds, addRules });
+    await MarquisDnr.replace('focus', blocking ? await focusRules(focusBlockedSites || FocusTimer.DEFAULT_SITES) : []);
     if (state && state.isRunning) await chrome.alarms.create(FOCUS_ALARM, { when: FocusTimer.endsAt(state) });
     else await chrome.alarms.clear(FOCUS_ALARM);
 }
@@ -643,12 +642,10 @@ async function focusRules(sites) {
     const rules = [];
     for (const site of sites) {
         const regex = FocusTimer.siteRegex(site);
-        if (!regex || FOCUS_RULE_IDS.first + rules.length > FOCUS_RULE_IDS.last) continue;
+        if (!regex || rules.length >= FOCUS_MAX_RULES) continue;
         const { isSupported } = await chrome.declarativeNetRequest.isRegexSupported({ regex });
         if (!isSupported) continue;
         rules.push({
-            id: FOCUS_RULE_IDS.first + rules.length,
-            priority: 1,
             action: { type: 'redirect', redirect: { extensionPath: '/blocked.html' } },
             condition: { regexFilter: regex, resourceTypes: ['main_frame'] }
         });
@@ -672,6 +669,574 @@ chrome.runtime.onStartup.addListener(() => syncFocus());
 // than at the alarm (alarms may fire a little late).
 chrome.runtime.onMessage.addListener((request) => {
     if (request.action === 'focusCheck') syncFocus();
+});
+
+
+// ==========================================
+// DEVICE SIMULATOR FRAMING
+// ==========================================
+// simulator.html frames other sites, which often refuse it (X-Frame-Options / CSP frame-ancestors). While
+// simulator tabs are open, one session rule (MarquisDnr owner "simulator") strips those headers for
+// sub-frames of those tabs only. The tab list is kept in storage.session simulatorTabs.
+//   simulator page -> SW { action: 'simulatorFraming', on } <- { ok: true } | { ok: false, error }
+const SIMULATOR_URL = chrome.runtime.getURL('simulator.html');
+let simulatorChain = Promise.resolve();
+
+function setSimulatorTab(tabId, on) {
+    const run = simulatorChain.then(async () => {
+        const { simulatorTabs: list = [] } = await chrome.storage.session.get('simulatorTabs');
+        if (on === list.includes(tabId)) return;
+        const tabs = on ? [...list, tabId] : list.filter(id => id !== tabId);
+        await chrome.storage.session.set({ simulatorTabs: tabs });
+        await MarquisDnr.replace('simulator', tabs.length ? [{
+            action: {
+                type: 'modifyHeaders',
+                responseHeaders: [
+                    { header: 'X-Frame-Options', operation: 'remove' },
+                    { header: 'Content-Security-Policy', operation: 'remove' }
+                ]
+            },
+            condition: { tabIds: tabs, resourceTypes: ['sub_frame'] }
+        }] : []);
+    });
+    simulatorChain = run.catch(err => console.warn('Simulator framing rule failed:', err));
+    return run;
+}
+
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (request.action !== 'simulatorFraming') return false;
+    // Only the simulator page itself, top level in a tab: it is web-accessible, so a site could frame it.
+    if (!sender.tab || sender.frameId !== 0 || !String(sender.url).startsWith(SIMULATOR_URL)) {
+        sendResponse({ ok: false, error: 'Not the simulator page' });
+        return false;
+    }
+    setSimulatorTab(sender.tab.id, !!request.on)
+        .then(() => sendResponse({ ok: true }), err => sendResponse({ ok: false, error: err.message }));
+    return true;
+});
+// The page also says "off" on pagehide; these cover a closed tab or a lost message.
+chrome.tabs.onRemoved.addListener((tabId) => { setSimulatorTab(tabId, false).catch(() => {}); });
+chrome.webNavigation.onCommitted.addListener(({ tabId, frameId, url }) => {
+    if (frameId === 0 && !url.startsWith(SIMULATOR_URL)) setSimulatorTab(tabId, false).catch(() => {});
+});
+
+
+// ==========================================
+// MARQUIS SHIELD
+// ==========================================
+// Applies local shieldConfig (scripts/shield.js) to the browser whenever it changes: Shield's static rulesets
+// (ids "shield_*", only those) and its per-site exception rules (MarquisDnr owner "shieldSites"). Other
+// owners' rules are never touched, and Shield's exceptions sit below the Focus band, so turning Shield off or
+// allowing a site never unblocks a site that Focus or the Website Blocklist blocks.
+// Cosmetic filtering follows the same enabled lists: content scripts registered here (ids "shield_*") run at
+// document_start on http(s) pages except switched-off sites. scripts/shield_content.js asks for hiding CSS
+// ({ action: 'shieldCosmetics' }), which this worker inserts with the user origin; each list's
+// shield/scriptlets/<id>.js runs in the page's world on the sites that list names.
+// Custom filters and subscriptions (scripts/shield_custom.js) become MarquisDnr owner "shieldCustom" rules plus
+// cosmetic rules merged into the engine; every line's outcome goes to storage.session shieldCustomReport.
+// Outcome, for Shield's pages: storage.session shieldStatus
+//   { appliedAt, enabledRulesets: [id], skippedRulesets: [id] (no room in this browser), siteRules, scripts,
+//     customRules, error? }
+importScripts('/scripts/shield.js', '/scripts/shield_engine.js', '/scripts/shield_custom.js');
+const SHIELD_SUBSCRIPTION_ALARM = 'shieldSubscriptions';
+const SHIELD_SITE_ALARM = 'shieldSiteExpiry'; // next temporary Allowlist entry ends
+chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name === SHIELD_SITE_ALARM) syncShield(); });
+const SHIELD_SUBSCRIPTION_MAX = 5 * 1024 * 1024;
+let shieldChain = Promise.resolve();
+let shieldConfigLoad = null;  // cached config for the cosmetic requests (many per page)
+let shieldEngineLoad = null;  // merged cosmetic engine of the enabled lists
+
+function syncShield() {
+    shieldChain = shieldChain.then(syncShieldNow).catch(err => {
+        console.warn('Shield sync failed:', err);
+        return chrome.storage.session.set({ shieldStatus: { appliedAt: Date.now(), error: err.message } });
+    });
+    return shieldChain;
+}
+
+async function syncShieldNow() {
+    const config = await ShieldCore.load();
+    // Temporary site entries that ended: remove them; that storage change runs this sync again.
+    const now = Date.now();
+    const expired = Object.keys(config.sites).filter(h => config.sites[h].until && config.sites[h].until <= now);
+    if (expired.length) {
+        for (const h of expired) ShieldCore.endTemporary(config.sites[h]);
+        await ShieldCore.update({ sites: config.sites });
+        return;
+    }
+    const next = ShieldCore.nextExpiry(config, now);
+    if (next < Infinity) await chrome.alarms.create(SHIELD_SITE_ALARM, { when: next });
+    else await chrome.alarms.clear(SHIELD_SITE_ALARM);
+    const dnr = chrome.declarativeNetRequest;
+    const enabled = await dnr.getEnabledRulesets();
+    const ours = enabled.filter(id => id.startsWith('shield_'));
+    const lists = await ShieldCore.catalog();
+    const sizeOf = (ids) => lists.filter(r => ids.includes(r.id)).reduce((n, r) => n + r.rules, 0);
+    const room = {
+        rules: (await dnr.getAvailableStaticRuleCount()) + sizeOf(ours),
+        rulesets: MarquisDnr.limits().enabledRulesets - (enabled.length - ours.length),
+    };
+    const { enable, skipped } = ShieldCore.rulesetsFor(config, lists, room);
+    const disableRulesetIds = ours.filter(id => !enable.includes(id));
+    const enableRulesetIds = enable.filter(id => !ours.includes(id));
+    if (disableRulesetIds.length || enableRulesetIds.length) await dnr.updateEnabledRulesets({ disableRulesetIds, enableRulesetIds });
+    const siteRules = ShieldCore.siteRules(config);
+    await MarquisDnr.replace('shieldSites', siteRules);
+    const customRules = await syncShieldCustom(config, MarquisDnr.limits().shieldDynamic - siteRules.length);
+    const scripts = await syncShieldScripts(config, lists.filter(l => enable.includes(l.id)));
+    await chrome.storage.session.set({ shieldStatus: {
+        appliedAt: Date.now(), enabledRulesets: enable, skippedRulesets: skipped, siteRules: siteRules.length, scripts, customRules } });
+    shieldEngineLoad = null; // next cosmetic request loads the engine for the lists just enabled
+}
+
+async function shieldCustomSources() {
+    const { shieldCustomRules = '', shieldSubscriptions = [] } = await chrome.storage.local.get(['shieldCustomRules', 'shieldSubscriptions']);
+    return [{ source: 'custom', text: shieldCustomRules },
+        ...shieldSubscriptions.filter(s => s.enabled && s.text).map(s => ({ source: s.url, text: s.text }))];
+}
+
+// Custom network rules -> owner "shieldCustom" (none while Shield is off). Returns how many were installed.
+async function syncShieldCustom(config, room) {
+    if (!config.enabled) {
+        await MarquisDnr.replace('shieldCustom', []);
+        return 0;
+    }
+    const { network, report } = ShieldCustom.compile(await shieldCustomSources(), room);
+    const kept = [];
+    let r = 0;
+    for (const entry of report) {
+        if (entry.status !== 'network') continue;
+        const rule = network[r++];
+        // Chrome and Firefox use RE2 and refuse some regex features; check before installing.
+        if (rule.condition.regexFilter) {
+            const { isSupported, reason } = await chrome.declarativeNetRequest.isRegexSupported({ regex: rule.condition.regexFilter, isCaseSensitive: !!rule.condition.isUrlFilterCaseSensitive });
+            if (!isSupported) { Object.assign(entry, { status: 'unsupported', reason: `regex not supported by this browser (${reason})` }); continue; }
+        }
+        kept.push(rule);
+    }
+    try { await MarquisDnr.replace('shieldCustom', kept); }
+    catch (err) { report.unshift({ source: 'custom', line: 0, text: '', status: 'invalid', reason: `The browser refused the custom rules: ${err.message}` }); }
+    await chrome.storage.session.set({ shieldCustomReport: report });
+    return kept.length;
+}
+
+// Downloads enabled subscriptions that have no text yet, or all of them when `all` (daily alarm).
+// Data only: the text is parsed by the filter engine, never run. A failed download keeps the previous text.
+async function refreshShieldSubscriptions(all) {
+    const { shieldSubscriptions: subs = [] } = await chrome.storage.local.get('shieldSubscriptions');
+    let changed = false;
+    for (const sub of subs) {
+        // Without `all`, only new entries: a failed one is retried by the daily alarm, not on its own storage write.
+        if (!sub.enabled || (!all && (sub.text || sub.checkedAt))) continue;
+        try {
+            if (!/^https:\/\//.test(sub.url)) throw new Error('only https:// subscriptions are downloaded');
+            const res = await fetch(sub.url, { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-cache' });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            if (/text\/html/i.test(res.headers.get('content-type') || '')) throw new Error('the server sent a web page, not a filter list');
+            const text = await res.text();
+            if (text.length > SHIELD_SUBSCRIPTION_MAX) throw new Error('larger than 5 MB');
+            if (/^\s*</.test(text) || !text.split('\n').some(l => l.trim() && !/^\s*[![]/.test(l))) throw new Error('no filters found');
+            const title = (text.split('\n', 40).find(l => /^!\s*Title:/i.test(l)) || '').replace(/^!\s*Title:\s*/i, '').trim().slice(0, 120);
+            Object.assign(sub, { text, title: title || sub.title, fetchedAt: Date.now(), error: null });
+        } catch (err) {
+            Object.assign(sub, { error: err.message, checkedAt: Date.now() });
+        }
+        changed = true;
+    }
+    if (changed) await chrome.storage.local.set({ shieldSubscriptions: subs });
+}
+chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name === SHIELD_SUBSCRIPTION_ALARM) refreshShieldSubscriptions(true); });
+chrome.runtime.onInstalled.addListener(() => chrome.alarms.create(SHIELD_SUBSCRIPTION_ALARM, { periodInMinutes: 24 * 60 }));
+
+// Brings Shield's registered content scripts (only ids "shield_*") to what config and lists need. Scripts that
+// stay are updated in place, so pages loading during a settings change are never left without them.
+// Returns how many are registered.
+async function syncShieldScripts(config, lists) {
+    const ours = (await chrome.scripting.getRegisteredContentScripts()).map(s => s.id).filter(id => id.startsWith('shield_'));
+    // Allowlisted sites, and sites whose profile turns hiding / scriptlets off, are excluded.
+    const opts = (key) => ({ runAt: 'document_start', allFrames: true, excludeMatches: ShieldCore.excludePatterns(config, key) });
+    const want = [];
+    if (config.enabled) {
+        want.push({ id: 'shield_cosmetics', js: ['scripts/shield_content.js'], matches: ['http://*/*', 'https://*/*'], ...opts('cosmetic') });
+        for (const l of lists) {
+            if (l.scriptlets && l.scriptlets.file) want.push({ id: `shield_js_${l.id}`, js: [l.scriptlets.file], world: 'MAIN',
+                matches: l.scriptlets.hosts.map(h => ShieldCore.hostPattern(h)), ...opts('scriptlets') });
+        }
+        if (config.video.enabled) want.push({ id: 'shield_video', js: ['scripts/shield_video.js'], matches: ['http://*/*', 'https://*/*'], ...opts('video') });
+    }
+    const drop = ours.filter(id => !want.some(s => s.id === id));
+    const keep = want.filter(s => ours.includes(s.id));
+    const add = want.filter(s => !ours.includes(s.id));
+    if (drop.length) await chrome.scripting.unregisterContentScripts({ ids: drop });
+    if (keep.length) await chrome.scripting.updateContentScripts(keep);
+    if (add.length) await chrome.scripting.registerContentScripts(add);
+    return want.length;
+}
+
+// kind 'lists': the enabled lists; 'aggressive': the Aggressive set, for sites whose profile asks for it.
+function shieldEngine(kind = 'lists') {
+    shieldEngineLoad ||= {};
+    shieldEngineLoad[kind] ||= (async () => {
+        const presets = await (await fetch(chrome.runtime.getURL('shield/cosmetic/presets.json'))).json();
+        const { shieldStatus } = await chrome.storage.session.get('shieldStatus');
+        const withCosmetics = (await ShieldCore.catalog()).filter(l => l.cosmetic).map(l => l.id);
+        const ids = (kind === 'aggressive' ? presets.aggressive : (shieldStatus && shieldStatus.enabledRulesets) || [])
+            .filter(id => withCosmetics.includes(id));
+        const bin = async (name) => ShieldEngine.FiltersEngine.deserialize(new Uint8Array(
+            await (await fetch(chrome.runtime.getURL(`shield/cosmetic/${name}.bin`))).arrayBuffer()));
+        // Standard / Aggressive come pre-merged by tools/shield; other sets (Custom, Aggressive cut to fit) merge here.
+        const preset = Object.keys(presets).find(m => presets[m].length === ids.length && presets[m].every(id => ids.includes(id)));
+        const engines = preset ? [await bin(`preset_${preset}`)] : await Promise.all(ids.map(bin));
+        // Custom cosmetic rules must be in the same engine: their exceptions (#@#, $generichide) act on list rules.
+        // shortcut: this merge costs ~0.2 s per worker start for users with custom rules; cache the merged engine if that shows.
+        const { cosmetic } = ShieldCustom.compile(await shieldCustomSources(), 0);
+        if (cosmetic) engines.push(ShieldEngine.FiltersEngine.parse(cosmetic, { loadCosmeticFilters: true, loadNetworkFilters: true, loadExtendedSelectors: true }));
+        return engines.length > 1 ? ShieldEngine.FiltersEngine.merge(engines) : engines[0] || null;
+    })().catch(err => { if (shieldEngineLoad) delete shieldEngineLoad[kind]; throw err; });
+    return shieldEngineLoad[kind];
+}
+
+// content script -> SW { action: 'shieldCosmetics', start?, classes?, ids?, hrefs? } <- { extended } | {} | null
+//   start: hiding rules for this host plus the generic base rules; later: generic rules for new classes/ids/links.
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (request.action !== 'shieldCosmetics' || !sender.tab || !/^https?:/.test(sender.url || '')) return false;
+    shieldCosmetics(request, sender).then(sendResponse, (err) => { console.warn('Shield cosmetics failed:', err); sendResponse(null); });
+    return true;
+});
+
+async function shieldCosmetics(request, sender) {
+    const config = await (shieldConfigLoad ||= ShieldCore.load());
+    const hostname = ShieldCore.hostOf(sender.url);
+    if (!config.enabled || !hostname || ShieldCore.siteOff(config, hostname)) return null;
+    const profile = ShieldCore.siteProfile(config, hostname);
+    if (profile && profile.cosmetic === false) return null;
+    const engine = await shieldEngine(profile && profile.level === 'aggressive' ? 'aggressive' : 'lists');
+    if (!engine) return null;
+    const start = !!request.start;
+    const list = (v) => Array.isArray(v) ? v.filter(s => typeof s === 'string').slice(0, 5000) : [];
+    const { styles, extended } = engine.getCosmeticsFilters({
+        url: sender.url, hostname, domain: ShieldEngine.getDomain(hostname) || hostname,
+        classes: list(request.classes), ids: list(request.ids), hrefs: list(request.hrefs),
+        getBaseRules: start, getRulesFromHostname: start, getExtendedRules: start, getRulesFromDOM: !start, getInjectionRules: false,
+    });
+    if (styles) await chrome.scripting.insertCSS({ target: { tabId: sender.tab.id, frameIds: [sender.frameId] }, css: styles, origin: 'USER' });
+    return start ? { extended } : {};
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local') return;
+    if (changes.shieldConfig) shieldConfigLoad = null;
+    if (changes.shieldSubscriptions) refreshShieldSubscriptions(false);
+    if (changes.shieldConfig || changes.shieldCustomRules || changes.shieldSubscriptions) syncShield();
+});
+chrome.runtime.onStartup.addListener(() => syncShield());
+chrome.runtime.onInstalled.addListener(() => syncShield());
+
+// Video guard reports (scripts/shield_video.js) -> storage.session shieldVideoActivity, newest first, at most 200:
+//   { at, host, player, kind, outcome, seconds?, detail? }. The host comes from the sender, never from the page.
+const VIDEO_KINDS = ['ad', 'overlay', 'error', 'anti-adblock'];
+const VIDEO_OUTCOMES = ['skipped', 'unsuccessful', 'hidden', 'not-removable', 'detected'];
+let videoChain = Promise.resolve();
+chrome.runtime.onMessage.addListener((request, sender) => {
+    if (request.action !== 'shieldVideoEvent' || !sender.tab) return;
+    const host = ShieldCore.hostOf(sender.url || '');
+    if (!host || !VIDEO_KINDS.includes(request.kind) || !VIDEO_OUTCOMES.includes(request.outcome)) return;
+    const entry = { at: Date.now(), host, player: String(request.player || 'html5').slice(0, 20), kind: request.kind, outcome: request.outcome };
+    if (Number.isFinite(request.seconds)) entry.seconds = Math.max(0, Math.min(86400, Math.round(request.seconds)));
+    if (request.detail) entry.detail = String(request.detail).slice(0, 80);
+    videoChain = videoChain.then(async () => {
+        const { shieldVideoActivity: list = [] } = await chrome.storage.session.get('shieldVideoActivity');
+        await chrome.storage.session.set({ shieldVideoActivity: [entry, ...list].slice(0, 200) });
+    }).catch(err => console.warn('Video activity not saved:', err));
+    if (request.kind === 'ad' || request.kind === 'overlay') queueShieldStat({ at: entry.at, video: request.outcome });
+});
+
+
+// ==========================================
+// SHIELD INSPECTOR AND STATISTICS
+// ==========================================
+// Observes requests that did not load (webRequest.onErrorOccurred: observation only, it never blocks anything)
+// and attributes each to Shield:
+//   exact         the browser named the matching rule. Needs the optional permission declarativeNetRequestFeedback
+//                 (asked from the Inspector). Chrome: getMatchedRules when the Inspector asks; Firefox:
+//                 testMatchOutcome for each request.
+//   likely        a Shield list that is on blocks this host outright (shield/hostindex.json)
+//   unattributed  Chrome says an extension blocked it (net::ERR_BLOCKED_BY_CLIENT) but no Shield list names the
+//                 host: another extension, or a Shield rule that is not host-only. Firefox reports NS_ERROR_ABORT
+//                 for other aborts too, so there only attributed requests count.
+// Not counted: Shield off, sites on the Allowlist, Website Blocklist blocks (that is access control, not Shield).
+// Inspector log per tab, cleared when the tab loads a new page: storage.session shieldInspect_<tabId>, newest first,
+//   at most 200: [{ at, t, url, host, type, site, thirdParty, listId, category, basis, rule? }]. Full addresses stay
+//   in session storage (gone when the browser closes); statistics keep hostnames only (scripts/shield_stats.js).
+//   Shield page -> SW { action: 'shieldInspect', tabId } <- { events, exact: boolean }
+importScripts('/scripts/shield_stats.js');
+const SHIELD_INSPECT_MAX = 200;
+const FEEDBACK = { permissions: ['declarativeNetRequestFeedback'] };
+let hostIndexLoad = null;
+const inspectQueue = new Map(); // tabId -> new events, saved by flushShieldEvents
+let statQueue = [];
+let shieldFlushTimer = 0;
+let shieldFlushChain = Promise.resolve();
+
+function hostIndex() {
+    hostIndexLoad ||= fetch(chrome.runtime.getURL('shield/hostindex.json')).then(r => r.json())
+        .catch(err => { hostIndexLoad = null; throw err; });
+    return hostIndexLoad;
+}
+
+// The first list that is on and blocks host (or a parent domain) outright.
+async function likelyList(host, enabled) {
+    const index = await hostIndex();
+    const labels = host.split('.');
+    for (let i = 0; i < labels.length - 1; i++) {
+        const hit = index.hosts[labels.slice(i).join('.')];
+        const id = hit && hit.map(n => index.lists[n]).find(l => enabled.includes(l));
+        if (id) return id;
+    }
+    return null;
+}
+
+// Rule the browser says matched (Firefox, with the feedback permission). { listId } | null
+async function exactRule(d) {
+    const dnr = chrome.declarativeNetRequest;
+    if (typeof dnr.testMatchOutcome !== 'function' || !(await chrome.permissions.contains(FEEDBACK))) return null;
+    try {
+        const { matchedRules = [] } = await dnr.testMatchOutcome({ url: d.url, type: d.type, tabId: d.tabId,
+            initiator: d.originUrl || d.documentUrl || d.initiator, method: (d.method || 'get').toLowerCase() });
+        return shieldRuleOwner(matchedRules.find(m => m.rulesetId.startsWith('shield_') || shieldRuleOwner(m)));
+    } catch { return null; }
+}
+
+// Shield list for a matched DNR rule: a static Shield ruleset, or 'custom' for the user's rules.
+function shieldRuleOwner(m) {
+    if (!m) return null;
+    if (m.rulesetId.startsWith('shield_')) return { listId: m.rulesetId };
+    const o = MarquisDnr.OWNERS.shieldCustom;
+    return m.rulesetId === '_dynamic' && m.ruleId >= o.first && m.ruleId <= o.last ? { listId: 'custom' } : null;
+}
+
+chrome.webRequest.onErrorOccurred.addListener((d) => {
+    if (d.tabId < 0 || d.type === 'main_frame') return;
+    const chromeBlock = /ERR_BLOCKED_BY_CLIENT/.test(d.error);
+    if (!chromeBlock && d.error !== 'NS_ERROR_ABORT') return;
+    recordShieldBlock(d, chromeBlock).catch(err => console.warn('Shield inspector:', err));
+}, { urls: ['http://*/*', 'https://*/*'] });
+
+async function recordShieldBlock(d, chromeBlock) {
+    const host = ShieldCore.hostOf(d.url);
+    if (!host) return;
+    const config = await (shieldConfigLoad ||= ShieldCore.load());
+    if (!config.enabled) return;
+    const site = ShieldCore.hostOf(d.initiator || d.documentUrl || d.originUrl || '');
+    if (site && ShieldCore.siteOff(config, site)) return;
+    blocklistCache ||= await SiteBlocklist.load();
+    if (SiteBlocklist.match(blocklistCache, host)) return;
+    const { shieldStatus } = await chrome.storage.session.get('shieldStatus');
+    const enabled = (shieldStatus && shieldStatus.enabledRulesets) || [];
+    const exact = chromeBlock ? null : await exactRule(d);
+    const listId = exact ? exact.listId : await likelyList(host, enabled);
+    if (!listId && !chromeBlock) return; // Firefox: an abort Shield cannot account for
+    const list = listId && (await ShieldCore.catalog()).find(l => l.id === listId);
+    const event = {
+        at: Date.now(), t: d.timeStamp, url: d.url.slice(0, 500), host, type: d.type, site,
+        thirdParty: site ? (ShieldEngine.getDomain(site) || site) !== (ShieldEngine.getDomain(host) || host) : null,
+        listId, category: listId === 'custom' ? 'custom' : list ? list.category : null,
+        basis: exact ? 'exact' : listId ? 'likely' : 'unattributed',
+    };
+    if (!inspectQueue.has(d.tabId)) inspectQueue.set(d.tabId, []);
+    inspectQueue.get(d.tabId).push(event);
+    queueShieldStat({ at: event.at, category: event.category, basis: event.basis, listId, site, domain: host });
+}
+
+function queueShieldStat(e) {
+    statQueue.push(e);
+    shieldFlushTimer ||= setTimeout(flushShieldEvents, 1000);
+}
+
+// Writes the queued Inspector events and statistics (once a second at most, one write at a time).
+function flushShieldEvents() {
+    shieldFlushTimer = 0;
+    const tabs = [...inspectQueue];
+    inspectQueue.clear();
+    const stats = statQueue;
+    statQueue = [];
+    shieldFlushChain = shieldFlushChain.then(async () => {
+        for (const [tabId, events] of tabs) {
+            const key = `shieldInspect_${tabId}`;
+            const { [key]: list = [] } = await chrome.storage.session.get(key);
+            await chrome.storage.session.set({ [key]: [...events.reverse(), ...list].slice(0, SHIELD_INSPECT_MAX) });
+        }
+        if (!stats.length) return;
+        const s = await ShieldStats.load();
+        for (const e of stats) {
+            if (e.video) ShieldStats.addVideo(s, e.at, e.video);
+            else ShieldStats.addBlock(s, e);
+        }
+        await chrome.storage.local.set({ shieldStats: ShieldStats.trim(s) });
+    }).catch(err => console.warn('Shield statistics not saved:', err));
+    return shieldFlushChain;
+}
+
+// A new page in the tab starts a new Inspector log.
+chrome.webNavigation.onCommitted.addListener(({ tabId, frameId }) => {
+    if (frameId !== 0) return;
+    inspectQueue.delete(tabId);
+    chrome.storage.session.remove(`shieldInspect_${tabId}`).catch(() => {});
+});
+chrome.tabs.onRemoved.addListener((tabId) => {
+    inspectQueue.delete(tabId);
+    chrome.storage.session.remove(`shieldInspect_${tabId}`).catch(() => {});
+});
+
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (request.action !== 'shieldInspect') return false;
+    if (!String(sender.url || '').startsWith(chrome.runtime.getURL(''))) { sendResponse(null); return false; }
+    shieldInspect(Number(request.tabId)).then(sendResponse, err => sendResponse({ events: [], error: err.message }));
+    return true;
+});
+
+// Chrome with the feedback permission: match getMatchedRules (rule + time) to the logged requests of the tab.
+async function shieldInspect(tabId) {
+    await flushShieldEvents();
+    const key = `shieldInspect_${tabId}`;
+    const { [key]: events = [] } = await chrome.storage.session.get(key);
+    const exact = await chrome.permissions.contains(FEEDBACK).catch(() => false);
+    const dnr = chrome.declarativeNetRequest;
+    if (exact && typeof dnr.getMatchedRules === 'function' && events.some(e => e.basis !== 'exact')) {
+        const { rulesMatchedInfo = [] } = await dnr.getMatchedRules({ tabId, minTimeStamp: Math.min(...events.map(e => e.t || e.at)) - 1000 });
+        const lists = await ShieldCore.catalog();
+        for (const e of events) {
+            if (e.basis === 'exact' || !e.t) continue;
+            const m = rulesMatchedInfo.filter(r => Math.abs(r.timeStamp - e.t) < 1000).sort((a, b) => Math.abs(a.timeStamp - e.t) - Math.abs(b.timeStamp - e.t))[0];
+            const owner = m && shieldRuleOwner(m.rule);
+            if (!owner) continue;
+            const list = lists.find(l => l.id === owner.listId);
+            Object.assign(e, { basis: 'exact', listId: owner.listId, category: owner.listId === 'custom' ? 'custom' : list ? list.category : null, rule: m.rule.ruleId });
+        }
+    }
+    return { events, exact };
+}
+
+
+// ==========================================
+// SHIELD REPAIR AND ELEMENT PICKER
+// ==========================================
+// Repair gathers what Shield did on a tab's site and offers narrow, reversible changes. It reports evidence and
+// candidates; it never claims to know what broke the page.
+//   Shield page -> SW { action: 'shieldRepairInfo', tabId } <- { site, state, evidence, suggestions }
+//   suggestions: [{ kind: 'allow' | 'cosmetic' | 'scriptlets' | 'pause', hosts?, why }] narrowest first.
+//   Changes go through ShieldCore.repairSite / keepRepair / undoRepair (pages write storage; the sync applies them).
+// Element picker: injected into the tab's top frame on request (never present otherwise). It saves
+// "<site>##<selector>" as a custom filter, so it is checked, reported and removable like any custom rule.
+//   Shield page -> SW { action: 'shieldPickerStart', tabId } <- { ok } | { ok: false, error }
+//   picker (top frame) -> SW { action: 'shieldPickerSave', selector } <- { ok, rule } | { ok: false, error }
+const isExtensionPage = (sender) => String(sender.url || '').startsWith(chrome.runtime.getURL(''));
+
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (!['shieldRepairInfo', 'shieldPickerStart', 'shieldPickerSave'].includes(request.action)) return false;
+    const work = request.action === 'shieldPickerSave' ? shieldPickerSave(request, sender)
+        : !isExtensionPage(sender) ? Promise.resolve({ ok: false, error: 'Not an extension page' })
+        : request.action === 'shieldRepairInfo' ? shieldRepairInfo(Number(request.tabId))
+        : chrome.scripting.executeScript({ target: { tabId: Number(request.tabId) }, files: ['scripts/shield_picker.js'] }).then(() => ({ ok: true }));
+    work.then(sendResponse, err => sendResponse({ ok: false, error: err.message }));
+    return true;
+});
+
+async function shieldRepairInfo(tabId) {
+    const tab = await chrome.tabs.get(tabId);
+    const site = ShieldCore.hostOf(tab.url || '');
+    if (!site) return { ok: false, error: 'Shield does not filter this page.' };
+    const config = await ShieldCore.load();
+    const [{ events }, lists, { shieldStatus }, { shieldVideoActivity: video = [] }] = await Promise.all([
+        shieldInspect(tabId), ShieldCore.catalog(), chrome.storage.session.get('shieldStatus'), chrome.storage.session.get('shieldVideoActivity')]);
+    const enabled = (shieldStatus && shieldStatus.enabledRulesets) || [];
+    const labels = site.split('.');
+    const chain = labels.map((_, i) => labels.slice(i).join('.'));
+    const scriptletLists = lists.filter(l => enabled.includes(l.id) && l.scriptlets && l.scriptlets.hosts && l.scriptlets.hosts.some(h => chain.includes(h))).map(l => l.name);
+    const byHost = {};
+    for (const e of events) (byHost[e.host] ||= { host: e.host, count: 0, firstParty: e.thirdParty === false, lists: new Set() }).count++, e.listId && byHost[e.host].lists.add(e.listId);
+    const blocked = Object.values(byHost).map(b => ({ ...b, lists: [...b.lists] })).sort((a, b) => (b.firstParty - a.firstParty) || (b.count - a.count));
+    const state = { enabled: config.enabled, off: ShieldCore.siteOff(config, site), profile: ShieldCore.siteProfile(config, site),
+        blockedByBlocklist: !!SiteBlocklist.match(blocklistCache ||= await SiteBlocklist.load(), site) };
+    const suggestions = [];
+    // Same-site hosts first: a site's own CDN or API blocked by a list is a common cause of broken pages.
+    for (const b of blocked.slice(0, 5)) suggestions.push({ kind: 'allow', hosts: [b.host],
+        why: `${b.count} request${b.count > 1 ? 's' : ''} to ${b.host} ${b.firstParty ? '(part of this site) ' : ''}did not load${b.lists.length ? ` (blocked by ${b.lists.map(id => id === 'custom' ? 'your filters' : (lists.find(l => l.id === id) || {}).name || id).join(', ')})` : ''}.` });
+    suggestions.push({ kind: 'cosmetic', why: 'Element hiding may be hiding something the page needs (a button, a form, a video).' });
+    if (scriptletLists.length) suggestions.push({ kind: 'scriptlets', why: `Scriptlets from ${scriptletLists.join(', ')} change how this site's scripts run.` });
+    suggestions.push({ kind: 'pause', why: 'Turns Shield off for this site only, for a while. Use it to check whether Shield is involved at all.' });
+    return { ok: true, site, state, evidence: { blocked, scriptletLists, video: video.filter(v => v.host === site).slice(0, 20), inspector: events.length }, suggestions };
+}
+
+async function shieldPickerSave(request, sender) {
+    if (!sender.tab || sender.frameId !== 0) return { ok: false, error: 'Only the page itself can save' };
+    const site = ShieldCore.hostOf(sender.url || '');
+    const selector = String(request.selector || '').trim();
+    if (!site || !selector || selector.length > 500 || /[\r\n]|#@?[?$%]?#|^\+js/.test(selector)) return { ok: false, error: 'Not a usable selector' };
+    const rule = `${site}##${selector}`;
+    if (!ShieldEngine.parseFilters(rule, { loadNetworkFilters: false, loadCosmeticFilters: true }).cosmeticFilters.length) {
+        return { ok: false, error: 'The filter engine does not accept that selector' };
+    }
+    const { shieldCustomRules = '' } = await chrome.storage.local.get('shieldCustomRules');
+    const lines = shieldCustomRules.split('\n');
+    if (!lines.includes(rule)) await ShieldCore.setCustomRules([...lines.filter(Boolean), rule].join('\n'));
+    return { ok: true, rule };
+}
+
+
+// ==========================================
+// WEBSITE BLOCKLIST
+// ==========================================
+// local siteBlocklist (scripts/site_blocklist.js) -> MarquisDnr owner "blocklist" (the band above Focus): page
+// loads go to site_blocked.html, frames are blocked. It does not depend on Shield and applies with Shield off.
+// site_blocked.html learns from this worker which site its tab tried to open (recorded on navigation, only for
+// blocked sites), so no page can ask to unblock a site of its own choosing:
+//   site_blocked.html -> SW { action: 'siteBlockedInfo' } <- { host, scope, url } | {}
+//                            { action: 'siteUnblock' }     <- { ok: true, url } | { ok: false, error }
+importScripts('/scripts/site_blocklist.js');
+const SITE_BLOCKED_URL = chrome.runtime.getURL('site_blocked.html');
+let blocklistChain = Promise.resolve();
+let blocklistCache = null;
+
+function syncBlocklist() {
+    const run = blocklistChain.then(async () => {
+        blocklistCache = await SiteBlocklist.load();
+        await MarquisDnr.replace('blocklist', SiteBlocklist.rules(blocklistCache));
+    });
+    blocklistChain = run.catch(err => console.warn('Blocklist sync failed:', err));
+    return run;
+}
+chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && changes.siteBlocklist) syncBlocklist(); });
+chrome.runtime.onStartup.addListener(() => syncBlocklist());
+chrome.runtime.onInstalled.addListener(() => syncBlocklist());
+
+chrome.webNavigation.onBeforeNavigate.addListener(async ({ tabId, frameId, url }) => {
+    if (frameId !== 0) return;
+    const host = ShieldCore.hostOf(url);
+    if (!host) return;
+    blocklistCache ||= await SiteBlocklist.load();
+    const entry = SiteBlocklist.match(blocklistCache, host);
+    if (entry) await chrome.storage.session.set({ [`siteBlocked_${tabId}`]: { host: entry.host, scope: entry.scope, url } });
+});
+chrome.tabs.onRemoved.addListener((tabId) => { chrome.storage.session.remove(`siteBlocked_${tabId}`).catch(() => {}); });
+
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (request.action !== 'siteBlockedInfo' && request.action !== 'siteUnblock') return false;
+    if (!sender.tab || sender.frameId !== 0 || !String(sender.url).startsWith(SITE_BLOCKED_URL)) {
+        sendResponse({ ok: false, error: 'Not the blocked-site page' });
+        return false;
+    }
+    const key = `siteBlocked_${sender.tab.id}`;
+    (async () => {
+        const { [key]: info } = await chrome.storage.session.get(key);
+        if (request.action === 'siteBlockedInfo') return info || {};
+        if (!info) return { ok: false, error: 'This tab has no blocked site to open.' };
+        await SiteBlocklist.remove(info.host);
+        await syncBlocklist(); // the rule is gone before the page opens the site
+        await chrome.storage.session.remove(key);
+        return { ok: true, url: info.url };
+    })().then(sendResponse, err => sendResponse({ ok: false, error: err.message }));
+    return true;
 });
 
 

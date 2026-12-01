@@ -34,8 +34,10 @@
     "tabGroups",
     "alarms",
     "geolocation",
-    "declarativeNetRequest"
+    "declarativeNetRequest",
+    "webRequest"
   ],
+  "optional_permissions": ["declarativeNetRequestFeedback"],
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],
@@ -54,15 +56,42 @@
       "resources": [
         "diffWindow.html",
         "blocked.html",
+        "site_blocked.html",
         "simulator.html",
         "kanban_fullscreen.html",
         "bulk_url_tools.html",
         "styles/*",
-        "img/*"
+        "img/*",
+        "shield/redirects/*"
       ],
       "matches": ["<all_urls>"]
     }
   ],
+  "declarative_net_request": {
+    "rule_resources": [
+      { "id": "shield_easylist", "enabled": false, "path": "shield/rulesets/shield_easylist.json" },
+      { "id": "shield_easyprivacy", "enabled": false, "path": "shield/rulesets/shield_easyprivacy.json" },
+      { "id": "shield_ubo_filters", "enabled": false, "path": "shield/rulesets/shield_ubo_filters.json" },
+      { "id": "shield_ubo_privacy", "enabled": false, "path": "shield/rulesets/shield_ubo_privacy.json" },
+      { "id": "shield_ubo_badware", "enabled": false, "path": "shield/rulesets/shield_ubo_badware.json" },
+      { "id": "shield_ubo_unbreak", "enabled": false, "path": "shield/rulesets/shield_ubo_unbreak.json" },
+      { "id": "shield_ubo_quick_fixes", "enabled": false, "path": "shield/rulesets/shield_ubo_quick_fixes.json" },
+      { "id": "shield_ubo_resource_abuse", "enabled": false, "path": "shield/rulesets/shield_ubo_resource_abuse.json" },
+      { "id": "shield_marquis_video", "enabled": false, "path": "shield/rulesets/shield_marquis_video.json" },
+      { "id": "shield_marquis_video_strict", "enabled": false, "path": "shield/rulesets/shield_marquis_video_strict.json" },
+      { "id": "shield_adguard_base", "enabled": false, "path": "shield/rulesets/shield_adguard_base.json" },
+      { "id": "shield_easylist_cookie", "enabled": false, "path": "shield/rulesets/shield_easylist_cookie.json" },
+      { "id": "shield_fanboy_annoyance", "enabled": false, "path": "shield/rulesets/shield_fanboy_annoyance.json" },
+      { "id": "shield_fanboy_social", "enabled": false, "path": "shield/rulesets/shield_fanboy_social.json" },
+      { "id": "shield_adguard_annoyances", "enabled": false, "path": "shield/rulesets/shield_adguard_annoyances.json" },
+      { "id": "shield_adguard_cookies", "enabled": false, "path": "shield/rulesets/shield_adguard_cookies.json" },
+      { "id": "shield_easylist_germany", "enabled": false, "path": "shield/rulesets/shield_easylist_germany.json" },
+      { "id": "shield_easylist_italy", "enabled": false, "path": "shield/rulesets/shield_easylist_italy.json" },
+      { "id": "shield_easylist_spanish", "enabled": false, "path": "shield/rulesets/shield_easylist_spanish.json" },
+      { "id": "shield_easylist_dutch", "enabled": false, "path": "shield/rulesets/shield_easylist_dutch.json" },
+      { "id": "shield_easylist_china", "enabled": false, "path": "shield/rulesets/shield_easylist_china.json" }
+    ]
+  },
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"
   },
@@ -82,7 +111,13 @@
       "scripts/capture_store.js",
       "scripts/fullpage_stitch.js",
       "config.js",
+      "scripts/dnr_registry.js",
       "scripts/focus_timer.js",
+      "scripts/shield.js",
+      "scripts/shield_engine.js",
+      "scripts/shield_custom.js",
+      "scripts/shield_stats.js",
+      "scripts/site_blocklist.js",
       "scripts/url_list.js",
       "background.js"
     ]

@@ -1,0 +1,16 @@
+{
+  "name": "marquis-shield-tools",
+  "private": true,
+  "description": "Build-time tools for Marquis Shield filter lists. Nothing here ships in the extension.",
+  "type": "module",
+  "scripts": {
+    "lists": "node --max-old-space-size=8192 build_lists.mjs",
+    "lists:offline": "node --max-old-space-size=8192 build_lists.mjs --offline"
+  },
+  "devDependencies": {
+    "@adguard/agtree": "4.4.0",
+    "@adguard/dnr-converter": "2.1.1",
+    "@ghostery/adblocker": "2.20.3",
+    "esbuild": "0.28.2"
+  }
+}
