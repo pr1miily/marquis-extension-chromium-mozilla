@@ -11,6 +11,7 @@
 //   12,000,000  simulator          header removal that a Shield allow must not cancel
 //    8,000,000  shield exceptions  site switches / allowlist / repair: beat every filter-list rule
 //    4,000,000  shield custom      user filters: above the lists, below exceptions
+//    2,000,000  shield social      narrow login / embed exceptions: above the lists, below the user's own filters
 //   1 .. 1,999,999  Shield static rulesets (filter lists, built by tools; not managed here)
 // A rule may carry its own priority (1 .. BAND_WIDTH); it is added to the band so order inside an owner holds.
 // Static rulesets belong to Shield alone, and Shield touches only ruleset ids starting with "shield_".
@@ -22,6 +23,7 @@ globalThis.MarquisDnr = globalThis.MarquisDnr || (() => {
         blocklist:    { store: 'dynamic', first: 8000,    last: 8999,    band: 14500000 },
         shieldSites:  { store: 'dynamic', first: 10000,   last: 14999,   band: 8000000, shield: true },
         shieldCustom: { store: 'dynamic', first: 100000,  last: 129999,  band: 4000000, shield: true },
+        shieldSocial: { store: 'dynamic', first: 15000,   last: 15999,   band: 2000000, shield: true },
         shieldTemp:   { store: 'session', first: 20000,   last: 24999,   band: 8000000, shield: true },
         simulator:    { store: 'session', first: 1000000, last: 1000009, band: 12000000 },
     };

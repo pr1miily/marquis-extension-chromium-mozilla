@@ -17,6 +17,12 @@
             overlayClose: '.ytp-ad-overlay-close-button', wall: 'ytd-enforcement-message-view-model' },
         { name: 'twitch', hosts: /(^|\.)twitch\.tv$/, player: '.video-player, [data-a-target="video-player"]',
             adInside: '[data-a-target="video-ad-label"], [data-a-target="video-ad-countdown"]', serverSide: true },
+        // Facebook and Instagram: sponsored videos are posts of their own, and in-stream ads have no Skip control.
+        // Observe only (detectOnly): report the ad once per player, never click anything. Not validated on the live
+        // sites (their markup changes often); docs/shield/SHIELD2-REPORT.md lists the manual checks.
+        { name: 'facebook', hosts: /(^|\.)facebook\.com$/, player: '[role="article"], [data-pagelet^="FeedUnit"], [data-video-id]',
+            adText: /^(Sponsored|Ad)$/, detectOnly: true },
+        { name: 'instagram', hosts: /(^|\.)instagram\.com$/, player: 'article, [role="presentation"]', adText: /^Sponsored$/, detectOnly: true },
         { name: 'jwplayer', player: '.jwplayer', ad: '.jw-flag-ads', skip: '.jw-skip.jw-skippable' },
         { name: 'videojs', player: '.video-js', ad: '.vjs-ad-playing, .vjs-ad-loading' },
     ];
@@ -53,6 +59,14 @@
         const found = playerOf(video);
         if (!found) return;
         const { a, p } = found;
+        if (a.detectOnly) {
+            // A label reading exactly "Sponsored" / "Ad" in the post around the video; reported once per player.
+            if (!states.has(p) && [...p.querySelectorAll('span, a')].some(el => el.childElementCount === 0 && a.adText.test((el.textContent || '').trim()))) {
+                states.set(p, { ad: true });
+                report({ kind: 'ad', player: a.name, outcome: 'detected', detail: 'sponsored video (Shield does not remove it)' });
+            }
+            return;
+        }
         const ad = (a.ad && p.matches(a.ad)) || (a.adInside && !!p.querySelector(a.adInside));
         let s = states.get(p);
         if (ad && !(s && s.ad)) {

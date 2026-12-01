@@ -1,6 +1,6 @@
 # Marquis Shield — Stage 8: UI
 
-Status: done 2026-12-02, uncommitted.
+Status: done 2026-12-02; committed in 4a3eb2e (2026-12-02).
 
 ## Where Shield lives
 

@@ -408,7 +408,7 @@
   "sha256": "c7f7c5eb0855f57d2816799b53199fb3e58c4e076ed1447f2b9ff0c3dfae4117",
   "sourceShipped": "shield/sources/shield_ubo_filters.txt",
   "filters": 23524,
-  "dnrRules": 4029,
+  "dnrRules": 4042,
   "regexRules": 0,
   "unsupported": {
    "conversion": {
@@ -430,12 +430,9 @@
     "prevent-fab-3.2.0.js": 5,
     "undefined": 5,
     "prevent-popads-net.js": 1,
-    "googlesyndication-adsbygoogle.js": 7,
     "google-analytics.js": 1,
     "noopvmap01.xml": 1,
-    "prebid-ads.js": 5,
     "prevent-bab2.js": 4,
-    "amazon-apstag.js": 1,
     "3x2-transparent.png": 2
    }
   },
@@ -9314,7 +9311,7 @@
   "sha256": "43c97493322c5073bca803bf285023e4481d492d31d19996e5f492978490c852",
   "sourceShipped": "shield/sources/shield_ubo_privacy.txt",
   "filters": 1843,
-  "dnrRules": 1058,
+  "dnrRules": 1061,
   "regexRules": 0,
   "unsupported": {
    "conversion": {
@@ -9333,7 +9330,6 @@
    "redirects": {
     "google-analytics.js": 3,
     "undefined": 7,
-    "googletagservices-gpt.js": 3,
     "fingerprintjs2.js": 8,
     "fingerprintjs3.js": 1
    }
@@ -9512,7 +9508,7 @@
   "sha256": "d7109a30d1f79eda07d3c8e0c8905a6895c3b7f21ca4d969b4599c7633afa7c6",
   "sourceShipped": "shield/sources/shield_ubo_unbreak.txt",
   "filters": 2553,
-  "dnrRules": 1461,
+  "dnrRules": 1466,
   "regexRules": 0,
   "unsupported": {
    "conversion": {
@@ -9528,8 +9524,6 @@
    },
    "redirects": {
     "undefined": 6,
-    "amazon-apstag.js": 2,
-    "googletagservices-gpt.js": 3,
     "google-analytics.js": 1,
     "fingerprintjs2.js": 7
    }
@@ -9995,7 +9989,7 @@
   "sha256": "9e1c2708683708fe132a0b11c73ef2cde12cfb71db70034d6f66e9e809a894db",
   "sourceShipped": "shield/sources/shield_adguard_base.txt",
   "filters": 57198,
-  "dnrRules": 9211,
+  "dnrRules": 9346,
   "regexRules": 0,
   "unsupported": {
    "conversion": {
@@ -10010,11 +10004,7 @@
     "Network allowlist rule with $csp modifier is not supported": 21
    },
    "redirects": {
-    "googlesyndication-adsbygoogle.js": 90,
     "prevent-fab-3.2.0.js": 4,
-    "googletagservices-gpt.js": 34,
-    "amazon-apstag.js": 9,
-    "prebid-ads.js": 2,
     "google-analytics.js": 3,
     "google-ima3-dai.js": 1,
     "gemius.js": 2,
@@ -21155,7 +21145,7 @@
   "sha256": "35e0af98c63095e80b14f27949bf5b223e8cf909d5dc671bff6a2df16bf36bcb",
   "sourceShipped": "shield/sources/shield_adguard_annoyances.txt",
   "filters": 60631,
-  "dnrRules": 5751,
+  "dnrRules": 5768,
   "regexRules": 0,
   "unsupported": {
    "conversion": {
@@ -21165,9 +21155,7 @@
     "Network rule with explicitly enabled $popup modifier is not supported": 2
    },
    "redirects": {
-    "didomi-loader.js": 11,
-    "googlesyndication-adsbygoogle.js": 16,
-    "googletagservices-gpt.js": 1
+    "didomi-loader.js": 11
    }
   },
   "cosmetic": {

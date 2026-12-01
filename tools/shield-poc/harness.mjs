@@ -31,7 +31,9 @@ function certificate() {
 }
 
 // route(url, req, res) answers a request or returns false; /report?kind=X collects JSON bodies.
-export async function start(which, route) {
+// opts.grant: optional permissions to install as granted (tests cannot click the browser's permission prompt), using a
+// copy of dist/<target> whose manifest lists them as required.
+export async function start(which, route, opts = {}) {
     const hits = [], reports = {};
     const handler = (req, res) => {
         const u = new URL(req.url, `${req.socket.encrypted ? 'https' : 'http'}://${req.headers.host}`);
@@ -61,7 +63,18 @@ export async function start(which, route) {
                 'dom.security.https_only_mode': false, 'extensions.openPopupWithoutUserGesture.enabled': true, 'extensions.webextensions.uuids': JSON.stringify({ '@marquis-of-meowan': FF_UUID }) } })
         : await puppeteer.launch({ executablePath: EXES[which], headless: !process.env.HEADFUL, pipe: true, enableExtensions: true, userDataDir: profile, acceptInsecureCerts: true,
             args: ['--host-resolver-rules=MAP * 127.0.0.1, EXCLUDE localhost', '--no-first-run', '--no-default-browser-check'] });
-    const id = await browser.installExtension(path.resolve(HERE, '../../dist', which === 'firefox' ? 'firefox' : 'chrome'));
+    let extDir = path.resolve(HERE, '../../dist', which === 'firefox' ? 'firefox' : 'chrome');
+    if (opts.grant && opts.grant.length) {
+        const copy = path.join(HERE, 'profiles', 'ext-grant-' + which);
+        fs.rmSync(copy, { recursive: true, force: true });
+        fs.cpSync(extDir, copy, { recursive: true });
+        const mf = JSON.parse(fs.readFileSync(path.join(copy, 'manifest.json'), 'utf8'));
+        mf.permissions = [...new Set([...(mf.permissions || []), ...opts.grant])];
+        mf.optional_permissions = (mf.optional_permissions || []).filter(x => !opts.grant.includes(x));
+        fs.writeFileSync(path.join(copy, 'manifest.json'), JSON.stringify(mf, null, 2));
+        extDir = copy;
+    }
+    const id = await browser.installExtension(extDir);
     const base = which === 'firefox' ? `moz-extension://${FF_UUID}` : `chrome-extension://${id}`;
     await sleep(2500); // onInstalled work (Focus + Shield sync)
 

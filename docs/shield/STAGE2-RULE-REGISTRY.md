@@ -1,6 +1,6 @@
 # Marquis Shield — Stage 2: shared protection architecture
 
-Status: done 2026-12-01, uncommitted. No user-visible UI yet (that is Stage 8). No filter lists yet (Stage 3).
+Status: done 2026-12-01; committed in 4a3eb2e (2026-12-02). No user-visible UI yet (that is Stage 8). No filter lists yet (Stage 3).
 
 ## What changed
 

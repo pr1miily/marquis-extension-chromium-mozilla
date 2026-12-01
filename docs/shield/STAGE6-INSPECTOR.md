@@ -1,6 +1,6 @@
 # Marquis Shield — Stage 6: Inspector and local statistics
 
-Status: done 2026-12-02, uncommitted. No UI yet (Stage 8 shows these); everything below is tested through storage and messages.
+Status: done 2026-12-02; committed in 4a3eb2e (2026-12-02). No UI yet (Stage 8 shows these); everything below is tested through storage and messages.
 
 ## What the browser lets an extension see (measured in Stage 1)
 

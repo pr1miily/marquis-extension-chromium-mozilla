@@ -1,6 +1,6 @@
 # Marquis Shield — final report (Stage 9)
 
-2026-12-02. Nothing is committed, pushed or published. Details for each point are in `docs/shield/STAGE1`…`STAGE8`.
+2026-12-02. Committed and pushed in 4a3eb2e (not published to any store). Details for each point are in `docs/shield/STAGE1`…`STAGE8`; Shield 2.0 (Brave-style controls) is reported in `docs/shield/SHIELD2-REPORT.md`.
 Legend: **Done** (built and tested in real browsers), **Partial**, **Unsupported** (by design or browser limits), **Untested**.
 
 1. **Engine.** Done.
@@ -10,7 +10,7 @@ Legend: **Done** (built and tested in real browsers), **Partial**, **Unsupported
 2. **Dependencies and licenses.**
    - Shipped: Ghostery packages (MPL-2.0) and tldts plus `@remusao` helpers (MIT), bundled into `scripts/shield_engine.js` and `shield_content.js`.
    - Build-only, never shipped: dnr-converter (GPL-3.0), agtree (MIT), esbuild (MIT).
-   - Written for Marquis: scriptlets, redirect files, the IMA stand-in, the video guard and the picker.
+   - Written for Marquis: scriptlets, redirect files, the IMA stand-in, the GPT, AdSense, Amazon apstag and prebid-ads.js stand-ins (Shield 2.0), the video guard and the picker.
    - Everything is listed in `THIRD_PARTY_NOTICES.md`.
 3. **Filter lists:** 19 lists plus 2 Marquis video rulesets.
    - EasyList family: CC BY-SA, or CC BY for the Fanboy lists.

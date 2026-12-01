@@ -165,7 +165,7 @@ const NEUTRAL = {
     '32x32-transparent.png': png(32, 32),
 };
 // Marquis-written stand-ins for ad SDKs (tools/shield/surrogates). List rules that redirect to these are kept.
-NEUTRAL['google-ima3.js'] = fs.readFileSync(path.join(HERE, 'surrogates/google-ima3.js'));
+for (const f of fs.readdirSync(path.join(HERE, 'surrogates'))) NEUTRAL[f] = fs.readFileSync(path.join(HERE, 'surrogates', f));
 const REDIRECT_PREFIX = '/shield/redirects/';
 
 // Marquis video rulesets: the IMA SDK goes to the stand-in instead of being blocked, so IMA players start the

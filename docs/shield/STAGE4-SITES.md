@@ -1,6 +1,6 @@
 # Marquis Shield — Stage 4: website management
 
-Status: done 2026-12-01, uncommitted. No UI yet (the Site Management page is Stage 8). Everything below works through storage and is verified by tests.
+Status: done 2026-12-01; committed in 4a3eb2e (2026-12-02). No UI yet (the Site Management page is Stage 8). Everything below works through storage and is verified by tests.
 
 ## Two separate things
 

@@ -99,7 +99,13 @@ try {
     await shield({ sites: { 'news.test': { scope: 'subdomains', block3p: 'scripts' }, 'www.news.test': { scope: 'subdomains', cosmetic: false } } });
     await sleep(1500);
     r = await probe('www.news.test');
-    check('Profiles: more specific entry wins (no third-party block, no hiding), lists still block ads', r && r.third === 'load' && !r.generic && r.ad === 'error', r);
+    // Shield 2.0 (Phase 12B): each setting comes from the most specific entry that sets it, so a child that only turns
+    // hiding off keeps its parent's third-party block; a child that sets third-party blocking itself overrides it.
+    check('Profiles: a child setting only hiding off inherits the parent\'s third-party block, lists still block ads', r && r.third === 'error' && !r.generic && r.ad === 'error', r);
+    await shield({ sites: { 'news.test': { scope: 'subdomains', block3p: 'scripts' }, 'www.news.test': { scope: 'subdomains', cosmetic: false, block3p: 'lists' } } });
+    await sleep(1500);
+    r = await probe('www.news.test');
+    check('Profiles: more specific entry wins for what it sets (no third-party block, no hiding), lists still block ads', r && r.third === 'load' && !r.generic && r.ad === 'error', r);
     r = await probe('imcdb.org');
     check('Standard: Aggressive-only hiding rule not applied', r && !r.aggressive, r);
     await shield({ sites: { 'imcdb.org': { scope: 'subdomains', level: 'aggressive' } } });

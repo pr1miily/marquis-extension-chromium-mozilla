@@ -80,7 +80,7 @@
     const CATEGORY = { ads: 'Ads', privacy: 'Trackers and privacy', malware: 'Malicious and unwanted', annoyances: 'Annoyances', cookies: 'Cookie notices',
         compatibility: 'Site fixes', regional: 'Regional', video: 'Video ads', custom: 'Your filters', unattributed: 'Blocked by an extension (no Shield list identified)', other: 'Other' };
     const BASIS = { exact: 'Exact: the browser named the rule', likely: 'Likely: a Shield list blocks this host', unattributed: 'Unattributed' };
-    const MODE = { standard: 'Standard', aggressive: 'Aggressive', custom: 'Custom' };
+    const MODE = { standard: 'Standard', aggressive: 'Aggressive', adblock: 'Adblock-Only', custom: 'Custom' };
     const VIDEO = { skipped: 'Skipped with the player\'s Skip button', hidden: 'Ad overlay closed', unsuccessful: 'Played to the end (not stopped)',
         notRemovable: 'Part of the video stream (cannot be removed)', detected: 'Anti-adblock wall or playback error seen' };
 
@@ -109,9 +109,9 @@
         const on = S.catalog.filter(l => (st.enabledRulesets || []).includes(l.id));
         const day = ShieldStats.summary(S.stats, 1), week = ShieldStats.summary(S.stats, 7);
         const videoWeek = (week.video.skipped || 0) + (week.video.hidden || 0);
-        const mode = (value, iconName, title, text) => h('div', { class: 'col-md-4' },
+        const mode = (value, iconName, title, text) => h('div', { class: 'col-md-6 col-xl-3' },
             h('input', { type: 'radio', class: 'btn-check', name: 'mode', id: `mode_${value}`, autocomplete: 'off', checked: c.mode === value,
-                onchange: () => ShieldCore.update({ mode: value }) }),
+                onchange: () => ShieldCore.setMode(value) }),
             h('label', { class: 'btn btn-outline-secondary mq-choice w-100 h-100 text-start p-2', for: `mode_${value}` },
                 h('span', { class: 'd-flex align-items-center gap-2 fw-bold' }, icon(iconName), title),
                 h('span', { class: 'mq-choice-desc d-block small fw-normal mt-1', text })));
@@ -131,7 +131,11 @@
                     h('div', { class: 'row g-2', role: 'radiogroup', 'aria-labelledby': 'modeLabel' },
                         mode('standard', 'bi-shield-check', 'Standard', 'Ads, trackers and malicious sites, while keeping sites working. Recommended.'),
                         mode('aggressive', 'bi-shield-fill-plus', 'Aggressive', 'Adds broader ad lists, cookie notices and annoyances. More sites may break; Repair fixes one site at a time.'),
-                        mode('custom', 'bi-ui-checks', 'Custom', 'You choose the lists under Filter Lists.')))),
+                        mode('adblock', 'bi-badge-ad', 'Adblock-Only', 'Ads and malicious sites only. Tracker lists, cookie and fingerprinting protection are off.'),
+                        mode('custom', 'bi-ui-checks', 'Custom', 'You choose the lists under Filter Lists.')),
+                    c.mode === 'adblock' && h('div', { class: 'alert alert-warning small py-2 mt-2 mb-0 d-flex flex-wrap align-items-center gap-2', role: 'status' },
+                        icon('bi-exclamation-triangle'), h('span', { class: 'flex-grow-1', text: 'Adblock-Only: privacy protections are off (tracker lists, cookie policy, fingerprinting). Your filters, site settings, subscriptions and statistics are kept.' }),
+                        btn(`Return to ${MODE[c.previousMode]}`, () => ShieldCore.setMode(c.previousMode), 'btn-outline-secondary', 'bi-arrow-return-left')))),
             h('div', { class: 'shd-tiles' },
                 tile('bi-shield-check', 'Blocked today', n(total(day)), 'requests'),
                 tile('bi-calendar-week', 'Last 7 days', n(total(week)), 'requests'),
@@ -142,9 +146,11 @@
                     btn('Statistics', () => go('statistics'), 'btn-outline-secondary', 'bi-bar-chart'), body(chart(week.series)))),
                 h('div', { class: 'col-lg-5' }, panel('Most blocked today', 'Hosts that Shield stopped most often.', null,
                     body(rank(day.topDomains.slice(0, 7), undefined, 'Nothing blocked today yet.'))))),
-            panel('Video ads', 'Works on every site with a video player, not only one service.', null,
+            panel('Quick settings', null, null,
                 row('bi-play-btn', 'Video ad protection', sw('Video ad protection', c.video.enabled, (v) => ShieldCore.update({ video: { ...c.video, enabled: v } })),
-                    'IMA ad SDK stand-in for video players, and the player guard.')),
+                    'Works on every site with a video player: IMA ad SDK stand-in and the player guard.'),
+                row('bi-123', 'Show the blocked count on the toolbar icon', sw('Show the blocked count on the toolbar icon', c.badge, (v) => ShieldCore.update({ badge: v })),
+                    'Requests a Shield list blocked in the tab since its page loaded. Not a count of ads: one ad can need several requests. Hidden elements are not counted. Notifications, recordings and captures show above it.')),
         ];
     }
 
@@ -196,22 +202,46 @@
             return h('div', { class: 'shd-form' }, input, withScope && ctl(scope), extra && ctl(extra), btn('Add', submit, 'btn-primary', 'bi-plus-lg'), err);
         };
         const duration = sel([['', 'Permanent'], ['30', '30 minutes'], ['60', '1 hour'], ['1440', '1 day']], '', () => {}, 'Duration');
-        // One site's settings: summary of what differs, then the same rows as the popup.
+        // One site's settings. Each control is three-way: "Default" (inherit from a parent site or the global default,
+        // shown with the value it gives now), or an explicit value for this site and its subdomains (or this address only).
+        const caps = ShieldPrivacy.caps();
+        const LABEL = { true: 'On', false: 'Off', standard: 'Standard', aggressive: 'Aggressive', lists: 'As filter lists', scripts: 'Block scripts', all: 'Block all',
+            allow: 'Allow', block: 'Block', session: 'Session only' };
+        const NAME = { cosmetic: 'Hiding', scriptlets: 'Anti-adblock fixes', video: 'Video guard', level: 'Hiding strength', block3p: 'Third parties', js: 'JavaScript',
+            cookies: 'Cookies', forget: 'Forget me', socialFacebook: 'Facebook', socialX: 'X', socialLinkedin: 'LinkedIn' };
         const profile = ([host, s]) => {
-            const tags = [s.cosmetic === false && 'No hiding', s.scriptlets === false && 'No anti-adblock fixes', s.video === false && 'No video guard',
-                s.level === 'aggressive' && 'Aggressive hiding', s.block3p === 'scripts' && 'Third-party scripts blocked', s.block3p === 'all' && 'Third parties blocked',
-                (s.allow || []).length > 0 && `${s.allow.length} always allowed`, s.temp && 'Repair pending'].filter(Boolean);
             const set = (patch) => ShieldCore.setProfile(host, patch);
+            const inherited = (k) => { const e = ShieldCore.siteMatches(c, host).find(x => x.host !== host && x[k] !== undefined); return e ? { v: e[k], from: e.host } : { v: c.defaults[k], from: null }; };
+            const tri = (k, label, values, iconName, hint) => {
+                const inh = inherited(k);
+                const opts = [['', `Default (${LABEL[inh.v]}${inh.from ? ` from ${inh.from}` : ''})`], ...values.map(v => [String(v), LABEL[v]])];
+                return row(iconName, label, ctl(sel(opts, s[k] === undefined ? '' : String(s[k]), async (v) => {
+                    const value = v === '' ? null : v === 'true' ? true : v === 'false' ? false : v;
+                    // Settings the browser enforces need their optional permission; the prompt comes from this change.
+                    const cap = k === 'js' && value === 'block' ? caps.js : k === 'cookies' && value && value !== 'allow' ? caps.siteCookies : k === 'forget' && value ? caps.forget : null;
+                    if (cap && cap.permission && !(await chrome.permissions.request({ permissions: [cap.permission] }).catch(() => false))) return render();
+                    set({ [k]: value });
+                }, label)), hint);
+            };
+            const tags = [...Object.keys(c.defaults).filter(k => s[k] !== undefined).map(k => `${NAME[k]}: ${LABEL[s[k]]}`),
+                (s.allow || []).length > 0 && `${s.allow.length} always allowed`, s.temp && 'Repair pending'].filter(Boolean);
             return h('details', { class: 'shd-group' },
-                h('summary', null, icon('bi-globe2'), h('span', { class: 'shd-mono text-body', text: host }),
+                h('summary', null, icon('bi-globe2'), h('span', { class: 'shd-mono text-body', text: s.scope === 'host' ? host : `${host} and subdomains` }),
                     h('span', { class: 'd-flex flex-wrap gap-1' }, tags.map(t => h('span', { class: 'shd-tag', text: t }))),
                     h('i', { class: 'bi bi-chevron-down shd-chev', 'aria-hidden': 'true' })),
-                row('bi-eye-slash', 'Hide ad spaces', sw('Hide ad spaces', s.cosmetic !== false, (v) => set({ cosmetic: v ? null : false }))),
-                row('bi-code-slash', 'Anti-adblock fixes', sw('Anti-adblock fixes', s.scriptlets !== false, (v) => set({ scriptlets: v ? null : false }))),
-                row('bi-play-btn', 'Video ad protection', sw('Video ad protection', s.video !== false, (v) => set({ video: v ? null : false }))),
-                row('bi-layers', 'Hiding strength', ctl(sel([['', 'As Shield mode'], ['aggressive', 'Aggressive']], s.level || '', (v) => set({ level: v || null }), 'Hiding strength'))),
-                row('bi-diagram-3', 'Third-party requests', ctl(sel([['', 'As filter lists'], ['scripts', 'Block scripts'], ['all', 'Block all']], s.block3p || '',
-                    (v) => set({ block3p: v || null }), 'Third-party requests'))),
+                row('bi-bounding-box', 'Applies to', ctl(sel([['subdomains', 'This site and subdomains'], ['host', 'This address only']], s.scope, (v) => set({ scope: v }), 'Applies to')),
+                    'Hiding, anti-adblock fixes, video, JavaScript and cookies follow this exactly. Third-party blocking and social exceptions always include subdomains (browser rule conditions).'),
+                tri('cosmetic', 'Hide ad spaces', [true, false], 'bi-eye-slash'),
+                tri('scriptlets', 'Anti-adblock fixes', [true, false], 'bi-code-slash'),
+                tri('video', 'Video ad protection', [true, false], 'bi-play-btn'),
+                tri('level', 'Hiding strength', ['standard', 'aggressive'], 'bi-layers', 'Element hiding only; network rules follow the mode.'),
+                tri('block3p', 'Third-party requests', ['lists', 'scripts', 'all'], 'bi-diagram-3'),
+                caps.js.level !== 'unsupported' && tri('js', 'Page JavaScript', ['allow', 'block'], 'bi-filetype-js', caps.js.level === 'partial' ? caps.js.note : null),
+                caps.siteCookies.level !== 'unsupported' && tri('cookies', 'Cookies', ['allow', 'session', 'block'], 'bi-database'),
+                tri('forget', 'Forget me when I close this site', [true, false], 'bi-clock-history', 'Cookies and storage are deleted after its last tab closes.'),
+                tri('socialFacebook', 'Facebook logins and embedded posts', [true, false], 'bi-facebook'),
+                tri('socialX', 'X embedded posts', [true, false], 'bi-twitter'),
+                tri('socialLinkedin', 'LinkedIn embedded posts', [true, false], 'bi-linkedin'),
                 (s.allow || []).map(a => row('bi-check2-circle', a, btn('Remove', async () => {
                     const k = await ShieldCore.load(); k.sites[host].allow = k.sites[host].allow.filter(x => x !== a); await ShieldCore.update({ sites: k.sites });
                 }), 'Always allowed on this site (saved by Repair).')),
@@ -220,19 +250,107 @@
                 h('div', { class: 'shd-actions' }, twoStep('Clear settings for this site', async () => { const k = await ShieldCore.load(); delete k.sites[host]; await ShieldCore.update({ sites: k.sites }); })));
         };
         const profiles = Object.entries(c.sites).filter(([k, s]) => !s.off && match(k));
+        const defaults = panel('Defaults for every site', 'Each site uses these unless it has its own setting below. Changing one site never changes these.', null,
+            row('bi-eye-slash', 'Hide ad spaces', sw('Hide ad spaces (default)', c.defaults.cosmetic, (v) => ShieldCore.setDefaults({ cosmetic: v }))),
+            row('bi-code-slash', 'Anti-adblock fixes', sw('Anti-adblock fixes (default)', c.defaults.scriptlets, (v) => ShieldCore.setDefaults({ scriptlets: v }))),
+            row('bi-layers', 'Hiding strength', ctl(sel([['standard', 'Standard'], ['aggressive', 'Aggressive']], c.defaults.level, (v) => ShieldCore.setDefaults({ level: v }), 'Hiding strength (default)')),
+                'Element hiding only. Aggressive everywhere loads the larger hiding rules on every page.'),
+            row('bi-diagram-3', 'Third-party requests', ctl(sel([['lists', 'As filter lists'], ['scripts', 'Block scripts'], ['all', 'Block all']], c.defaults.block3p, (v) => ShieldCore.setDefaults({ block3p: v }), 'Third-party requests (default)')),
+                'Blocking all third-party requests breaks many sites.'),
+            row('bi-incognito', 'JavaScript, cookies, fingerprinting, social media', btn('Privacy', () => go('privacy'), 'btn-outline-secondary')));
         return [
             h('div', { class: 'input-group input-group-sm mb-3' }, h('span', { class: 'input-group-text' }, icon('bi-search')),
                 h('input', { class: 'form-control', type: 'search', placeholder: 'Search sites', 'aria-label': 'Search sites', value: siteFilter,
                     oninput: (e) => { siteFilter = e.target.value.trim().toLowerCase(); render(); } })),
+            defaults,
             panel('Allowlist', 'Shield is off on these sites. They never reopen a site that the Website Blocklist or Focus Mode blocks.', null,
                 addForm('example.com or https://example.com/page', duration, (v, scope, min) => ShieldCore.allowSite(v, { scope, minutes: min ? Number(min) : undefined })),
                 table(['Site', 'Scope', 'Ends', ''], allowRows, 'No sites on the Allowlist.')),
             panel('Website Blocklist', 'These sites do not open. It works even with Shield off, and the Allowlist cannot override it.', null,
                 addForm('example.com', null, (v, scope) => SiteBlocklist.add(v, scope)),
                 table(['Site', 'Scope', 'Added', ''], blockRows, 'No blocked sites.')),
-            panel('Site settings', 'Stronger or lighter protection for one site. Settings cover the site and its subdomains; the most specific one wins.', null,
-                addForm('example.com', null, (v) => ShieldCore.setProfile(ShieldCore.parseSiteInput(v).host, { cosmetic: null }), false),
+            panel('Site settings', 'Stronger or lighter protection for one site, or one address. For each setting the most specific site that sets it wins; the rest come from the defaults above.', null,
+                addForm('example.com', null, (v, scope) => {
+                    // An entry needs one setting to exist: start from what the site gets now (no change in behaviour).
+                    const host = ShieldCore.parseSiteInput(v).host;
+                    return ShieldCore.setProfile(host, { scope, cosmetic: ShieldCore.effective(c, host, 'cosmetic').value });
+                }),
                 profiles.length ? profiles.map(profile) : body(empty('No site settings yet.'))),
+        ];
+    }
+
+    // ---------- Privacy ----------
+    // Settings only the browser can enforce. Each shows what this browser really does (ShieldPrivacy.caps()) and asks
+    // for its optional permission from the user's own change.
+    const LEVEL = { native: 'Browser setting', partial: 'Partial', 'best-effort': 'Best effort', unsupported: 'Not supported by this browser' };
+    async function privacy() {
+        const c = S.config, caps = ShieldPrivacy.caps(), st = S.status.privacy || {};
+        const granted = {};
+        for (const p of ['contentSettings', 'privacy', 'browsingData']) granted[p] = await ShieldPrivacy.has(p);
+        const { shieldForgetLog: log = [] } = await chrome.storage.session.get('shieldForgetLog');
+        const capTag = (cap) => h('span', { class: 'shd-tag', title: cap.how, text: LEVEL[cap.level] });
+        const ask = (cap) => !cap || !cap.permission || granted[cap.permission] ? Promise.resolve(true)
+            : chrome.permissions.request({ permissions: [cap.permission] }).catch(() => false);
+        const needs = (cap) => cap.permission && !granted[cap.permission] ? `Needs the browser's "${cap.permission}" permission; it asks when you turn this on.` : null;
+        const err = (x) => x && x.error ? h('div', { class: 'shd-form-error', role: 'alert', text: `The browser did not apply it: ${x.error}` }) : null;
+        const adblock = c.mode === 'adblock';
+        const privacyLists = S.catalog.filter(l => l.category === 'privacy' && (S.status.enabledRulesets || []).includes(l.id)).map(l => l.name);
+        const cookieOptions = [['allow', 'Allow (browser default)'], ['block-third-party', 'Block third-party cookies'],
+            caps.sessionCookies.level !== 'unsupported' && ['session', 'Session only, every site'], caps.allCookies.level !== 'unsupported' && ['block', 'Block all cookies']].filter(Boolean);
+        const forgetSites = Object.entries(c.sites).filter(([, s]) => s.forget === true);
+        const forgetInput = h('input', { class: 'form-control form-control-sm', placeholder: 'example.com', 'aria-label': 'Site to forget when closed' });
+        const forgetErr = h('div', { class: 'shd-form-error', role: 'alert' });
+        return [
+            adblock && h('div', { class: 'alert alert-warning small py-2 d-flex flex-wrap align-items-center gap-2' }, icon('bi-exclamation-triangle'),
+                h('span', { class: 'flex-grow-1', text: 'Adblock-Only mode: the cookie policy and fingerprinting protection below are not applied, and tracker lists are off.' }),
+                btn(`Return to ${MODE[c.previousMode]}`, () => ShieldCore.setMode(c.previousMode), 'btn-outline-secondary', 'bi-arrow-return-left')),
+            panel('Scripts', 'Third-party blocking uses Shield\'s network rules; page JavaScript uses the browser itself. Sites can differ under Site Management.', null,
+                row('bi-diagram-3', 'Third-party scripts and requests', ctl(sel([['lists', 'As filter lists'], ['scripts', 'Block third-party scripts'], ['all', 'Block all third-party requests']],
+                    c.defaults.block3p, (v) => ShieldCore.setDefaults({ block3p: v }), 'Third-party scripts and requests')),
+                    'Third-party scripts are scripts from other sites; this is not the same as turning JavaScript off.'),
+                row('bi-filetype-js', 'Page JavaScript', ctl(sel([['allow', 'Allow'], ['block', 'Block on every site']], c.defaults.js, async (v) => {
+                    if (v === 'block' && !(await ask(caps.js))) return render();
+                    ShieldCore.setDefaults({ js: v });
+                }, 'Page JavaScript')), [h('div', { class: 'shd-row-hint' }, capTag(caps.js), ' ', caps.js.how, ' ', caps.js.note),
+                    'Many sites depend on JavaScript. Allow it for one site from the popup or Site Management.', needs(caps.js), err(st.js)])),
+            panel('Fingerprinting', 'Sites can recognise a browser from its properties. Shield never changes or randomises them itself; that makes a browser easier to single out and breaks sites.', capTag(caps.fingerprinting),
+                caps.fingerprinting.level === 'native'
+                    ? row('bi-fingerprint', 'Resist fingerprinting (whole browser)', sw('Resist fingerprinting', c.privacy.fingerprinting === 'on', async (v) => {
+                        if (v && !(await ask(caps.fingerprinting))) return render();
+                        ShieldCore.update({ privacy: { ...c.privacy, fingerprinting: v ? 'on' : 'off' } });
+                    }), [caps.fingerprinting.how, caps.fingerprinting.note, needs(caps.fingerprinting), err(st.fingerprinting)])
+                    : row('bi-fingerprint', 'Best-effort protection', null, [caps.fingerprinting.how, caps.fingerprinting.note,
+                        privacyLists.length ? `On now: ${privacyLists.join(', ')}.` : 'Off now: no privacy list is on in this mode.'])),
+            panel('Cookies', 'A cookie policy here is the browser\'s own setting, so it applies in every tab. Blocking third-party cookies is not the same as blocking all cookies: "Block all" signs you out everywhere.', null,
+                row('bi-database', 'Cookies on every site', ctl(sel(cookieOptions, c.privacy.cookies, async (v) => {
+                    const cap = { 'block-third-party': caps.thirdPartyCookies, session: caps.sessionCookies, block: caps.allCookies }[v];
+                    if (cap && !(await ask(cap))) return render();
+                    ShieldCore.update({ privacy: { ...c.privacy, cookies: v } });
+                }, 'Cookie policy')), [h('div', { class: 'shd-row-hint' }, capTag(c.privacy.cookies === 'block-third-party' ? caps.thirdPartyCookies : caps.allCookies), ' ',
+                    c.privacy.cookies === 'block-third-party' ? caps.thirdPartyCookies.how : caps.allCookies.how), err(st.cookieBrowser), err(st.cookies)]),
+                row('bi-sliders', 'Cookies for one site', null, caps.siteCookies.level === 'unsupported' ? caps.siteCookies.how
+                    : 'Allow, Session only or Block for one site under Site Management (sign-ins keep working where you allow them).')),
+            panel('Forget me when I close a site', 'When the last tab of a chosen site closes, Shield asks the browser to delete that site\'s cookies and storage. Off unless you turn it on for a site.', capTag(caps.forget),
+                row('bi-clock-history', 'What is deleted', null, [caps.forget.note, 'Never passwords, history, downloads or other sites. Navigating away does not count; closing the tab does. If the browser closes with the site open, it is cleared at the next start.', needs(caps.forget)]),
+                h('div', { class: 'shd-form' }, forgetInput, btn('Add', async () => {
+                    forgetErr.textContent = '';
+                    try {
+                        if (!(await ask(caps.forget))) throw new Error('The browser did not give permission to clear site data.');
+                        await ShieldCore.setProfile(ShieldCore.parseSiteInput(forgetInput.value).host, { forget: true });
+                        forgetInput.value = '';
+                    } catch (e) { forgetErr.textContent = e.message; }
+                }, 'btn-primary', 'bi-plus-lg'), forgetErr),
+                table(['Site', 'Scope', ''], forgetSites.map(([host, s]) => [h('span', { class: 'shd-mono', text: host }), s.scope === 'host' ? 'This address only' : 'With subdomains',
+                    btn('Turn off', () => ShieldCore.setProfile(host, { forget: null }), 'btn-outline-secondary', 'bi-x-lg')]), 'No sites are forgotten when closed.'),
+                log.length > 0 && table(['When', 'Site', 'Result'], log.slice(0, 10).map(e => [when(e.at), e.site,
+                    e.ok ? `Cleared by the browser: ${e.types.join(', ')}` : h('span', { class: 'text-danger', text: `Not cleared: ${e.error}` })]), '')),
+            panel('Social media', 'Narrow exceptions so sign-ins and embedded posts keep working when a filter list would block them. Their trackers (for example the Facebook Pixel) stay blocked. Sites can differ under Site Management; the Website Blocklist and Focus Mode still win.', null,
+                row('bi-facebook', 'Allow Facebook logins and embedded posts', sw('Allow Facebook logins and embedded posts', c.defaults.socialFacebook, (v) => ShieldCore.setDefaults({ socialFacebook: v })),
+                    'Facebook\'s login SDK and dialog, and embedded post and video frames.'),
+                row('bi-twitter', 'Allow X (formerly Twitter) embedded posts', sw('Allow X embedded posts', c.defaults.socialX, (v) => ShieldCore.setDefaults({ socialX: v })),
+                    'X\'s widgets script, embed frames and the service that fills them.'),
+                row('bi-linkedin', 'Allow LinkedIn embedded posts', sw('Allow LinkedIn embedded posts', c.defaults.socialLinkedin, (v) => ShieldCore.setDefaults({ socialLinkedin: v })),
+                    'LinkedIn embed frames only.')),
         ];
     }
 
@@ -298,7 +416,7 @@
             panel('What Shield blocked here', info.evidence.scriptletLists.length ? `Anti-adblock fixes here come from: ${info.evidence.scriptletLists.join(', ')}.` : null, null,
                 table(['Host', 'Requests', 'Lists'], info.evidence.blocked.map(b => [h('span', { class: 'shd-mono', text: b.host + (b.firstParty ? ' (this site)' : '') }), n(b.count), b.lists.map(listName).join(', ')]),
                     'Nothing blocked on this page since it loaded. Reload the page and look again.')),
-            panel('Hide an element yourself', 'Point at the element on the page, click it, then Save. Saved elements are listed under Advanced and can be removed.',
+            panel('Hide an element yourself', 'Point at the element on the page, click it, then Save. Saved elements are listed under Advanced and can be removed. In a private window the picker works when the browser allows Marquis there; what you hide is saved as a normal filter and also applies in regular windows.',
                 btn('Pick an element', async () => { const r = await chrome.runtime.sendMessage({ action: 'shieldPickerStart', tabId: inspectTab }); if (r && r.ok) chrome.tabs.update(inspectTab, { active: true }); }, 'btn-outline-secondary', 'bi-cursor')),
         ];
     }
@@ -307,14 +425,14 @@
     function lists() {
         const c = S.config;
         const on = new Set(S.status.enabledRulesets || []);
-        const wanted = (l) => c.mode === 'custom' ? c.custom.rulesets.includes(l.id) : l.modes.includes(c.mode);
+        const wanted = (l) => ShieldCore.listWanted(c, l);
         const setList = (id, v) => {
             const set = new Set(S.catalog.filter(wanted).map(l => l.id));
             if (v) set.add(id); else set.delete(id);
             return ShieldCore.update({ mode: 'custom', custom: { rulesets: [...set] } });
         };
         const groups = {};
-        for (const l of S.catalog) (groups[l.category] ||= []).push(l);
+        for (const l of S.catalog) if (l.category !== 'regional') (groups[l.category] ||= []).push(l);
         const unsupported = (l) => Object.entries({ ...l.unsupported.conversion,
             ...Object.fromEntries(Object.entries(l.unsupported.redirects || {}).map(([k, v]) => [`redirect to ${k} (not available)`, v])) });
         const listRow = (l) => row(null, l.name, sw(l.name, wanted(l), (v) => setList(l.id, v)), [l.description,
@@ -329,8 +447,9 @@
         const subErr = h('div', { class: 'shd-form-error', role: 'alert' });
         return [
             h('div', { class: 'alert alert-secondary small py-2' }, icon('bi-info-circle'),
-                c.mode === 'custom' ? ' Custom mode: your choice of lists.' : ` ${MODE[c.mode]} mode. Changing a list switches Shield to Custom, starting from the lists of ${MODE[c.mode]}.`,
+                c.mode === 'custom' ? ' Custom mode: your choice of lists.' : ` ${MODE[c.mode]} mode. Regional lists turn on and off without changing the mode; changing another list switches Shield to Custom, starting from the lists of ${MODE[c.mode]}.`,
                 ' Built-in lists update with Marquis releases (browsers do not let extensions change these rules while running).'),
+            regionalPanel(c, on, wanted),
             Object.entries(groups).map(([cat, ls]) => panel(CATEGORY[cat] || cat, `${ls.filter(wanted).length} of ${ls.length} on`, null, ls.map(listRow))),
             panel('Your subscriptions', 'Lists you add are downloaded from the address you give (https only), when added and once a day. Only filters are used; nothing downloaded is run.', null,
                 h('div', { class: 'shd-form' }, subInput, btn('Add', async () => {
@@ -339,6 +458,24 @@
                 }, 'btn-primary', 'bi-plus-lg'), subErr),
                 table(['List', 'Status', ''], subRows, 'No subscriptions.')),
         ];
+    }
+
+    // Regional and language lists: on or off one by one, in any mode, without switching to Custom. The browser's
+    // languages only suggest lists; nothing turns on by itself.
+    const REGION = { de: ['Germany, Austria, Switzerland', 'German'], it: ['Italy', 'Italian'], es: ['Spain and Latin America', 'Spanish'],
+        nl: ['Netherlands, Belgium', 'Dutch'], zh: ['China, Taiwan, Hong Kong', 'Chinese'] };
+    function regionalPanel(c, on, wanted) {
+        const langs = (navigator.languages || [navigator.language]).map(l => String(l).slice(0, 2).toLowerCase());
+        const ls = S.catalog.filter(l => l.category === 'regional');
+        return panel('Regional and language filters', `${ls.filter(wanted).length} of ${ls.length} on. Ads that the main lists miss on sites in these languages. They add rules, so turn on only the languages you read.`, null,
+            ls.map(l => {
+                const [where, lang] = REGION[l.region] || ['', ''];
+                const room = wanted(l) && !on.has(l.id) && c.enabled;
+                return row('bi-translate', `${lang || l.name} · ${l.name}`, sw(l.name, wanted(l), (v) => ShieldCore.setRegional(l.id, v)), [
+                    h('div', { class: 'shd-row-hint' }, `${where}. ${l.description}`, langs.includes(l.region) ? [' ', h('span', { class: 'shd-tag', text: 'Matches your browser language' })] : null),
+                    h('div', { class: 'shd-row-hint' }, `${n(l.rules)} rules · version ${l.version || 'unknown'} · updated ${l.fetchedAt ? new Date(l.fetchedAt).toLocaleDateString() : 'unknown'} · ${l.license} · source ${new URL(l.source).hostname}`),
+                    room && h('div', { class: 'shd-form-error', text: 'Not on in this browser: no room for more rules (Firefox allows 30,000).' })]);
+            }));
     }
 
     // ---------- Video Protection ----------
@@ -361,7 +498,7 @@
 
     // ---------- Advanced ----------
     let reportFilter = 'problems';
-    function advanced() {
+    async function advanced() {
         const area = h('textarea', { class: 'form-control shd-mono', rows: '10', 'aria-label': 'Your filters', spellcheck: 'false' });
         area.value = S.custom;
         const saved = h('span', { class: 'small text-body-secondary', role: 'status' });
@@ -371,7 +508,47 @@
             const f = e.target.files[0]; if (!f || f.size > 1000000) return;
             area.value = (area.value ? area.value + '\n' : '') + await f.text(); } });
         const limits = MarquisDnr.limits();
+        const caps = ShieldPrivacy.caps();
+        const privateOk = await chrome.extension.isAllowedIncognitoAccess();
+        const { shieldContact = '' } = await chrome.storage.local.get('shieldContact');
+        const contact = h('input', { class: 'form-control form-control-sm', type: 'text', maxlength: '200', value: shieldContact, placeholder: 'name@example.com or another way to reach you', 'aria-label': 'Contact for reports' });
+        const contactSaved = h('span', { class: 'small text-body-secondary', role: 'status' });
+        const FEATURES = [['js', 'Page JavaScript'], ['siteCookies', 'Cookies per site'], ['thirdPartyCookies', 'Block third-party cookies'], ['allCookies', 'Block all cookies'],
+            ['sessionCookies', 'Session-only cookies'], ['fingerprinting', 'Fingerprinting protection'], ['forget', 'Forget me (site data)'], ['badge', 'Toolbar count'], ['attribution', 'Exact attribution']];
+        // Broken-site report: built here for the user to read, copy and send themselves. Shield never sends it.
+        const reportOut = h('textarea', { class: 'form-control shd-mono mt-2 d-none', rows: '10', readonly: true, 'aria-label': 'Report text' });
+        const withContact = h('input', { class: 'form-check-input', type: 'checkbox', id: 'reportContact', disabled: !shieldContact });
+        const reportTab = await tabSelect(inspectTab, (v) => { inspectTab = Number(v); });
+        const buildReport = async () => {
+            const tabs = await webTabs();
+            const tabId = inspectTab || (tabs[0] && tabs[0].id);
+            const info = tabId ? await chrome.runtime.sendMessage({ action: 'shieldRepairInfo', tabId }) : null;
+            const site = info && info.ok ? info.site : '(no website tab)';
+            const own = info && info.ok ? ShieldCore.siteMatches(S.config, info.site).map(e => `${e.host}: ${JSON.stringify(Object.fromEntries(Object.entries(e).filter(([k]) => k !== 'host')))}`) : [];
+            reportOut.value = ['Marquis Shield broken-site report', `Site: ${site}`, `Marquis ${chrome.runtime.getManifest().version}, ${caps.browser}`,
+                `Mode: ${MODE[S.config.mode]}; lists on: ${(S.status.enabledRulesets || []).map(listName).join(', ')}`,
+                `Site settings: ${own.length ? own.join('; ') : 'none'}`,
+                `Blocked on this page (hosts): ${info && info.ok ? info.evidence.blocked.map(b => `${b.host} x${b.count}`).join(', ') || 'none' : 'unknown'}`,
+                withContact.checked && shieldContact ? `Contact: ${shieldContact}` : null, 'What is broken: '].filter(Boolean).join(String.fromCharCode(10));
+            reportOut.classList.remove('d-none');
+        };
         return [
+            panel('What this browser supports', `${caps.browser}. Settings a browser cannot enforce are shown as not supported instead of being imitated.`, null,
+                table(['Feature', 'Level', 'How', 'Permission'], FEATURES.map(([k, label]) => [label, h('span', { class: 'shd-tag', text: LEVEL[caps[k].level] }), [caps[k].how, ' ', caps[k].note].join(''),
+                    caps[k].permission ? `Optional: ${caps[k].permission}` : 'None']), ''),
+                row('bi-incognito', 'Private windows', null, privateOk
+                    ? 'Marquis may run in private windows: the popup and the element picker work there. Blocks there are not added to statistics.'
+                    : caps.firefox ? 'Not allowed. To allow it: about:addons > Marquis > Run in Private Windows > Allow. Marquis cannot turn this on itself.'
+                        : "Not allowed. To allow it: the browser's Extensions page > Marquis > Details > Allow in Incognito. Marquis cannot turn this on itself.")),
+            panel('Contact for broken-site reports', 'Saved only in this browser. Never sent by Shield; you can add it to a report you send yourself.', null,
+                h('div', { class: 'shd-form' }, contact,
+                    btn('Save', async () => { await chrome.storage.local.set({ shieldContact: contact.value.trim().slice(0, 200) }); contactSaved.textContent = 'Saved.'; }, 'btn-primary', 'bi-check2'),
+                    btn('Delete', async () => { await chrome.storage.local.remove('shieldContact'); contact.value = ''; contactSaved.textContent = 'Deleted.'; }, 'btn-outline-secondary', 'bi-trash'), contactSaved)),
+            panel('Report a broken site', 'Shield does not send reports. This writes the report text so you can read exactly what it says, copy it and send it yourself. Host names only, never full addresses.', null,
+                body(h('div', { class: 'd-flex flex-wrap gap-2 align-items-center' }, reportTab,
+                    h('div', { class: 'form-check mb-0' }, withContact, h('label', { class: 'form-check-label small', for: 'reportContact', text: shieldContact ? 'Include my contact' : 'Include my contact (none saved)' })),
+                    btn('Write report', buildReport, 'btn-primary', 'bi-bug'),
+                    btn('Copy', () => navigator.clipboard.writeText(reportOut.value), 'btn-outline-secondary', 'bi-clipboard')), reportOut)),
             panel('Your filters', 'One filter per line, in the usual list syntax (||ads.example^, example.com##.banner). Each line is checked when saved.', null,
                 body(area, h('div', { class: 'd-flex flex-wrap gap-2 mt-2 align-items-center' },
                     btn('Save', async () => { await ShieldCore.setCustomRules(area.value); saved.textContent = 'Saved.'; }, 'btn-primary', 'bi-check2'),
@@ -397,6 +574,7 @@
         ['overview', 'Overview', 'bi-shield-check', overview, 'Blocks ads, trackers and malicious sites in this browser.'],
         ['statistics', 'Statistics', 'bi-bar-chart', statistics, 'What Shield blocked on this device. Hostnames only; nothing leaves this device.'],
         ['sites', 'Site Management', 'bi-globe2', sites, 'Turn Shield off for a site, stop a site from opening, or change protection for one site.'],
+        ['privacy', 'Privacy', 'bi-incognito', privacy, 'Scripts, fingerprinting, cookies, site data and social media: what this browser can enforce, and how.'],
         ['inspector', 'Inspector', 'bi-list-ul', inspector, 'Every request Shield blocked in a tab since its page loaded.'],
         ['repair', 'Repair', 'bi-tools', repair, 'When a site breaks, see what Shield did there and undo the narrowest part, for this site only.'],
         ['lists', 'Filter Lists', 'bi-funnel', lists, 'The lists Shield uses, grouped by what they block.'],

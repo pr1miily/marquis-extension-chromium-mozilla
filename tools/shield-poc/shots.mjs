@@ -30,6 +30,9 @@ try {
                 lists: { shield_easylist: Math.round(v * 0.55), shield_easyprivacy: Math.round(v * 0.45) }, video: { skipped: i, hidden: 1 } };
         });
         await chrome.storage.local.set({ shieldStats });
+        // A site with its own settings, so Site Management shows the three-way controls.
+        const { shieldConfig: c = {} } = await chrome.storage.local.get('shieldConfig');
+        await chrome.storage.local.set({ shieldConfig: { ...c, sites: { 'news.example': { scope: 'subdomains', cosmetic: false, js: 'block' }, 'shop.news.example': { scope: 'host', cosmetic: true } } } });
     });
     const site = await t.browser.newPage();
     await site.goto('https://news.test:8766/news.html').catch(() => {});
@@ -54,7 +57,7 @@ try {
         }
         const pg = await t.browser.newPage();
         await pg.setViewport({ width: 1280, height: 900 });
-        for (const area of ['overview', 'statistics', 'sites', 'inspector', 'repair', 'lists', 'video', 'advanced']) {
+        for (const area of ['overview', 'statistics', 'sites', 'privacy', 'inspector', 'repair', 'lists', 'video', 'advanced']) {
             await pg.goto(`${t.base}/shield.html?tab=${siteTab}#${area}`, { waitUntil: 'load' });
             await sleep(1500);
             await pg.screenshot({ path: path.join(out, `page_${theme}_${area}.png`), fullPage: true });

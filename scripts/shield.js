@@ -1,26 +1,46 @@
 // Marquis Shield settings and the pure logic that turns them into DNR state. Loaded by background.js
 // (importScripts) and by Shield's pages; assigned to globalThis like FocusTimer.
 //
-// chrome.storage.local `shieldConfig` (version 2):
-//   { version: 2, enabled: true, mode: 'standard' | 'aggressive' | 'custom',
+// chrome.storage.local `shieldConfig` (version 2; Shield 2.0 fields are additive, missing ones read as the old
+// behaviour, so upgrading never changes what a user had):
+//   { version: 2, enabled: true, mode: 'standard' | 'aggressive' | 'adblock' | 'custom',
+//     previousMode,                                   mode to return to when leaving Adblock-Only
 //     custom: { rulesets: [ruleset id] },             lists picked in Custom mode
+//     regional: [ruleset id],                         regional lists added to Standard / Aggressive / Adblock-Only
 //     video:  { enabled: true, autoSkip: true },      video ad protection: Marquis video rulesets + video guard
+//     badge:  false,                                  blocked-request count on the toolbar icon
+//     defaults: { PROFILE_KEYS },                     global defaults a site entry can override (see DEFAULTS)
+//     privacy: { fingerprinting: 'off' | 'on',        browser-wide settings (privacy API, scripts/shield_privacy.js)
+//                cookies: 'allow' | 'block-third-party' | 'session' | 'block' },
 //     sites:  { [hostname]: site entry } }
+// Effective setting for a page = the most specific site entry that sets it, else the global default
+// (effective()); a site setting never changes the default for other sites.
 // Site entry, one per host the user configured:
 //   scope   'subdomains' (default: the host and every subdomain) | 'host' (that host only)
 //   off     true = on the Allowlist: no Shield protection there at all (requests, hiding, scriptlets). The
 //           Allowlist always wins over profiles, and never reopens a site Focus or the Website Blocklist blocks.
 //   until   ms timestamp: a temporary entry ends then (the worker removes it)
-//   profile, used where the site is not on the Allowlist; covers the host and its subdomains, most specific wins:
-//     cosmetic: false   no element hiding            scriptlets: false   no scriptlets
-//     video: false      no video guard on that site
-//     level: 'aggressive'   also the hiding rules of the Aggressive lists
-//     block3p: 'scripts' | 'all'   block third-party scripts / every third-party request on that site
+//   overrides (absent = inherit from a parent entry or the default):
+//     cosmetic, scriptlets, video, forget: true | false
+//     level: 'standard' | 'aggressive'   hiding strength (element hiding only; network rules follow the mode)
+//     block3p: 'lists' | 'scripts' | 'all'   third-party scripts / every third-party request blocked on that site
+//     js: 'allow' | 'block'              page JavaScript (native content settings; Firefox: CSP header)
+//     cookies: 'allow' | 'session' | 'block'   per-site cookie content setting (Chromium only)
+//     socialFacebook, socialX, socialLinkedin: true | false   narrow login / embed exceptions
 // Version 1 entries ({ enabled: false }) read as { scope: 'subdomains', off: true }.
 // Pages change settings only through the functions below (they write storage). background.js applies every
 // change (section "MARQUIS SHIELD"). Switching Shield off keeps all settings; it only lifts Shield's rules.
 globalThis.ShieldCore = globalThis.ShieldCore || (() => {
-    const MODES = ['standard', 'aggressive', 'custom'];
+    const MODES = ['standard', 'aggressive', 'adblock', 'custom'];
+    // Adblock-Only: the Standard lists minus privacy (tracker) lists. Malware lists stay on: they block scam and
+    // malware hosts, a security protection rather than a privacy one (docs/shield/SHIELD2-REPORT.md, decision A1).
+    const ADBLOCK_CATEGORIES = ['ads', 'malware', 'compatibility', 'video'];
+    // Site-overridable settings and their global defaults (the behaviour before Shield 2.0).
+    const DEFAULTS = { cosmetic: true, scriptlets: true, video: true, forget: false, level: 'standard', block3p: 'lists', js: 'allow',
+        cookies: 'allow', socialFacebook: true, socialX: true, socialLinkedin: true };
+    const PROFILE_KEYS = Object.keys(DEFAULTS);
+    const CHOICES = { level: ['standard', 'aggressive'], block3p: ['lists', 'scripts', 'all'], js: ['allow', 'block'], cookies: ['allow', 'session', 'block'] };
+    const valid = (k, v) => CHOICES[k] ? CHOICES[k].includes(v) : typeof v === 'boolean';
     // Filter lists shipped in shield/catalog.json (built by tools/shield), in the order they are kept when room
     // runs out. Each entry is the catalog entry plus rules = its DNR rule count.
     const RULESETS = [];
@@ -42,11 +62,7 @@ globalThis.ShieldCore = globalThis.ShieldCore || (() => {
         const s = { scope: v.scope === 'host' ? 'host' : 'subdomains' };
         if (v.off === true || v.enabled === false) s.off = true;
         if (Number.isFinite(v.until) && v.until > 0) s.until = v.until;
-        if (v.cosmetic === false) s.cosmetic = false;
-        if (v.scriptlets === false) s.scriptlets = false;
-        if (v.video === false) s.video = false;
-        if (v.level === 'aggressive') s.level = 'aggressive';
-        if (v.block3p === 'scripts' || v.block3p === 'all') s.block3p = v.block3p;
+        for (const k of PROFILE_KEYS) if (valid(k, v[k])) s[k] = v[k];
         for (const k of ['allow', 'tempAllow']) {
             const hosts = Array.isArray(v[k]) ? [...new Set(v[k].filter(isHost))] : [];
             if (hosts.length) s[k] = hosts;
@@ -67,14 +83,31 @@ globalThis.ShieldCore = globalThis.ShieldCore || (() => {
             if (s) sites[host] = s;
         }
         const picked = c.custom && Array.isArray(c.custom.rulesets) ? c.custom.rulesets : [];
+        const ids = (a) => [...new Set((Array.isArray(a) ? a : []).filter(id => typeof id === 'string'))];
+        const d = c.defaults && typeof c.defaults === 'object' ? c.defaults : {};
+        const p = c.privacy && typeof c.privacy === 'object' ? c.privacy : {};
         return {
             version: 2,
             enabled: c.enabled !== false,
             mode: MODES.includes(c.mode) ? c.mode : 'standard',
-            custom: { rulesets: [...new Set(picked.filter(id => typeof id === 'string'))] },
+            previousMode: MODES.includes(c.previousMode) && c.previousMode !== 'adblock' ? c.previousMode : 'standard',
+            custom: { rulesets: ids(picked) },
+            regional: ids(c.regional),
             video: { enabled: !(c.video && c.video.enabled === false), autoSkip: !(c.video && c.video.autoSkip === false) },
+            badge: c.badge === true,
+            defaults: Object.fromEntries(PROFILE_KEYS.map(k => [k, valid(k, d[k]) ? d[k] : DEFAULTS[k]])),
+            privacy: { fingerprinting: p.fingerprinting === 'on' ? 'on' : 'off',
+                cookies: ['block-third-party', 'session', 'block'].includes(p.cookies) ? p.cookies : 'allow' },
             sites,
         };
+    }
+
+    // The setting that applies on host: { value, source: 'site' | 'default', host? (the entry that sets it), scope? }.
+    // The most specific active entry that sets `key` wins, so a child site can turn back on what its parent turned off.
+    function effective(config, host, key, now = Date.now()) {
+        const s = siteMatches(config, host, now).find(e => e[key] !== undefined);
+        if (key === 'video' && !config.video.enabled) return { value: false, source: 'global' };
+        return s ? { value: s[key], source: 'site', host: s.host, scope: s.scope } : { value: config.defaults[key], source: 'default' };
     }
 
     // "https://Shop.Example.com/a", "example.com", "*.example.com" -> { host, scope? } (scope only for "*.").
@@ -116,6 +149,14 @@ globalThis.ShieldCore = globalThis.ShieldCore || (() => {
         } catch { return null; }
     }
 
+    // Does the current mode ask for this list? Custom: the user's picks. Otherwise the mode's lists plus regional ones.
+    function listWanted(config, list) {
+        if (config.mode === 'custom') return config.custom.rulesets.includes(list.id);
+        if (config.regional.includes(list.id)) return true;
+        if (config.mode === 'adblock') return list.modes.includes('standard') && ADBLOCK_CATEGORIES.includes(list.category);
+        return list.modes.includes(config.mode);
+    }
+
     // Rulesets to enable, in catalog order, while they fit the browser's room
     // ({ rules: static rules available to Shield, rulesets: how many may be enabled }).
     // What does not fit is returned as skipped, so the UI can say so (Firefox caps static rules at 30,000).
@@ -124,8 +165,7 @@ globalThis.ShieldCore = globalThis.ShieldCore || (() => {
         if (!config.enabled) return { enable, skipped };
         let used = 0;
         for (const r of catalog) {
-            const wanted = config.mode === 'custom' ? config.custom.rulesets.includes(r.id) : r.modes.includes(config.mode);
-            if (!wanted || (r.category === 'video' && !config.video.enabled)) continue;
+            if (!listWanted(config, r) || (r.category === 'video' && !config.video.enabled)) continue;
             if (used + r.rules <= room.rules && enable.length < room.rulesets) { used += r.rules; enable.push(r.id); }
             else skipped.push(r.id);
         }
@@ -144,7 +184,7 @@ globalThis.ShieldCore = globalThis.ShieldCore || (() => {
     //   Allowlist: allowAllRequests for the whole frame tree (requestDomains for subdomain scope, an exact-host
     //   regex for host scope). Profiles: third-party blocking per site; a more specific entry is excluded from a
     //   parent's rule, and an allowAllRequests wins over it at equal priority.
-    function siteRules(config, now = Date.now()) {
+    function siteRules(config, now = Date.now(), { cspJs = false } = {}) {
         if (!config.enabled) return [];
         const active = Object.entries(config.sites).filter(([, s]) => !s.until || s.until > now);
         const rules = [];
@@ -157,22 +197,101 @@ globalThis.ShieldCore = globalThis.ShieldCore || (() => {
             const hosts = [...(s.allow || []), ...(s.tempAllow || [])];
             if (!s.off && hosts.length) rules.push({ action: { type: 'allow' }, condition: { requestDomains: hosts, initiatorDomains: [h] } });
         }
-        for (const level of ['scripts', 'all']) {
-            const hosts = active.filter(([, s]) => !s.off && s.block3p === level).map(([h]) => h);
-            if (!hosts.length) continue;
-            const except = active.filter(([h, s]) => !s.off && s.block3p !== level && hosts.some(p => h.endsWith('.' + p))).map(([h]) => h);
-            rules.push({ action: { type: 'block' }, condition: { initiatorDomains: hosts, domainType: 'thirdParty',
-                resourceTypes: level === 'scripts' ? ['script'] : SUBRESOURCES, ...(except.length ? { excludedInitiatorDomains: except } : {}) } });
+        // Third-party blocking and (Firefox) page JavaScript: one rule per entry that sets a value, minus its
+        // descendants that set another value, plus one rule for a non-default global default. DNR domain conditions
+        // always include subdomains, so a 'host'-scope entry acts on its subdomains here too (the UI says so).
+        const levels = { scripts: ['script'], all: SUBRESOURCES };
+        for (const [value, types] of Object.entries(levels)) {
+            for (const r of overrideRules(config, active, 'block3p', value)) rules.push({ action: { type: 'block' },
+                condition: { domainType: 'thirdParty', resourceTypes: types, ...domainCondition(r, 'initiator') } });
+        }
+        if (cspJs) for (const r of overrideRules(config, active, 'js', 'block')) rules.push({ action: { type: 'modifyHeaders',
+            responseHeaders: [{ header: 'content-security-policy', operation: 'append', value: "script-src 'none'" }] },
+            condition: { resourceTypes: FRAMES, ...domainCondition(r, 'request') } });
+        return rules;
+    }
+
+    // Where `key` resolves to `value`: [{ include: [host] | null (every site), exclude: [host] }], one per entry that
+    // sets it (and one for the default), so a nested entry that sets it again gets its own rule.
+    function overrideRules(config, active, key, value) {
+        const set = active.filter(([, s]) => s[key] !== undefined);
+        const under = (h, p) => h.endsWith('.' + p);
+        const out = [];
+        if (config.defaults[key] === value) out.push({ include: null, exclude: set.filter(([, s]) => s[key] !== value).map(([h]) => h) });
+        for (const [h, s] of set) {
+            if (s[key] !== value || s.off) continue;
+            out.push({ include: [h], exclude: set.filter(([c, x]) => under(c, h) && x[key] !== value).map(([c]) => c) });
+        }
+        return out;
+    }
+    const domainCondition = (r, kind) => ({ ...(r.include ? { [`${kind}Domains`]: r.include } : {}),
+        ...(r.exclude.length ? { [`excluded${kind[0].toUpperCase()}${kind.slice(1)}Domains`]: r.exclude } : {}) });
+
+    // Narrow exceptions that keep social logins and embedded posts working (owner "shieldSocial", band above the
+    // lists, below the user's own filters). Only these resources, never the whole social network.
+    const SOCIAL = {
+        socialFacebook: [
+            { urlFilter: '||connect.facebook.net^*/sdk.js', resourceTypes: ['script'] },
+            { urlFilter: '||connect.facebook.net^*/sdk/xfbml', resourceTypes: ['script'] },
+            { urlFilter: '||connect.facebook.net^*/all.js', resourceTypes: ['script'] },
+            { urlFilter: '||www.facebook.com/plugins/', resourceTypes: ['sub_frame'] },
+            { urlFilter: '||www.facebook.com/v*/plugins/', resourceTypes: ['sub_frame'] },
+            { urlFilter: '||www.facebook.com/dialog/oauth', resourceTypes: FRAMES },
+            { urlFilter: '||www.facebook.com/v*/dialog/oauth', resourceTypes: FRAMES },
+            { urlFilter: '||staticxx.facebook.com/x/connect/xd_arbiter', resourceTypes: ['sub_frame'] },
+        ],
+        socialX: [
+            { urlFilter: '||platform.twitter.com/widgets.js', resourceTypes: ['script'] },
+            { urlFilter: '||platform.twitter.com/js/', resourceTypes: ['script'] },
+            { urlFilter: '||platform.twitter.com/embed/', resourceTypes: ['sub_frame'] },
+            { urlFilter: '||platform.twitter.com/widgets/', resourceTypes: ['sub_frame'] },
+            { urlFilter: '||syndication.twitter.com/', resourceTypes: ['script', 'xmlhttprequest', 'sub_frame'] },
+            { urlFilter: '||cdn.syndication.twimg.com/', resourceTypes: ['script', 'xmlhttprequest'] },
+        ],
+        socialLinkedin: [
+            { urlFilter: '||www.linkedin.com/embed/', resourceTypes: ['sub_frame'] },
+        ],
+    };
+    function socialRules(config, now = Date.now()) {
+        if (!config.enabled) return [];
+        const active = Object.entries(config.sites).filter(([, s]) => !s.until || s.until > now);
+        const rules = [];
+        for (const [key, filters] of Object.entries(SOCIAL)) {
+            for (const r of overrideRules(config, active, key, true)) {
+                for (const f of filters) rules.push({ action: { type: 'allow' }, condition: { ...f, ...domainCondition(r, 'initiator') } });
+            }
         }
         return rules;
     }
 
+    // Content-script scope for `key` ('cosmetic' | 'scriptlets' | 'video'):
+    //   base: exclude patterns for the registration that runs everywhere (null when the default is off);
+    //   extra: [{ matches, exclude }], one per entry that turns it back on below an "off" (or under an off default),
+    //   so a parent's exclusion never blocks a child's explicit "on". Allowlisted sites are always excluded.
+    function scriptScope(config, key, now = Date.now()) {
+        const active = Object.entries(config.sites).filter(([, s]) => !s.until || s.until > now);
+        const off = active.filter(([, s]) => s.off);
+        const offPatterns = off.map(([h, s]) => hostPattern(h, s.scope));
+        const allowlisted = (h) => off.some(([o, s]) => o === h || (s.scope === 'subdomains' && h.endsWith('.' + o)));
+        const on = effectiveDefault(config, key);
+        const base = on ? [...offPatterns, ...active.filter(([, s]) => !s.off && s[key] === false).map(([h, s]) => hostPattern(h, s.scope))] : null;
+        // Value on h from its ancestors only (its own entry left out).
+        const inherited = (h) => { const e = siteMatches(config, h, now).find(x => x.host !== h && x[key] !== undefined); return e ? e[key] : on; };
+        const extra = [];
+        for (const [h, s] of active) {
+            if (s.off || s[key] !== true || allowlisted(h) || inherited(h) !== false) continue;
+            extra.push({ matches: [hostPattern(h, s.scope)], exclude: [...offPatterns,
+                ...active.filter(([c, x]) => c.endsWith('.' + h) && x[key] === false).map(([c, x]) => hostPattern(c, x.scope))] });
+        }
+        return { base, extra };
+    }
+    const effectiveDefault = (config, key) => key === 'video' ? config.video.enabled : config.defaults[key] !== false;
+
     // Match pattern for a site entry: that host only, or the host and its subdomains (IP addresses have none).
     const hostPattern = (host, scope = 'subdomains') => scope === 'host' || /^[\d.]+$/.test(host) ? `*://${host}/*` : `*://*.${host}/*`;
     // Patterns where a content script must not run: Allowlist entries, plus entries whose profile turns `key` off.
-    const excludePatterns = (config, key, now = Date.now()) => Object.entries(config.sites)
-        .filter(([, s]) => (!s.until || s.until > now) && (s.off || s[key] === false))
-        .map(([h, s]) => hostPattern(h, s.off ? s.scope : 'subdomains'));
+    // Exclusions of the everywhere registration (scriptScope().base), [] when the default is off.
+    const excludePatterns = (config, key, now = Date.now()) => scriptScope(config, key, now).base || [];
 
     async function load() {
         const { shieldConfig } = await chrome.storage.local.get('shieldConfig');
@@ -259,18 +378,45 @@ globalThis.ShieldCore = globalThis.ShieldCore || (() => {
         return update({ sites: config.sites }); // normalize drops an entry with nothing left
     }
 
-    // Profile: setProfile(host, { cosmetic, scriptlets, level, block3p }); null or undefined removes a setting.
+    // Profile: setProfile(host, { PROFILE_KEYS..., scope? }); null or undefined removes a setting (inherit again).
     async function setProfile(host, patch) {
         if (!isHost(host)) throw new Error(`Not a host name: ${host}`);
         const config = await load();
         const entry = { scope: 'subdomains', ...(config.sites[host] || {}) };
-        for (const k of ['cosmetic', 'scriptlets', 'video', 'level', 'block3p']) {
+        if (patch.scope === 'host' || patch.scope === 'subdomains') entry.scope = patch.scope;
+        for (const k of PROFILE_KEYS) {
             if (!(k in patch)) continue;
             if (patch[k] == null) delete entry[k];
-            else entry[k] = patch[k];
+            else if (valid(k, patch[k])) entry[k] = patch[k];
+            else throw new Error(`Not a value for ${k}: ${patch[k]}`);
         }
         config.sites[host] = entry;
         return update({ sites: config.sites });
+    }
+
+    // Global defaults (inherited by every site without its own setting).
+    async function setDefaults(patch) {
+        const config = await load();
+        for (const [k, v] of Object.entries(patch)) if (PROFILE_KEYS.includes(k) && valid(k, v)) config.defaults[k] = v;
+        return update({ defaults: config.defaults });
+    }
+
+    // Mode change that remembers where Adblock-Only was entered from, so "Return" restores it.
+    async function setMode(mode) {
+        const config = await load();
+        if (!MODES.includes(mode)) throw new Error(`Unknown mode: ${mode}`);
+        const patch = { mode };
+        if (mode === 'adblock' && config.mode !== 'adblock') patch.previousMode = config.mode;
+        return update(patch);
+    }
+
+    // Regional list on or off without leaving the current mode (Custom keeps its own picks).
+    async function setRegional(id, on) {
+        const config = await load();
+        const key = config.mode === 'custom' ? 'custom' : 'regional';
+        const set = new Set(key === 'custom' ? config.custom.rulesets : config.regional);
+        if (on) set.add(id); else set.delete(id);
+        return update(key === 'custom' ? { custom: { rulesets: [...set] } } : { regional: [...set] });
     }
 
     // Per-site switch (Stage 2 API): off = Allowlist entry for the host and its subdomains.
@@ -299,7 +445,8 @@ globalThis.ShieldCore = globalThis.ShieldCore || (() => {
         await chrome.storage.local.set({ shieldSubscriptions: subs.filter(s => s.url !== url) });
     }
 
-    return { MODES, RULESETS, catalog, isHost, normalize, parseSiteInput, hostOf, rulesetsFor, siteRules, siteMatches, siteOff,
-        siteProfile, nextExpiry, hostPattern, excludePatterns, exactHostRegexes, load, update, setSite, allowSite, unallowSite,
-        setProfile, endTemporary, repairSite, keepRepair, undoRepair, setCustomRules, addSubscription, removeSubscription };
+    return { MODES, RULESETS, DEFAULTS, PROFILE_KEYS, CHOICES, ADBLOCK_CATEGORIES, SOCIAL, catalog, isHost, normalize, parseSiteInput, hostOf,
+        listWanted, rulesetsFor, siteRules, socialRules, scriptScope, effective, siteMatches, siteOff, siteProfile, nextExpiry, hostPattern,
+        excludePatterns, exactHostRegexes, load, update, setSite, allowSite, unallowSite, setProfile, setDefaults, setMode, setRegional,
+        endTemporary, repairSite, keepRepair, undoRepair, setCustomRules, addSubscription, removeSubscription };
 })();

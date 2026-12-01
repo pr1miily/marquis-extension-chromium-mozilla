@@ -19,7 +19,7 @@ const custom = [
     '||x.test^$popup',
     '||x.test^$csp=script-src none',
     '||track.test^$redirect=noopjs',
-    '||track2.test^$redirect=googletagservices-gpt',
+    '||track2.test^$redirect=fingerprintjs2',
     '||ads.example^$script,third-party,domain=news.test|~live.news.test',
     '||ent.test^$domain=example.*',
     'news.test##.sponsored',
@@ -46,7 +46,10 @@ check('regex filter -> regexFilter', r4.condition.regexFilter === 'banner[0-9]+\
 check('$popup unsupported, with reason', byLine(5).status === 'unsupported' && /popup/.test(byLine(5).reason), byLine(5));
 check('$csp unsupported, with reason', byLine(6).status === 'unsupported' && /csp/.test(byLine(6).reason), byLine(6));
 check('neutral redirect mapped to Marquis file', out.network.some(r => r.action.type === 'redirect' && r.action.redirect.extensionPath === '/shield/redirects/noopjs.js'));
-check('surrogate redirect unsupported', byLine(8).status === 'unsupported' && /googletagservices-gpt/.test(byLine(8).reason), byLine(8));
+// Stand-ins Marquis does not ship stay unsupported (GPT, AdSense, apstag and prebid-ads have Marquis files since Shield 2.0).
+check('surrogate redirect unsupported', byLine(8).status === 'unsupported' && /fingerprintjs2/.test(byLine(8).reason), byLine(8));
+const sdk = plain(compile([{ source: 'custom', text: ['||g.test^$redirect=googletagservices_gpt.js', '||a.test^$redirect=amazon-apstag.js'].join('\n') }], 10));
+check('Marquis ad-SDK stand-ins mapped (uBO and AdGuard names)', sdk.network.map(r => r.action.redirect && r.action.redirect.extensionPath).join() === '/shield/redirects/googletagservices-gpt.js,/shield/redirects/amazon-apstag.js', sdk.network);
 check('exact duplicate line reported', byLine(9).status === 'duplicate' && /line 2/.test(byLine(9).reason), byLine(9));
 check('wildcard domain unsupported', byLine(10).status === 'unsupported' && /example\.\*/.test(byLine(10).reason), byLine(10));
 check('site cosmetic filter kept', byLine(11).status === 'cosmetic' && out.cosmetic.includes('news.test##.sponsored'), byLine(11));

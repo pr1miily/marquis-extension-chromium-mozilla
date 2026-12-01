@@ -1,6 +1,6 @@
 # Marquis Shield — Stage 5: video ad protection
 
-Status: done 2026-12-01, uncommitted. No UI yet (Stage 8). The activity log feeds the Stage 6 statistics.
+Status: done 2026-12-01; committed in 4a3eb2e (2026-12-02). No UI yet (Stage 8). The activity log feeds the Stage 6 statistics.
 
 ## Layers (none of them YouTube-only)
 

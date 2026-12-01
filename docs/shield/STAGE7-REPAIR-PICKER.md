@@ -1,6 +1,6 @@
 # Marquis Shield — Stage 7: Shield Repair and Element Picker
 
-Status: done 2026-12-02, uncommitted. No UI yet: the Repair panel, the picker button and the saved-rules list are Stage 8. The worker API and storage below are what that UI uses.
+Status: done 2026-12-02; committed in 4a3eb2e (2026-12-02). No UI yet: the Repair panel, the picker button and the saved-rules list are Stage 8. The worker API and storage below are what that UI uses.
 
 ## Shield Repair
 

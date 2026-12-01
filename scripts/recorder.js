@@ -83,8 +83,9 @@ function render() {
     }[state] || '';
 
     // Toolbar badge so the state is visible from any tab (the countdown sets its own digits).
-    chrome.action.setBadgeBackgroundColor({ color: state === 'PAUSED' ? '#f59e0b' : '#ef4444' });
-    if (state !== 'READY') chrome.action.setBadgeText({ text: { RECORDING: 'REC', PAUSED: 'II' }[state] || '' });
+    // The worker's badge coordinator (scripts/badge.js) shows it above other badge states.
+    if (state !== 'READY') chrome.runtime.sendMessage({ action: 'marquisBadge', owner: 'recorder', text: { RECORDING: 'REC', PAUSED: 'II' }[state] || '',
+        color: state === 'PAUSED' ? '#f59e0b' : '#ef4444' }).catch(() => {});
     renderTimer();
 }
 
@@ -197,7 +198,7 @@ function countdown(s, seconds) {
         let left = seconds;
         const show = () => {
             el.textContent = left;
-            chrome.action.setBadgeText({ text: String(left) });
+            chrome.runtime.sendMessage({ action: 'marquisBadge', owner: 'recorder', text: String(left), color: '#ef4444' }).catch(() => {});
         };
         el.classList.remove('d-none');
         show();

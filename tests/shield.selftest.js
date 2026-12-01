@@ -100,7 +100,7 @@ function loadWorker() {
     });
     context.self = context;
     context.importScripts = (...files) => files.forEach(f => {
-        if (/notify_sources|focus_timer|url_list|dnr_registry|shield|site_blocklist/.test(f)) vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), context, { filename: f });
+        if (/notify_sources|badge|focus_timer|url_list|dnr_registry|shield|site_blocklist/.test(f)) vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), context, { filename: f });
     });
     vm.runInContext(fs.readFileSync(path.join(root, 'background.js'), 'utf8'), context, { filename: 'background.js' });
     return { ...env, context };
@@ -153,7 +153,10 @@ const ids = (list, lo, hi) => list.filter(r => r.id >= lo && r.id <= hi);
         check('settings: defaults for bad values', d.enabled === true && d.mode === 'standard' && d.version === 2);
         check('settings: only valid switched-off hosts kept', JSON.stringify(Object.keys(d.sites)) === '["ok.test"]');
         check('settings: custom list ids cleaned', JSON.stringify(d.custom.rulesets) === '["shield_a"]');
-        check('settings: missing config = Standard, on', JSON.stringify(S.normalize(undefined)) === JSON.stringify({ version: 2, enabled: true, mode: 'standard', custom: { rulesets: [] }, video: { enabled: true, autoSkip: true }, sites: {} }));
+        // Shield 2.0 fields are additive: a missing or old config reads with defaults that keep the earlier behaviour.
+        check('settings: missing config = Standard, on', JSON.stringify(S.normalize(undefined)) === JSON.stringify({ version: 2, enabled: true, mode: 'standard',
+            previousMode: 'standard', custom: { rulesets: [] }, regional: [], video: { enabled: true, autoSkip: true }, badge: false, defaults: S.DEFAULTS,
+            privacy: { fingerprinting: 'off', cookies: 'allow' }, sites: {} }), S.normalize(undefined));
         check('settings: hostOf', S.hostOf('https://www.Example.com/a?b') === 'www.example.com' && S.hostOf('chrome://settings') === null && S.hostOf('nope') === null);
         const catalog = [
             { id: 'shield_a', rules: 18000, modes: ['standard', 'aggressive'] },
@@ -258,7 +261,7 @@ const ids = (list, lo, hi) => list.filter(r => r.id >= lo && r.id <= hi);
         const now = 1000000;
         const cfg = S.normalize({ sites: {
             'a.test': { off: true }, 'exact.test': { off: true, scope: 'host' }, 'gone.test': { off: true, until: now - 1 },
-            'strict.test': { block3p: 'scripts' }, 'kid.strict.test': { cosmetic: false }, 'all.test': { block3p: 'all' },
+            'strict.test': { block3p: 'scripts' }, 'kid.strict.test': { cosmetic: false }, 'lax.strict.test': { block3p: 'lists' }, 'all.test': { block3p: 'all' },
             'deep.a.test': { block3p: 'all' } } });
         const rules = S.siteRules(cfg, now);
         const allow = rules.filter(r => r.action.type === 'allowAllRequests');
@@ -266,8 +269,9 @@ const ids = (list, lo, hi) => list.filter(r => r.id >= lo && r.id <= hi);
             allow[0].condition.requestDomains.join() === 'a.test' && allow[1].condition.regexFilter === '^https?://(?:exact\\.test)(?::[0-9]+)?/'
             && !JSON.stringify(rules).includes('gone.test'), allow);
         const scripts3p = rules.find(r => r.condition.resourceTypes && r.condition.resourceTypes.join() === 'script');
-        check('sites: block third-party scripts, a more specific profile excluded', scripts3p && scripts3p.condition.domainType === 'thirdParty'
-            && scripts3p.condition.initiatorDomains.join() === 'strict.test' && scripts3p.condition.excludedInitiatorDomains.join() === 'kid.strict.test', scripts3p);
+        // Shield 2.0: a child that does not set block3p inherits it (kid.strict.test); one that sets another value is excluded.
+        check('sites: block third-party scripts, a child setting another value excluded, others inherit', scripts3p && scripts3p.condition.domainType === 'thirdParty'
+            && scripts3p.condition.initiatorDomains.join() === 'strict.test' && scripts3p.condition.excludedInitiatorDomains.join() === 'lax.strict.test', scripts3p);
         check('sites: Allowlist beats a profile underneath it', S.siteOff(cfg, 'deep.a.test', now) && S.siteOff(cfg, 'x.a.test', now)
             && !S.siteOff(cfg, 'sub.exact.test', now) && S.siteOff(cfg, 'exact.test', now) && !S.siteOff(cfg, 'gone.test', now));
         check('sites: most specific profile wins', S.siteProfile(cfg, 'x.kid.strict.test', now).host === 'kid.strict.test' && S.siteProfile(cfg, 'y.strict.test', now).block3p === 'scripts');
@@ -382,6 +386,81 @@ const ids = (list, lo, hi) => list.filter(r => r.id >= lo && r.id <= hi);
         await S.repairSite('perm.test', 'cosmetic', { minutes: 5 });
         check('repair: a setting already off for good is not made temporary', !store.local.shieldConfig.sites['perm.test'].temp);
         check('repair: unknown kind and empty host list refused', await rejects(S.repairSite('x.test', 'nuke')) && await rejects(S.repairSite('x.test', 'allow', { hosts: [] })));
+    }
+    // Shield 2.0: global defaults, site overrides and their precedence (pure functions).
+    {
+        const { context } = loadWorker();
+        const S = context.ShieldCore;
+        const now = 1000000;
+        const old = S.normalize({ mode: 'aggressive', sites: { 'a.test': { block3p: 'scripts', cosmetic: false } } });
+        check('2.0 migration: an old config keeps its mode and site settings, defaults keep the old behaviour',
+            old.mode === 'aggressive' && old.sites['a.test'].block3p === 'scripts' && old.sites['a.test'].cosmetic === false
+            && old.defaults.cosmetic === true && old.defaults.block3p === 'lists' && old.privacy.cookies === 'allow' && old.badge === false, old);
+        const cfg = S.normalize({ sites: { 'example.test': { cosmetic: false }, 'shop.example.test': { cosmetic: true },
+            'deep.shop.example.test': { cosmetic: false }, 'exact.test': { cosmetic: false, scope: 'host' }, 'off.test': { off: true, cosmetic: true } } });
+        const v = (host) => S.effective(cfg, host, 'cosmetic', now);
+        check('2.0 precedence: most specific setting wins (parent off, child on, grandchild off), others inherit',
+            v('example.test').value === false && v('x.example.test').value === false && v('shop.example.test').value === true
+            && v('a.shop.example.test').value === true && v('deep.shop.example.test').value === false && v('other.test').source === 'default',
+            ['example.test', 'shop.example.test', 'a.shop.example.test', 'deep.shop.example.test'].map(v));
+        check('2.0 exact-host scope: applies to that address only', v('exact.test').value === false && v('sub.exact.test').value === true);
+        const scope = S.scriptScope(cfg, 'cosmetic', now);
+        check('2.0 content scripts: parent exclusion does not block the child override (own registration, grandchild excluded)',
+            scope.base.includes('*://*.example.test/*') && scope.base.includes('*://exact.test/*') && scope.base.includes('*://*.off.test/*')
+            && scope.extra.length === 1 && scope.extra[0].matches.join() === '*://*.shop.example.test/*'
+            && scope.extra[0].exclude.includes('*://*.deep.shop.example.test/*'), scope);
+        const offDefault = S.normalize({ defaults: { cosmetic: false }, sites: { 'on.test': { cosmetic: true } } });
+        const s2 = S.scriptScope(offDefault, 'cosmetic', now);
+        check('2.0 content scripts: default off runs only where a site turns it on', s2.base === null && s2.extra.length === 1 && s2.extra[0].matches.join() === '*://*.on.test/*', s2);
+
+        const catalog = [
+            { id: 'shield_ads', category: 'ads', modes: ['standard', 'aggressive'], rules: 10 },
+            { id: 'shield_priv', category: 'privacy', modes: ['standard', 'aggressive'], rules: 10 },
+            { id: 'shield_mal', category: 'malware', modes: ['standard', 'aggressive'], rules: 10 },
+            { id: 'shield_more', category: 'ads', modes: ['aggressive'], rules: 10 },
+            { id: 'shield_de', category: 'regional', modes: [], rules: 10 }];
+        const room = { rules: 1000, rulesets: 50 };
+        const ab = S.rulesetsFor(S.normalize({ mode: 'adblock', regional: ['shield_de'] }), catalog, room).enable.join();
+        check('2.0 Adblock-Only: ads and malware lists, no privacy lists, no Aggressive extras; regional lists added', ab === 'shield_ads,shield_mal,shield_de', ab);
+        check('2.0 regional lists added to Standard without switching to Custom',
+            S.rulesetsFor(S.normalize({ regional: ['shield_de'] }), catalog, room).enable.join() === 'shield_ads,shield_priv,shield_mal,shield_de');
+
+        const soc = S.normalize({ sites: { 'nofb.test': { socialFacebook: false }, 'yes.nofb.test': { socialFacebook: true } } });
+        const fb = S.socialRules(soc, now).filter(r => r.condition.urlFilter === '||connect.facebook.net^*/sdk.js');
+        check('2.0 social: default on = narrow allow everywhere except sites that turn it off; a child turning it back on gets its own rule',
+            fb.length === 2 && fb[0].action.type === 'allow' && !fb[0].condition.initiatorDomains && fb[0].condition.excludedInitiatorDomains.join() === 'nofb.test'
+            && fb[1].condition.initiatorDomains.join() === 'yes.nofb.test', fb);
+        const off = S.normalize({ defaults: { socialX: false }, sites: { 'embed.test': { socialX: true } } });
+        const xr = S.socialRules(off, now).filter(r => r.condition.urlFilter === '||platform.twitter.com/widgets.js');
+        check('2.0 social: default off = only the sites that turn it on', xr.length === 1 && xr[0].condition.initiatorDomains.join() === 'embed.test', xr);
+        check('2.0 social: never a whole social network allowed', !S.socialRules(soc, now).some(r => r.condition.requestDomains || /^\|\|[a-z.]+\^?$/.test(r.condition.urlFilter)));
+
+        const js = S.normalize({ sites: { 'nojs.test': { js: 'block' }, 'ok.nojs.test': { js: 'allow' } } });
+        const csp = S.siteRules(js, now, { cspJs: true }).filter(r => r.action.type === 'modifyHeaders');
+        check('2.0 Firefox JavaScript blocking: CSP header on that site, child allowing JavaScript excluded', csp.length === 1
+            && csp[0].condition.requestDomains.join() === 'nojs.test' && csp[0].condition.excludedRequestDomains.join() === 'ok.nojs.test'
+            && csp[0].action.responseHeaders[0].value === "script-src 'none'", csp);
+        check('2.0 JavaScript blocking: no CSP rules where the browser has a content setting', !S.siteRules(js, now).some(r => r.action.type === 'modifyHeaders'));
+    }
+    {
+        // Shield 2.0: the toolbar badge coordinator (scripts/badge.js).
+        const writes = [];
+        const ctx = vm.createContext({ console, chrome: { action: {
+            setBadgeText: async (d) => writes.push(['text', d.tabId ?? 'global', d.text]), setBadgeBackgroundColor: async (d) => writes.push(['color', d.tabId ?? 'global', d.color]) } } });
+        ctx.globalThis = ctx;
+        vm.runInContext(fs.readFileSync(path.join(root, 'scripts/badge.js'), 'utf8'), ctx);
+        const B = ctx.MarquisBadge;
+        const text = (tab) => (writes.filter(w => w[0] === 'text' && w[1] === tab).at(-1) || [])[2];
+        await B.set('shield', { text: '12', color: '#475569' }, 5); await B.flush();
+        check('badge: Shield count shows on its tab', text(5) === '12');
+        await B.set('notifications', { text: '3', color: '#ef4444' }); await B.flush();
+        check('badge: a notification count outranks the Shield count', text('global') === '3' && text(5) === '3');
+        await B.set('capture', { text: 'ERR', color: '#ef4444' }, 5); await B.flush();
+        check('badge: a capture error outranks both', text(5) === 'ERR');
+        await B.clear('capture', 5); await B.clear('notifications'); await B.flush();
+        check('badge: clearing higher states restores the Shield count', text(5) === '12' && text('global') === '');
+        await B.clear('shield', 5); await B.flush();
+        check('badge: a tab with no states of its own inherits the global badge again', text(5) === null);
     }
 
     console.log(failed ? `${failed} FAILED` : 'ALL PASS');

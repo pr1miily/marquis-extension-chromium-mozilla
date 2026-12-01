@@ -76,8 +76,6 @@
         const today = Object.values(ShieldStats.summary(stats, 1).blocked).reduce((a, b) => a + b, 0);
         const matches = site ? ShieldCore.siteMatches(config, site) : [];
         const allowEntry = matches.find(s => s.off);
-        const profile = site && ShieldCore.siteProfile(config, site);
-        const key = (profile && profile.host) || site; // where this site's options are saved
         const pending = matches.find(s => s.temp && s.temp.length && s.until);
         const [stateIcon, stateText] = STATE[state];
 
@@ -97,20 +95,40 @@
 
         let options = null;
         if (state === 'on') {
-            const changed = !!profile && ['cosmetic', 'scriptlets', 'video', 'level', 'block3p'].some(k => profile[k] != null);
-            const set = (patch) => ShieldCore.setProfile(key, patch);
+            const OPTION_KEYS = ['cosmetic', 'scriptlets', 'video', 'level', 'block3p', 'js', 'forget'];
+            const eff = (k) => ShieldCore.effective(config, site, k);
+            // What this site would get without its own setting (its parents', else the default).
+            const inherited = (k) => { const e = matches.find(x => x.host !== site && x[k] !== undefined); return e ? e[k] : config.defaults[k]; };
+            // Writes on this host only (never a parent, so other sites keep theirs); the inherited value removes the override.
+            const set = (k, v) => ShieldCore.setProfile(site, { [k]: v === inherited(k) ? null : v });
+            const changed = OPTION_KEYS.some(k => matches.some(x => x.host === site && x[k] !== undefined));
+            const tag = (k) => eff(k).source === 'site' ? ` Set for ${eff(k).host}.` : ' Default for all sites.';
+            const caps = ShieldPrivacy.caps();
+            const ask = (permission) => permission ? chrome.permissions.request({ permissions: [permission] }).catch(() => false) : Promise.resolve(true);
             options = h('details', { class: 'shd-group', open: changed || localStorage.getItem('shieldPopupOptions') === '1',
                 ontoggle: (e) => localStorage.setItem('shieldPopupOptions', e.target.open ? '1' : '0') },
                 h('summary', null, icon('bi-sliders'), 'Options for this site', changed && h('span', { class: 'shd-tag', text: 'Changed' }), h('i', { class: 'bi bi-chevron-down shd-chev', 'aria-hidden': 'true' })),
-                row('bi-eye-slash', 'Hide ad spaces', sw('shdCosmetic', 'Hide ad spaces', profile?.cosmetic !== false, (v) => set({ cosmetic: v ? null : false })),
-                    'Removes banners and empty ad frames.', 'shdCosmetic'),
-                row('bi-code-slash', 'Anti-adblock fixes', sw('shdScriptlets', 'Anti-adblock fixes', profile?.scriptlets !== false, (v) => set({ scriptlets: v ? null : false })),
-                    'Small fixes from the filter lists that stop ad walls.', 'shdScriptlets'),
-                row('bi-play-btn', 'Video ad protection', sw('shdVideo', 'Video ad protection', config.video.enabled && profile?.video !== false, (v) => set({ video: v ? null : false }), { disabled: !config.video.enabled }),
-                    config.video.enabled ? 'Ad SDK stand-in and the player\'s own Skip button.' : 'Off for all sites (Marquis Shield, Video Protection).', 'shdVideo'),
-                row('bi-layers', 'Hiding strength', select('shdLevel', 'Hiding strength', [['', 'As Shield mode'], ['aggressive', 'Aggressive']], profile?.level || '', (v) => set({ level: v || null }))),
-                row('bi-diagram-3', 'Third-party requests', select('shdBlock3p', 'Third-party requests', [['', 'As filter lists'], ['scripts', 'Block scripts'], ['all', 'Block all']], profile?.block3p || '',
-                    (v) => set({ block3p: v || null }))));
+                row('bi-eye-slash', 'Hide ad spaces', sw('shdCosmetic', 'Hide ad spaces', eff('cosmetic').value, (v) => set('cosmetic', v)),
+                    'Removes banners and empty ad frames.' + tag('cosmetic'), 'shdCosmetic'),
+                row('bi-code-slash', 'Anti-adblock fixes', sw('shdScriptlets', 'Anti-adblock fixes', eff('scriptlets').value, (v) => set('scriptlets', v)),
+                    'Small fixes from the filter lists that stop ad walls.' + tag('scriptlets'), 'shdScriptlets'),
+                row('bi-play-btn', 'Video ad protection', sw('shdVideo', 'Video ad protection', eff('video').value, (v) => set('video', v), { disabled: !config.video.enabled }),
+                    config.video.enabled ? 'Ad SDK stand-in and the player\'s own Skip button.' + tag('video') : 'Off for all sites (Marquis Shield, Video Protection).', 'shdVideo'),
+                row('bi-filetype-js', 'Block JavaScript', sw('shdJs', 'Block JavaScript', eff('js').value === 'block', async (v) => {
+                    // The permission prompt must come straight from the click.
+                    if (v && !(await ask(caps.js.permission))) return render();
+                    set('js', v ? 'block' : 'allow');
+                }, { disabled: caps.js.level === 'unsupported' }), 'Many sites need JavaScript; turn it back on if this one breaks.' + tag('js'), 'shdJs'),
+                row('bi-clock-history', 'Forget me when I close this site', sw('shdForget', 'Forget me when I close this site', eff('forget').value, async (v) => {
+                    if (v && !(await ask(caps.forget.permission))) return render();
+                    set('forget', v);
+                }), 'Clears its cookies and storage after its last tab closes; you will be signed out.', 'shdForget'),
+                row('bi-layers', 'Hiding strength', select('shdLevel', 'Hiding strength', [['standard', 'Standard'], ['aggressive', 'Aggressive']], eff('level').value, (v) => set('level', v)),
+                    'Element hiding only.'),
+                row('bi-diagram-3', 'Third-party requests', select('shdBlock3p', 'Third-party requests', [['lists', 'As filter lists'], ['scripts', 'Block scripts'], ['all', 'Block all']], eff('block3p').value,
+                    (v) => set('block3p', v))),
+                changed && h('div', { class: 'shd-actions' }, btn('Use the defaults on this site', 'bi-arrow-counterclockwise',
+                    () => ShieldCore.setProfile(site, Object.fromEntries(OPTION_KEYS.map(k => [k, null]))))));
         }
 
         let armed = 0;
@@ -125,6 +143,7 @@
                 if (r && r.ok) window.close();
             }),
             state === 'blocked' && btn('Manage blocked sites', 'bi-globe2', () => openPage('sites')),
+            state === 'on' && chrome.extension.inIncognitoContext && h('span', { class: 'shd-row-hint', text: 'Hidden elements are saved as normal filters and also apply in regular windows.' }),
             blockBtn);
 
         root.replaceChildren(...[
@@ -132,7 +151,7 @@
             countEl, note, options, actions,
             row('bi-globe2', 'Shield on all sites',
                 h('div', { class: 'd-flex align-items-center gap-3' },
-                    select('shieldMode', 'Blocking mode', [['standard', 'Standard'], ['aggressive', 'Aggressive'], ['custom', 'Custom']], config.mode, (v) => ShieldCore.update({ mode: v })),
+                    select('shieldMode', 'Blocking mode', [['standard', 'Standard'], ['aggressive', 'Aggressive'], ['adblock', 'Adblock-Only'], ['custom', 'Custom']], config.mode, (v) => ShieldCore.setMode(v)),
                     sw('shieldOn', 'Shield on all sites', config.enabled, (v) => ShieldCore.update({ enabled: v }))),
                 `${n(today)} requests blocked today on this device.`),
             h('div', { class: 'shd-links' },

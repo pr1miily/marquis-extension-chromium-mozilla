@@ -22,7 +22,7 @@
     "declarativeNetRequest",
     "webRequest"
   ],
-  "optional_permissions": ["declarativeNetRequestFeedback"],
+  "optional_permissions": ["declarativeNetRequestFeedback", "contentSettings", "privacy", "browsingData"],
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],

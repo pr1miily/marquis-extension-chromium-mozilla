@@ -5,11 +5,13 @@
 // size of the first section shown). Firefox: the harness sets extensions.openPopupWithoutUserGesture.enabled; the
 // driver cannot attach to the popup, so checks run on its window from an extension page (extension.getViews), and
 // there are no screenshots.
+import fs from 'node:fs';
 import path from 'node:path';
 import { start, sleep } from './harness.mjs';
 
 const which = process.argv[2] || 'chrome';
 const out = path.resolve(process.argv[3] || 'shots');
+fs.mkdirSync(out, { recursive: true });
 const ff = which === 'firefox';
 const ADS = ['securepubads.g.doubleclick.net/tag/js/gpt.js', 'www.google-analytics.com/analytics.js', 'sb.scorecardresearch.com/beacon.js', 'ib.adnxs.com/ttj'];
 const t = await start(which, (u, req, res) => {

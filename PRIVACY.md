@@ -22,6 +22,15 @@ send the pages you visit or what it blocks anywhere. Shield's statistics are cou
 days (by day, category, site name and blocked host name, never full page addresses); you can reset them. The
 Inspector's list of blocked requests for a tab lives only until that tab loads another page or the browser closes.
 
+Shield's Privacy settings use the browser itself, and each one asks for its permission only when you turn it on:
+page JavaScript and per-site cookie settings ("contentSettings", Chrome-based browsers), the browser's cookie
+policy and Firefox's fingerprinting resistance ("privacy"), and "Forget me when I close this site"
+("browsingData"). For a site you mark Forget me, Shield remembers only that site's host names until its data is
+cleared, and asks the browser to delete that site's cookies and storage after its last tab closes; it never deletes
+passwords, history, downloads or other sites' data. Blocks in private windows are never added to the statistics.
+The toolbar count lives only in the browser session. A contact address you save for broken-site reports stays on
+this device; Shield never sends reports: it writes the text for you to read, copy and send yourself.
+
 ## 3. Third-Party Couriers
 
 These services are contacted only when you use the tool named, except the network indicator:

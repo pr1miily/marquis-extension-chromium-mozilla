@@ -1,6 +1,6 @@
 # Marquis Shield — Stage 3: core filtering
 
-Status: done 2026-12-01, uncommitted. No Shield UI yet (Stage 8); everything below is driven by storage and verified by tests.
+Status: done 2026-12-01; committed in 4a3eb2e (2026-12-02). No Shield UI yet (Stage 8); everything below is driven by storage and verified by tests.
 
 ## What it does now
 

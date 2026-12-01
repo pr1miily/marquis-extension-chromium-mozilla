@@ -22,7 +22,11 @@ globalThis.ShieldCustom = globalThis.ShieldCustom || (() => {
         noopmp3: 'noopmp3.mp3', 'noop-0.1s.mp3': 'noopmp3.mp3', noopmp4: 'noopmp4.mp4', 'noop-1s.mp4': 'noopmp4.mp4',
         noopvast2: 'noopvast02.xml', 'noop-vast2.xml': 'noopvast02.xml', noopvast3: 'noopvast03.xml', 'noop-vast3.xml': 'noopvast03.xml',
         noopvast4: 'noopvast04.xml', 'noop-vast4.xml': 'noopvast04.xml',
-        'google-ima3': 'google-ima3.js', 'google-ima.js': 'google-ima3.js', 'google-ima3.js': 'google-ima3.js' };
+        'google-ima3': 'google-ima3.js', 'google-ima.js': 'google-ima3.js', 'google-ima3.js': 'google-ima3.js',
+        'googletagservices_gpt.js': 'googletagservices-gpt.js', 'googletagservices-gpt.js': 'googletagservices-gpt.js', 'googletagservices-gpt': 'googletagservices-gpt.js',
+        'googlesyndication_adsbygoogle.js': 'googlesyndication-adsbygoogle.js', 'googlesyndication-adsbygoogle.js': 'googlesyndication-adsbygoogle.js',
+        'googlesyndication-adsbygoogle': 'googlesyndication-adsbygoogle.js', 'amazon_apstag.js': 'amazon-apstag.js', 'amazon-apstag.js': 'amazon-apstag.js',
+        'amazon-apstag': 'amazon-apstag.js', 'prebid-ads.js': 'prebid-ads.js', 'prebid-ads': 'prebid-ads.js' };
     const UNSUPPORTED_OPTION = /\$(?:.*,)?\s*(csp|removeparam|replace|redirect-rule|header|permissions|denyallow|popunder|cname|to|method|uritransform|urltransform|ipaddress|badfilter)\b/;
     const HIDE_EXCEPTION = /^@@.*\$(?:[^,]*,)*(?:generichide|ghide|elemhide|ehide|specifichide|shide)(?:,|$)/;
     const COSMETIC = /#@?[?$%]?#/;
