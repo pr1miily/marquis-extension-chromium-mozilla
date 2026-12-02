@@ -264,7 +264,7 @@ Not verified in a real browser:
 
 **Node self-tests:** `background`, `shield`, `shield_custom`, `url_list` and `seo_crawler` all pass.
 
-**Page self-tests** (in headless Chrome): `meet_attendance` 4, `mq_float` 29 and `safe_html` 12, all pass.
+**Page self-tests** (in headless Chrome): `meet_attendance` 4, `mq_float` 29 and `safe_html` 12, all pass. (`meet_attendance` was later removed with its tool, section 16.)
 
 **One test race fixed:** `e2e_shield2` closed the Facebook fixture page right after dispatching `play`, which could drop the report message. It now waits one second; Chrome passed 28/28 twice afterwards.
 
@@ -313,7 +313,7 @@ Every suite above ran on the final build. `e2e_stage8` was re-run after a last t
 
 **Node self-tests:** `background`, `shield`, `shield_custom`, `url_list` and `seo_crawler` pass, and the new `scriptlets` test passes 16/16.
 
-**Page self-tests** (headless Chrome): `meet_attendance` 4, `mq_float` 29 and `safe_html` 12, all pass.
+**Page self-tests** (headless Chrome): `meet_attendance` 4, `mq_float` 29 and `safe_html` 12, all pass. (`meet_attendance` was later removed with its tool, section 16.)
 
 **Not run:**
 
@@ -328,3 +328,56 @@ Every suite above ran on the final build. `e2e_stage8` was re-run after a last t
 - **Packages:** `dist/marquis-chrome-4.0.41927.zip` (57.98 MB) and `dist/marquis-firefox-4.0.41927.zip` (57.98 MB).
 - **Contents verified:** 10 adapter modules, the new engine, the regenerated scriptlet files (8 contain the shared `no-fetch-if` wrapper), 18 redirect stand-ins, the same optional permissions, and the unchanged Firefox add-on ID.
 - **Version not raised.** The repository raises the version in a dedicated release commit ("Marquis 4.0.41926" → "Marquis 4.0.41927"). Nothing is being released now. The next release should be 4.0.41928 in both manifests.
+
+## 16. Maintenance: two tools removed, video reparenting fixed (2026-12-02, on `9663913`)
+
+The starting point was `main` at `9663913`, equal to `origin/main`, with no later commits. The only untracked item is the user's `Marquis Store Images/`, which was left alone.
+
+### Network Monitor removed
+
+- **What it was:** the toolbar button `networkMonitorContainer`. While the popup was open, `script.js` fetched `https://1.1.1.1/cdn-cgi/trace` at once and every 5 seconds and showed the round-trip time. A click opened Speed Test.
+- **Removed:** the button (`Marquis.html`), the monitor code in `script.js` (`pingInterval`, `checkNetworkHealth`, `updateNetworkUI`, the click handler), and the "network indicator" entry in the privacy policy (in-app and `PRIVACY.md`).
+- **Nothing else belonged to it:** no worker code, no storage key, no permission. Speed Test is a separate tool and stays.
+
+### Google Meet Auto-Attendance removed
+
+- **What it was:** the tool section `meetAttendanceSection`. On a click, it ran `scrapeGoogleMeetParticipants` in the active Meet tab (`scripting.executeScript`) and offered a CSV.
+- **Removed:** the menu option, the template, the `SECTION_SCRIPTS` entry, `scripts/meet_attendance.js`, its page self-test (`tests/meet_attendance.selftest.html` and `.js`), its README lines and its mention in the privacy policy.
+- **Host permission:** `https://meet.google.com/*` is removed from the Chrome manifest. Only this tool used it, and `<all_urls>` already covers that host, so the effective permissions do not change. The Firefox manifest never had it.
+- **Kept:** `scripting`, `tabs` and `activeTab`, which other tools use. No storage key belonged to the tool. A favorite or usage-history entry saved for it stays in storage (no storage cleanup), and Home ignores it because it shows only tools that exist.
+
+### Video reparenting
+
+A `<video>` moved into another player that stays on the page left the old player tracked, and the new player got a second entry for the same video. Moving one video through 25 players filled the 20-observer cap, so a later player's ad, signalled only by a class change, was missed. The new `e2e_video` checks reproduced this before the fix (8 of the 11 new checks failed in Chrome). The defect, the fix and the checks are in [VIDEO-ENGINE.md](VIDEO-ENGINE.md), section 3. The engine's status message now also names each tracked player and its video by element id. Only Marquis' own pages can request it.
+
+### Tests on the final build
+
+| Suite | Chrome 158 | Brave (158) | Firefox 161 |
+|---|---|---|---|
+| `e2e_stage2` … `e2e_stage8` | 18 / 25 / 18 / 16 / 10 / 15 / 7 | 18 / 25 / 18 / 16 / 10 / 15 / 7 | 18 / 26 / 18 / 16 / 10 / 15 / 7 |
+| `e2e_shield2` | 28/28 | 28/28 | 27/27 |
+| `e2e_hardening` | 15/15 | 15/15 | 10/10 |
+| `e2e_video` (the 25 earlier checks plus 11 reparenting checks) | 36/36 | 36/36 | 36/36 |
+| `popup_real` | 8/8 | 8/8 | 8/8 |
+| Removal check (one-off script, not committed) | 8/8 | 8/8 | 8/8 |
+
+The removal check opens the built `Marquis.html` with a favorite and a usage-history entry saved for the removed tool. It confirms that:
+
+- no Network Monitor element is shown;
+- no request goes to `1.1.1.1` within 8 seconds;
+- no Meet Attendance option, template or text remains;
+- the privacy text no longer mentions either tool;
+- the other toolbar buttons are present;
+- Speed Test still opens;
+- `scripts/meet_attendance.js` and the Meet host permission are not in the build;
+- no page errors occur.
+
+**Node self-tests:** `background`, `shield`, `shield_custom`, `url_list`, `seo_crawler` and `scriptlets` pass. **Page self-tests** (headless Chrome): `mq_float` 29 and `safe_html` 12 pass.
+
+**Not run:** the live video checks (`live_video.mjs`), which this change does not affect. Reparenting on real sites (miniplayers, theatre mode) is unverified.
+
+### Build
+
+- **Packages:** `dist/marquis-chrome-4.0.41927.zip` and `dist/marquis-firefox-4.0.41927.zip` (57.97 MB each).
+- **Not in either build:** `scripts/meet_attendance.js` and any Network Monitor or Meet Attendance markup.
+- **Unchanged:** the name, the version (4.0.41927), the Firefox add-on ID and every other permission.

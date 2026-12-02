@@ -35,7 +35,7 @@ yourself.
 
 ## 3. Third-Party Couriers
 
-These services are contacted only when you use the tool named, except the network indicator:
+These services are contacted only when you use the tool named:
 
 - **Weather**: *open-meteo.com* receives the city you search or, if you choose GPS, your coordinates. The radar
   map loads from *windy.com* with those coordinates.
@@ -48,13 +48,11 @@ These services are contacted only when you use the tool named, except the networ
 - **Feedback**: *web3forms.com* receives your message, your email if you give it, your browser's user agent and
   the extension version.
 - **Support**: the *ko-fi.com* page loads only when you open "A bowl of milk?".
-- **Network indicator**: while the popup is open it sends a small request to Cloudflare (*1.1.1.1*) every few
-  seconds to measure your connection. No data of yours is included.
 - **Marquis Shield subscriptions**: only if you add a filter-list address yourself, Shield downloads that list
   from the address you entered, when you add it and once a day. The request carries no cookies and no data of
   yours; like any download, the site sees your IP address. Built-in lists are never downloaded.
 
-Tools that read a web page (SEO, QA, highlighter, Meet attendance) do that work inside your browser.
+Tools that read a web page (SEO, QA, highlighter) do that work inside your browser.
 After uninstalling, the browser opens a short feedback page.
 
 ## 4. Analytics & Tracking

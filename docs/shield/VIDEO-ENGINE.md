@@ -2,14 +2,14 @@
 
 ## Status and labels
 
-**History.** The engine was introduced in commit `65002c2`. The 2026-12-02 release-readiness pass on top of it fixed four things:
+**History.** The engine was introduced in commit `65002c2`. The release-readiness pass, committed as `9663913`, fixed four things:
 
 - the player lifecycle;
 - the IMA signal;
 - the generic wrapper search;
 - scriptlet nesting.
 
-It also improved the live checks. These later changes are not committed until approved.
+It also improved the live checks. A later maintenance change fixes how players are released when their `<video>` moves into another player that stays on the page (section 3, "Reparenting").
 
 Video protection is one engine for every site. Platform adapters exist only where a site needs one.
 
@@ -43,10 +43,11 @@ Video protection is one engine for every site. Platform adapters exist only wher
 - **Cross-origin player frames** (YouTube or Dailymotion embeds, IMA frames) run their own copy of the engine. Nothing reaches into a frame it does not run in, so the IMA Skip button inside Google's frame cannot be clicked.
 - **Chrome, Brave and Firefox behave the same,** except that Firefox reports only network blocks it can attribute to a Shield list. A path-only rule blocks there but is not reported.
 
-## 3. Player lifecycle (fixed in this pass)
+## 3. Player lifecycle
 
-- **The defect.** Before, each player got a `MutationObserver` on its own `class` attribute, which also had to notice the player's removal. Removing a player does not change its class, so released players kept their observer, and the 20-observer cap could fill up for good.
-- **Tracking.** Players are now kept in a `Map` and released explicitly. Their class observer is disconnected and their state dropped as soon as the player or its video leaves the page.
+- **The defect (fixed in `9663913`).** Before, each player got a `MutationObserver` on its own `class` attribute, which also had to notice the player's removal. Removing a player does not change its class, so released players kept their observer, and the 20-observer cap could fill up for good.
+- **Tracking.** Players are kept in a `Map`, one entry per `<video>`, and released explicitly. Their class observer is disconnected and their state dropped as soon as the player leaves the page or no longer holds its video.
+- **Reparenting (fixed after `9663913`).** A `<video>` moved into another player that stays on the page left the old player tracked: it kept its class observer and a stale link to a video it no longer held, and the new player got a second entry for the same video. Moving one video through 25 players left 26 entries and filled the 20-observer cap, so a later player's ad, signalled only by a class change, was missed (reproduced in `e2e_video.mjs` before the fix). Now the removal observer also releases a player that no longer contains its video, and tracking a video releases any other entry for that same video (a video wrapped in place by a new player inside its old wrapper). Ad state does not carry over: the new player starts clean, and the old entry is dropped without a report.
 - **Removal detection.** One document-level `childList` observer finds removals. It exists only while at least one player is tracked and stops when the last one is released. On a page without video there are no observers at all.
 - **Replacement.** A player that starts showing another `<video>` is released and tracked again. A replaced player element is a new entry.
 - **Navigation.** An adapter's navigation event (YouTube `yt-navigate-finish`) releases everything.
@@ -60,7 +61,14 @@ Video protection is one engine for every site. Platform adapters exist only wher
   - several players removed at once are all released, and the document observer stops;
   - 30 insert / ad / remove cycles leave nothing tracked and produce exactly one report per ad;
   - a new player is still handled after the churn;
-  - repeated YouTube navigations release everything.
+  - repeated YouTube navigations release everything;
+  - a video moved between two connected players: the old entry is released at once, the new player is tracked once;
+  - detection follows the moved video, and the old player is ignored;
+  - moves between adapter types (generic, JW Player, Video.js) and into nested wrappers, including a video wrapped in place by Video.js, keep one entry under the right adapter;
+  - removing the old players after a move leaves the new one tracked;
+  - 25 moves through new players leave one entry, and a later player still gets a class observer;
+  - three players rotating their videos at once: stale entries dropped, then one correct entry per player;
+  - one report per ad across all moves, and nothing left tracked at the end.
 
 ## 4. Generic fallback (unknown players)
 
@@ -70,7 +78,7 @@ Video protection is one engine for every site. Platform adapters exist only wher
 - **an IMA ad `<video>` actually playing** (not paused or ended, with data) over at least half of the content video;
 - an ad label with its countdown inside the player ("Ad 0:15").
 
-**Tightened in this pass:** an IMA container that is present and sized but plays nothing (SDK loaded, no ad served) is **not** an ad. Before, a visible container was enough. There is a fixture for both cases.
+**Tightened in `9663913`:** an IMA container that is present and sized but plays nothing (SDK loaded, no ad served) is **not** an ad. Before, a visible container was enough. There is a fixture for both cases.
 
 **Wrapper search fixed:** it measured the current element instead of its parent before climbing, so sibling players inside one container merged into one tracked player. It now climbs only while the parent is about the video's size and holds no other video.
 
@@ -112,7 +120,7 @@ Each outcome is counted separately, never added to blocked requests, and never c
 
 - **`no-fetch-if` / `prevent-fetch` and `no-xhr-if` / `prevent-xhr`** (Marquis-written):
   - A request that does not match keeps its original behaviour: the same method and options, the real answer, and its promise or events. Only matching requests get an empty 200.
-  - **Fixed in this pass:** several filters on one page now share one wrapper instead of nesting proxies. `no-xhr-if` answers each `responseType` with the right empty value (JSON and document `null`, `Blob`, `ArrayBuffer`). A malformed request falls through to the original.
+  - **Fixed in `9663913`:** several filters on one page now share one wrapper instead of nesting proxies. `no-xhr-if` answers each `responseType` with the right empty value (JSON and document `null`, `Blob`, `ArrayBuffer`). A malformed request falls through to the original.
   - Covered by `tests/scriptlets.selftest.mjs`: 16 checks, including unmatched pass-through, `Request` objects, the method filter, an invalid regex that matches nothing, and no nesting.
 - **`json-prune` / `json-prune-fetch-response`:** unchanged, used by the lists for YouTube player-response pruning.
 - **Not implemented:**
@@ -153,11 +161,11 @@ Live visits ran on 2026-12-02 with `tools/shield-poc/live_video.mjs`, Standard m
 
 ## 9. Tests
 
-**`e2e_video.mjs`** (fixtures): 25/25 in Chrome, Brave and Firefox. On top of the earlier 14 checks, it adds:
+**`e2e_video.mjs`** (fixtures): 36/36 in Chrome, Brave and Firefox. On top of the earlier 14 checks, it adds:
 
 - an IMA container with no ad playing, left alone;
 - an IMA ad video really playing (a canvas stream), skipped;
-- the lifecycle checks in section 3.
+- the lifecycle and reparenting checks in section 3 (the status message names each tracked player and its video by element id, so the checks can compare the engine's links with the page).
 
 **`live_video.mjs`** records, for each visit:
 
@@ -192,7 +200,7 @@ If something breaks, use Shield → Repair on that tab and include what it lists
 
 - **Pages without video** do nothing: media listeners only, no observers (counter-checked).
 - **No polling.** `timeupdate` is throttled to once per 400 ms per video.
-- **Removal observer:** one document `childList` observer, only while players are tracked. Its callback ignores mutation batches without removed nodes.
+- **Removal observer:** one document `childList` observer, only while players are tracked. Its callback ignores mutation batches without removed nodes; otherwise it checks each tracked player with `isConnected` and `contains()` (no layout).
 - **Class observers:** one per player, at most 20, released with the player.
 - **Generic label search:** no more than 300 elements per check, and only for players without adapter markup.
 - **Storage:** the video activity log is capped at 200 entries per session.
@@ -205,4 +213,5 @@ If something breaks, use Shield → Repair on that tab and include what it lists
 - **Adapters for current Video.js and Plyr markup:** untested live, because the official sites moved to new markup.
 - **IMA in iframes and VPAID:** ads rendered in cross-origin iframes cannot be seen or skipped from the page.
 - **SSAI** is reported, never removed.
+- **Reparenting is proven on fixtures only.** How real players move their `<video>` (miniplayers, theatre mode, picture-in-picture wrappers) was not observed live.
 - **Firefox** reports only network blocks it can attribute to a Shield list.

@@ -33,8 +33,7 @@
   "host_permissions": [
     "<all_urls>",
     "http://*/*",
-    "https://*/*",
-    "https://meet.google.com/*"
+    "https://*/*"
   ],
   "icons": {
     "16": "img/46087a1c-4b4d-4a36-a268-1b57cb06908c.png",

@@ -10,9 +10,10 @@
 // Outcomes: skipped (moved past the ad through its own Skip control), unsuccessful (the ad played), overlay-removed,
 // not-removable (stitched into the stream), detected (identified, not removed), compat (anti-adblock wall or player
 // error). The worker adds network-blocked and sdk-replaced from the network side.
-// Lifecycle: tracked players live in a Map and are released as soon as the player or its video leaves the page. One
-// document-level childList observer exists only while something is tracked (it only looks for removals); each player
-// also gets a class observer (ad start/end) while there is room, else media events alone drive it.
+// Lifecycle: tracked players live in a Map (one entry per <video>) and are released as soon as the player leaves the
+// page or no longer holds its video (removed, or moved into another player). One document-level childList observer
+// exists only while something is tracked (it only looks for removals); each player also gets a class observer (ad
+// start/end) while there is room, else media events alone drive it.
 (() => {
     if (globalThis.__marquisShieldVideo) return; // isolated world: the page cannot see this flag
     globalThis.__marquisShieldVideo = true;
@@ -118,12 +119,15 @@
         if (!tracked.size && removalObserver) { removalObserver.disconnect(); removalObserver = null; }
     }
     const releaseAll = () => { for (const p of [...tracked.keys()]) release(p); pageReported.clear(); };
-    function sweep() { for (const [p, s] of [...tracked]) if (!p.isConnected || !s.video.isConnected) release(p); }
+    // A player is released once it no longer holds its video: removed, the video removed, or the video moved elsewhere.
+    function sweep() { for (const [p, s] of [...tracked]) if (!p.isConnected || !p.contains(s.video)) release(p); }
 
     function track(a, p, video) {
         let s = tracked.get(p);
         if (s && s.video !== video) { release(p); s = null; } // the player now shows another <video>
         if (s) return s;
+        // One entry per <video>: a video re-wrapped inside its old player (still connected, still holding it) moves over.
+        for (const [q, o] of [...tracked]) if (o.video === video) release(q);
         s = { a, video, ad: false, since: 0, skipped: false, reported: new Set(), observer: null };
         if (classObservers < MAX_CLASS_OBSERVERS && typeof MutationObserver === 'function') {
             // Ad start/end shows as a class change on many players: react at once instead of waiting for timeupdate.
@@ -204,7 +208,7 @@
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         if (!request || request.action !== 'shieldVideoState' || sender.id !== chrome.runtime.id || !String(sender.url || '').startsWith(chrome.runtime.getURL(''))) return false;
         sendResponse({ host, tracked: tracked.size, classObservers, removalObserver: !!removalObserver,
-            players: [...tracked.values()].map(s => ({ adapter: s.a.name, ad: s.ad, observed: !!s.observer })) });
+            players: [...tracked].map(([p, s]) => ({ adapter: s.a.name, ad: s.ad, observed: !!s.observer, id: p.id || null, video: s.video.id || null })) });
         return false;
     });
 })();

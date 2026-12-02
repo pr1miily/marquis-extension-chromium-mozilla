@@ -26,11 +26,6 @@
 			<div class="d-flex align-items-center text-body gap-1">
 				<!-- Toolbar buttons: the inner position-relative span anchors each badge to its icon. -->
 
-				<button type="button" id="networkMonitorContainer" class="mq-icon-btn" title="Checking network..." aria-label="Network status">
-					<i id="networkIcon" class="bi bi-wifi text-secondary transition-icon fs-6" aria-hidden="true"></i>
-					<span id="networkPing" class="fw-bold font-monospace text-secondary" style="font-size: var(--mq-fs-xs);">PING...</span>
-				</button>
-
 				<button type="button" id="notifContainer" class="mq-icon-btn" title="Notifications" aria-label="Notifications">
 					<span class="position-relative d-inline-flex">
 						<i id="notifIcon" class="bi bi-bell-fill text-secondary transition-icon fs-6" aria-hidden="true"></i>
@@ -102,7 +97,6 @@
 									<option value="worldTime" data-icon="bi bi-clock-history" data-color="#3b82f6">World Time</option>
 									<option value="dictionarySection" data-icon="bi bi-book-half" data-color="#a855f7">Dictionary & Thesaurus</option>
 									<option value="fpSection" data-icon="bi bi-camera-reels-fill" data-color="#ef4444">Screen Capture & Recorder</option>
-									<option value="meetAttendanceSection" data-icon="bi bi-camera-video" data-color="#ef4444">Google Meet Auto-Attendance</option>
 								</optgroup>
 
 								<optgroup label="Web & Media Tools">
@@ -179,49 +173,6 @@
 				</div>
 
 				<!-- 🏢 WORKFORCE MANAGEMENT -->			
-
-				<!-- G-meet Section -->
-				<template id="tmpl_meetAttendanceSection" class="d-none">
-					<div class="card bg-body-tertiary shadow-sm mb-2 border">
-
-						<div class="card-header mq-section-header">
-							<h6 class="mb-0 fw-bold">
-								<i class="bi bi-camera-video me-2"></i>Meet Auto-Attendance
-							</h6>
-							<button class="mq-icon-btn favorite-star" data-section="meetAttendanceSection" title="Add to favorites">
-								<i class="bi bi-star text-warning"></i>
-							</button>
-						</div>
-
-						<div class="card-body">
-							<div class="alert alert-info border-0 bg-info-subtle text-info-emphasis small mb-3">
-								<i class="bi bi-info-circle-fill me-2"></i>
-								<strong>How it works:</strong> Open the "People" sidebar in an active Google Meet tab and scroll to the bottom. Then, click "Scan Meeting" below.
-							</div>
-
-							<div class="d-flex gap-2 mb-3">
-								<button id="meetScanBtn" class="btn btn-primary fw-bold w-100 shadow-sm">
-									<i class="bi bi-search me-1"></i> Scan Meeting Tab
-								</button>
-							</div>
-
-							<div id="meetResultsArea" class="d-none animate__animated animate__fadeIn">
-								<div class="d-flex justify-content-between align-items-center mb-2">
-									<span class="fw-bold text-success" id="meetCountBadge">0 Participants Found</span>
-									<button id="meetDownloadCsv" class="btn btn-sm btn-link text-decoration-none text-success p-0 fw-bold">
-										<i class="bi bi-download"></i> CSV
-									</button>
-								</div>
-								
-								<div class="bg-body border border-secondary-subtle rounded p-2 mb-2">
-									<ul id="meetParticipantList" class="list-group list-group-flush small overflow-auto custom-scrollbar" style="max-height: 250px;">
-									</ul>
-								</div>
-							</div>
-
-						</div>
-					</div>
-				</template>
 
 				<!-- Kanban Section -->
 				<template id="tmpl_kanbanSection" class="d-none">
@@ -3616,7 +3567,7 @@
                     <p>Shield's Privacy settings use the browser itself, and each one asks for its permission only when you turn it on: page JavaScript and per-site cookie settings (&quot;contentSettings&quot;, Chrome-based browsers), the browser's cookie policy and Firefox's fingerprinting resistance (&quot;privacy&quot;), and &quot;Forget me when I close this site&quot; (&quot;browsingData&quot;). For a site you mark Forget me, Shield remembers only that site's host names until its data is cleared, and asks the browser to delete that site's cookies and storage after its last tab closes (never while a tab of the same domain is open, never after you turn Forget me off, and not while Shield is off); it never deletes passwords, history, downloads, private-window data or other sites' data. Blocks in private windows are never added to the statistics. The toolbar count lives only in the browser session. A contact address you save for broken-site reports stays on this device; Shield never sends reports: it writes the text for you to read, copy and send yourself.</p>
 
                     <h6 class="fw-bold text-body mb-2 mt-3">3. Third-Party Couriers</h6>
-                    <p>These services are contacted only when you use the tool named, except the network indicator:</p>
+                    <p>These services are contacted only when you use the tool named:</p>
                     <ul class="ps-3 mb-2">
                         <li><strong>Weather</strong>: <em>open-meteo.com</em> receives the city you search or, if you choose GPS, your coordinates. The radar map loads from <em>windy.com</em> with those coordinates.</li>
                         <li><strong>Text Extractor</strong>: <em>ocr.space</em> receives the image or PDF you choose to read.</li>
@@ -3626,10 +3577,9 @@
                         <li><strong>License</strong>: <em>gumroad.com</em> receives your license key when you activate or re-check it.</li>
                         <li><strong>Feedback</strong>: <em>web3forms.com</em> receives your message, your email if you give it, your browser's user agent and the extension version.</li>
                         <li><strong>Support</strong>: the <em>ko-fi.com</em> page loads only when you open "A bowl of milk?".</li>
-                        <li><strong>Network indicator</strong>: while the popup is open it sends a small request to Cloudflare (<em>1.1.1.1</em>) every few seconds to measure your connection. No data of yours is included.</li>
                         <li><strong>Marquis Shield subscriptions</strong>: only if you add a filter-list address yourself, Shield downloads that list from the address you entered, when you add it and once a day. The request carries no cookies and no data of yours; like any download, the site sees your IP address. Built-in lists are never downloaded.</li>
                     </ul>
-                    <p>Tools that read a web page (SEO, QA, highlighter, Meet attendance) do that work inside your browser. After uninstalling, the browser opens a short feedback page.</p>
+                    <p>Tools that read a web page (SEO, QA, highlighter) do that work inside your browser. After uninstalling, the browser opens a short feedback page.</p>
 
                     <h6 class="fw-bold text-body mb-2 mt-3">4. Analytics & Tracking</h6>
                     <p>The Marquis employs no hidden trackers, no analytics engines, and no telemetry. Your workflow remains entirely undisturbed and unmonitored.</p>

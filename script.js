@@ -106,7 +106,6 @@ document.addEventListener("DOMContentLoaded", async function () {
         languageCodeSection:    ['scripts/language_code.js'],
         dictionarySection:      ['scripts/dictionary.js'],
         fpSection:              ['scripts/fsPopup.js'],
-        meetAttendanceSection:  ['scripts/meet_attendance.js'],
         qadevSection:           ['scripts/qadev.js'],
         cssInspectorSection:    ['scripts/css_inspector.js'],
         seoSection:             ['scripts/seo_crawler.js', 'scripts/seo.js'],
@@ -748,79 +747,6 @@ document.addEventListener("DOMContentLoaded", async function () {
         };
         update();
         kaInterval = setInterval(update, 1000);
-    }
-
-
-    // ==========================================
-    // 📶 LIVE NETWORK HEALTH MONITOR
-    // ==========================================
-    let pingInterval;
-
-    async function checkNetworkHealth() {
-        const icon = document.getElementById('networkIcon');
-        const pingText = document.getElementById('networkPing');
-        const container = document.getElementById('networkMonitorContainer');
-        if (!icon || !pingText || !container) return;
-
-        if (!navigator.onLine) {
-            updateNetworkUI(0, 'offline', icon, pingText, container);
-            return;
-        }
-
-        const startTime = performance.now();
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 3000);
-
-        try {
-            await fetch('https://1.1.1.1/cdn-cgi/trace', {
-                mode: 'no-cors', cache: 'no-store', signal: controller.signal
-            });
-            clearTimeout(timeoutId);
-            const ping = Math.round(performance.now() - startTime);
-            updateNetworkUI(ping, 'online', icon, pingText, container);
-        } catch (error) {
-            clearTimeout(timeoutId);
-            updateNetworkUI(0, 'error', icon, pingText, container);
-        }
-    }
-
-    function updateNetworkUI(ping, status, icon, pingText, container) {
-        if (status === 'offline' || status === 'error') {
-            icon.className = "bi bi-wifi-off text-danger transition-icon fs-6";
-            pingText.innerText = "OFFLINE";
-            pingText.className = "ms-1 fw-bold font-monospace text-danger";
-            container.title = "No Internet Connection";
-            return;
-        }
-
-        pingText.innerText = `${ping}ms`;
-        if (ping < 100) {
-            icon.className = "bi bi-wifi text-success transition-icon fs-6";
-            pingText.className = "ms-1 fw-bold font-monospace text-success";
-            container.title = "Excellent Connection";
-        } else if (ping < 250) {
-            icon.className = "bi bi-wifi-2 text-warning transition-icon fs-6";
-            pingText.className = "ms-1 fw-bold font-monospace text-warning";
-            container.title = "Fair Connection";
-        } else {
-            icon.className = "bi bi-wifi-1 text-danger transition-icon fs-6";
-            pingText.className = "ms-1 fw-bold font-monospace text-danger";
-            container.title = "Poor Connection";
-        }
-    }
-
-    const mainNetworkContainer = document.getElementById('networkMonitorContainer');
-    if (mainNetworkContainer) {
-        checkNetworkHealth();
-        pingInterval = setInterval(checkNetworkHealth, 5000);
-
-        mainNetworkContainer.addEventListener('click', () => {
-            const menuSel = document.getElementById("menuSelector");
-            if (menuSel) {
-                menuSel.value = "speedTestSection";
-                menuSel.dispatchEvent(new Event('change'));
-            }
-        });
     }
 
 

@@ -1,7 +1,8 @@
 // Universal video engine on fixture pages (Phase 8): generic players (custom wrapper, IMA layer, dynamic, several on one
 // page, cross-origin frame), Skip only during a confirmed ad, misleading Skip-like buttons left alone, non-skippable
 // ads, auto-skip off, per-site off, framework and platform adapters (JW Player, Video.js, Shaka, Plyr, Twitch SSAI),
-// and the network side (blocked VAST request, IMA SDK answered by the stand-in).
+// the network side (blocked VAST request, IMA SDK answered by the stand-in), the player lifecycle, and a <video> moved
+// between players that stay on the page (reparenting).
 // node e2e_video.mjs chrome|brave|firefox   (after `node tools/build.js`). Fixtures imitate markup: they prove the
 // engine's logic, not support on the real sites (live checks: live_video.mjs).
 import { start, sleep } from './harness.mjs';
@@ -19,7 +20,10 @@ const SCRIPT = `<script>window.clicks = {}; document.addEventListener('click', e
     v.srcObject = c.captureStream(10); v.muted = true; return v.play().then(() => true, () => false); };
   // Lifecycle fixtures: players added and removed without any class change.
   window.add = (id, cls, extra = '') => { document.getElementById('box').insertAdjacentHTML('beforeend', '<div id="' + id + '" class="' + cls + '" style="width:320px"><video id="' + id + 'v" width="320" height="180"></video>' + extra + '</div>'); };
-  window.del = (id) => document.getElementById(id).remove();</script>`;
+  window.del = (id) => document.getElementById(id).remove();
+  // Reparenting fixtures: an empty player (optionally inside another element) and a <video> moved into another player.
+  window.shell = (id, cls, into) => { const d = document.createElement('div'); d.id = id; d.className = cls; d.style.width = '320px'; document.getElementById(into || 'box').append(d); };
+  window.move = (vid, to) => document.getElementById(to).append(document.getElementById(vid));</script>`;
 const IMA_AD = '<div class="ima-ad-container" style="position:absolute;width:320px;height:180px"><video width="320" height="180"></video></div>';
 const PAGES = {
     '/generic.html': '<!doctype html><title>g</title>' + SCRIPT
@@ -205,6 +209,72 @@ try {
     const ytAfter = await vstate('youtube.com:8766');
     check('SPA navigation (YouTube adapter): players identified, then released on each navigation without piling up',
         ytBefore.tracked === 2 && ytBefore.players.every(x => x.adapter === 'youtube') && ytAfter.tracked === 0 && ytAfter.classObservers === 0, { ytBefore, ytAfter });
+    await p.close();
+
+    // ---- Reparenting: a <video> moved between players that both stay on the page ----
+    // at(): the engine's associations as "player:video:adapter"; consistent(): every tracked player still holds its video.
+    const at = (s) => (s && s.players ? s.players.map(x => `${x.id}:${x.video}:${x.adapter}`).sort().join(' ') : String(s && s.error));
+    const consistent = (pg, s) => pg.evaluate((players) => players.every(x => { const pl = document.getElementById(x.id), v = document.getElementById(x.video); return !!(pl && v && pl.contains(v)); }), s.players);
+    p = await open('https://move.test:8766/life.html', 1200);
+    await p.evaluate(() => { add('ma', 'w'); shell('mb', 'w'); });
+    await fire(p, 'ma', 'play', 200);
+    await p.evaluate(() => move('mav', 'mb')); await sleep(300);
+    st = await vstate('move.test');
+    check('Reparent: a video moved to another connected player -> the old association is released at once', st.tracked === 0 && st.classObservers === 0 && st.removalObserver === false, st);
+    await fire(p, 'ma', 'play', 300);
+    st = await vstate('move.test');
+    check('Reparent: the new player is tracked once, with its own class observer', at(st) === 'mb:mav:html5' && st.classObservers === 1 && await consistent(p, st), at(st));
+    // Detection follows the video: the new player's ad is handled; the old player (ad class, Skip, no video) is ignored.
+    await p.evaluate(() => {
+        const a = document.getElementById('ma'), b = document.getElementById('mb');
+        a.insertAdjacentHTML('beforeend', '<button id="maskip">Skip Ad</button>'); a.className = 'w ad-showing';
+        b.insertAdjacentHTML('beforeend', '<button id="mbskip" data-ends-ad="mb">Skip Ad</button>'); b.className = 'w ad-showing';
+    });
+    await sleep(400); await fire(p, 'ma', 'timeupdate', 600);
+    const mc = await clicks(p);
+    const mact = (await activity()).filter(e => e.host === 'move.test');
+    check('Reparent: detection follows the video (new player\'s Skip clicked once, old player ignored), one report', mc.mbskip === 1 && !mc.maskip && mact.length === 1 && mact[0].outcome === 'skipped', { mc, mact });
+    await p.evaluate(() => { shell('mj', 'jwplayer'); move('mav', 'mj'); }); await fire(p, 'ma', 'play', 300);
+    const toJw = await vstate('move.test');
+    await p.evaluate(() => { shell('mv', 'video-js'); move('mav', 'mv'); }); await fire(p, 'ma', 'play', 300);
+    const toVjs = await vstate('move.test');
+    check('Reparent across adapter types (generic -> JW Player -> Video.js): one entry each time, under the right adapter',
+        at(toJw) === 'mj:mav:jwplayer' && at(toVjs) === 'mv:mav:videojs' && toVjs.classObservers === 1, { toJw: at(toJw), toVjs: at(toVjs) });
+    // Nested wrappers: into the inner wrapper of another player; then wrapped in place by a Video.js player inside it.
+    await p.evaluate(() => { shell('mn', 'w'); shell('mni', 'w-inner', 'mn'); move('mav', 'mni'); }); await fire(p, 'ma', 'play', 300);
+    const nested = await vstate('move.test');
+    await p.evaluate(() => { shell('mnv', 'video-js', 'mni'); move('mav', 'mnv'); }); await fire(p, 'ma', 'play', 300);
+    const wrapped = await vstate('move.test');
+    check('Reparent into nested wrappers: the outer wrapper is the player; re-wrapped in place by Video.js -> replaced, not duplicated',
+        at(nested) === 'mn:mav:html5' && at(wrapped) === 'mnv:mav:videojs' && wrapped.classObservers === 1 && await consistent(p, wrapped), { nested: at(nested), wrapped: at(wrapped) });
+    await p.evaluate(() => { shell('mo', 'w'); move('mav', 'mo'); }); await fire(p, 'ma', 'play', 300);
+    await p.evaluate(() => { for (const id of ['ma', 'mb', 'mj', 'mv', 'mn']) del(id); }); await sleep(300);
+    st = await vstate('move.test');
+    check('Reparent, then every old player removed: the new player stays tracked, nothing else left', at(st) === 'mo:mav:html5' && st.classObservers === 1 && st.removalObserver === true, at(st));
+    const HOPS = 25;
+    for (let i = 0; i < HOPS; i++) { await p.evaluate((n) => { shell('h' + n, 'w'); move('mav', 'h' + n); }, i); await fire(p, 'ma', 'play', 40); }
+    await sleep(300);
+    st = await vstate('move.test');
+    check(`Reparent ${HOPS} times through new players (more than the 20-observer cap): one entry, still observed`,
+        at(st) === `h${HOPS - 1}:mav:html5` && st.classObservers === 1 && st.players[0].observed === true, { at: at(st), classObservers: st.classObservers });
+    await p.evaluate(() => add('mz', 'w', '<button id="mzskip" data-ends-ad="mz">Skip Ad</button>')); await fire(p, 'mz', 'play', 200);
+    await p.evaluate(() => { document.getElementById('mz').className = 'w ad-showing'; }); await sleep(500);
+    check('Reparent: after many moves a new player still gets a class observer (its ad seen from the class change alone)', (await clicks(p)).mzskip === 1, await clicks(p));
+    // Several videos moved in one task: three players rotate their videos.
+    await p.evaluate(() => { document.getElementById('box').innerHTML = ''; add('r1', 'w'); add('r2', 'w'); add('r3', 'w'); });
+    for (const id of ['r1', 'r2', 'r3']) await fire(p, id, 'play', 100);
+    await p.evaluate(() => { const [a, b, c] = ['r1v', 'r2v', 'r3v'].map(i => document.getElementById(i)); document.getElementById('r2').append(a); document.getElementById('r3').append(b); document.getElementById('r1').append(c); });
+    await sleep(300);
+    const rot = await vstate('move.test');
+    for (const id of ['r1', 'r2', 'r3']) await fire(p, id, 'play', 100);
+    st = await vstate('move.test');
+    check('Several videos moved at once (rotated between three players): stale entries dropped, then one correct entry per player',
+        rot.tracked === 0 && at(st) === 'r1:r3v:html5 r2:r1v:html5 r3:r2v:html5' && st.classObservers === 3 && await consistent(p, st), { rot: at(rot), after: at(st) });
+    await p.evaluate(() => { document.getElementById('box').innerHTML = ''; }); await sleep(300);
+    st = await vstate('move.test');
+    const mrep = (await activity()).filter(e => e.host === 'move.test').map(e => e.outcome);
+    check('Reparent: everything removed -> nothing tracked, every observer disconnected', st.tracked === 0 && st.classObservers === 0 && st.removalObserver === false, st);
+    check('Reparent: exactly one report per ad across all moves (2 ads, 2 reports, no duplicates)', mrep.length === 2 && mrep.every(o => o === 'skipped'), mrep);
     await p.close();
 
     const stats = await call(async () => { const s = (await chrome.storage.local.get('shieldStats')).shieldStats; const d = Object.values(s.days).pop(); return d.video; });

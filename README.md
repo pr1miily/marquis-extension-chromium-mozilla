@@ -21,7 +21,6 @@ modes (inline picker or a tools window), chosen in Settings.
 - Weather Center with radar
 - ISO Language Codes, World Time, Dictionary & Thesaurus
 - Screen Capture (visible area, full page, region) with an editor, and a Screen Recorder
-- Google Meet Auto-Attendance (reads the participant list into a CSV)
 
 **Web & media tools**
 
@@ -122,7 +121,6 @@ shows a pass/fail summary:
 
 - `tests/mq_float.selftest.html`: floating menus and custom selects
 - `tests/safe_html.selftest.html`: HTML escaping and sanitizing
-- `tests/meet_attendance.selftest.html`: Google Meet participant extraction
 
 The `.js` self-tests run in Node: `node tests/background.selftest.js`, `node tests/url_list.selftest.js` and
 `node tests/seo_crawler.selftest.js`.
