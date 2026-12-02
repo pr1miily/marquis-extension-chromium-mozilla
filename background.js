@@ -1359,8 +1359,10 @@ function regroupForget(config, pending, tabs) {
 async function reconcileForget(tabs) {
     const config = await ShieldCore.load();
     if (!config.enabled) return null;
-    const pending = regroupForget(config, await loadForgetPending(), tabs || await chrome.tabs.query({}));
-    await chrome.storage.local.set({ shieldForgetPending: pending });
+    const before = await loadForgetPending();
+    const pending = regroupForget(config, before, tabs || await chrome.tabs.query({}));
+    // Only written when something changed (this runs on every tab close and settings change).
+    if (JSON.stringify(pending) !== JSON.stringify(before)) await chrome.storage.local.set({ shieldForgetPending: pending });
     return pending;
 }
 

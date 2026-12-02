@@ -511,7 +511,7 @@
                     'Only the player\'s own Skip control, only while the player shows an ad. Shield never seeks, speeds up, mutes or hides a video.'),
                 row('bi-broadcast', 'Ads inside the stream', null,
                     'Many live and TV streams (and Twitch) put ads into the video itself. Shield cannot tell them apart from the video, so it reports them and leaves them. Turn the guard off for one site under Site Management.')),
-            panel('What each player gets', 'One engine for every site: a site or player adapter where one exists, careful generic detection everywhere else. Network rules and hiding come from the filter lists on every site.', null,
+            panel('What each player gets', 'One engine for every site: a site or player adapter where one exists, careful generic detection everywhere else. Network rules and hiding come from the filter lists on every site. These are the capabilities each adapter has; handling of real ads has not yet been confirmed on every site.', null,
                 table(['Site or player', 'Type', 'Ad delivery', 'Ad detection', 'Skip', 'Overlays', 'Ad SDK', 'Anti-adblock', 'Limits'], matrix, '')),
             panel('Recent video activity', 'This browser session.', null,
                 table(['Time', 'Site', 'Player', 'What', 'Result'], S.video.map(v => [new Date(v.at).toLocaleTimeString(), v.host, v.player, v.kind, h('span', { class: 'shd-tag', text: OUT[v.outcome] || v.outcome })]),

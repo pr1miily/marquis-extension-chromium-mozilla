@@ -11,3 +11,5 @@ ext/rulesets/
 package-lock.json
 shots/
 live_video_*.json
+live_*.log
+live_probe_*.json

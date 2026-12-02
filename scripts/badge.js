@@ -22,6 +22,7 @@ globalThis.MarquisBadge = globalThis.MarquisBadge || (() => {
     const colored = new Set();  // tabs that hold a tab-specific colour, refreshed when the global winner changes
     let chain = Promise.resolve();
     let restored = null;
+    let saved = null; // last written snapshot: unchanged states are not written again
 
     const session = () => (globalThis.chrome && chrome.storage && chrome.storage.session) || null;
     const owned = (entries) => new Map(Object.entries(entries || {}).filter(([o, v]) => o in PRIORITY && v && typeof v.text === 'string'));
@@ -43,8 +44,12 @@ globalThis.MarquisBadge = globalThis.MarquisBadge || (() => {
     async function persist() {
         const s = session();
         if (!s) return;
-        await s.set({ [KEY]: { global: Object.fromEntries(global), colored: [...colored],
-            tabs: Object.fromEntries([...tabs].map(([t, m]) => [t, Object.fromEntries(m)])) } });
+        const snapshot = { global: Object.fromEntries(global), colored: [...colored],
+            tabs: Object.fromEntries([...tabs].map(([t, m]) => [t, Object.fromEntries(m)])) };
+        const json = JSON.stringify(snapshot);
+        if (json === saved) return;
+        await s.set({ [KEY]: snapshot });
+        saved = json;
     }
 
     const winner = (...maps) => {

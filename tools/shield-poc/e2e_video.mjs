@@ -12,19 +12,32 @@ const player = (id, cls, extra = '') => `<div id="${id}" class="${cls}" style="w
 const SCRIPT = `<script>window.clicks = {}; document.addEventListener('click', e => { const id = e.target.id; if (id) clicks[id] = (clicks[id] || 0) + 1;
   if (e.target.dataset.endsAd) { const w = document.getElementById(e.target.dataset.endsAd); w.className = w.className.replace(/\\b(ad-showing|ad-playing|jw-flag-ads|vjs-ad-playing)\\b/g, '');
   w.querySelectorAll('.ima-ad-container, .shaka-ad-counter').forEach(x => x.remove()); e.target.remove(); } }, true);
-  window.fire = (id, type) => document.getElementById(id + 'v').dispatchEvent(new Event(type));</script>`;
+  window.fire = (id, type) => document.getElementById(id + 'v').dispatchEvent(new Event(type));
+  // A really playing "ad video" inside an IMA container (a canvas stream: no media file needed).
+  window.playAd = (id) => { const v = document.querySelector('#' + id + ' .ima-ad-container video'); const c = document.createElement('canvas'); c.width = 32; c.height = 18;
+    const g = c.getContext('2d'); setInterval(() => { g.fillStyle = '#' + (Math.random() * 4095 | 0).toString(16).padStart(3, '0'); g.fillRect(0, 0, 32, 18); }, 100);
+    v.srcObject = c.captureStream(10); v.muted = true; return v.play().then(() => true, () => false); };
+  // Lifecycle fixtures: players added and removed without any class change.
+  window.add = (id, cls, extra = '') => { document.getElementById('box').insertAdjacentHTML('beforeend', '<div id="' + id + '" class="' + cls + '" style="width:320px"><video id="' + id + 'v" width="320" height="180"></video>' + extra + '</div>'); };
+  window.del = (id) => document.getElementById(id).remove();</script>`;
+const IMA_AD = '<div class="ima-ad-container" style="position:absolute;width:320px;height:180px"><video width="320" height="180"></video></div>';
 const PAGES = {
     '/generic.html': '<!doctype html><title>g</title>' + SCRIPT
         + player('p1', 'my-player', '<button id="intro">Skip intro</button>')
         + player('p2', 'my-player ad-showing', '<button id="skip2" data-ends-ad="p2">Skip Ad</button>')
         + player('p3', 'my-player ad-playing')
         + player('p4', 'my-player', '<button id="plainskip">Skip</button>')
-        + player('p5', 'my-player', '<div class="ima-ad-container" style="position:absolute;width:320px;height:180px"></div><button id="skip5" data-ends-ad="p5">Skip ad</button>'),
+        + player('p5', 'my-player', IMA_AD + '<button id="skip5" data-ends-ad="p5">Skip ad</button>')
+        // An IMA container that is present and sized but plays no ad (SDK loaded, nothing served): not an ad.
+        + player('p7', 'my-player', '<div class="ima-ad-container" style="position:absolute;width:320px;height:180px"><video width="320" height="180"></video></div><button id="skip7">Skip ad</button>'),
     '/frameworks.html': '<!doctype html><title>f</title>' + SCRIPT
         + player('jw', 'jwplayer jw-flag-ads', '<div id="jwskip" class="jw-skip jw-skippable" data-ends-ad="jw" style="width:80px;height:20px">Skip</div>')
         + player('vj', 'video-js vjs-ad-playing')
         + player('sh', 'shaka-video-container', '<span class="shaka-ad-counter">Ad 0:10</span><button id="shskip" class="shaka-skip-ad-button" data-ends-ad="sh">Skip ad</button>')
-        + player('pl', 'plyr', '<div class="plyr__ads"><div class="ima-ad-container" style="width:320px;height:180px"></div></div>'),
+        + player('pl', 'plyr', '<div class="plyr__ads">' + IMA_AD + '</div>'),
+    '/life.html': '<!doctype html><title>l</title>' + SCRIPT + '<div id="box"></div>',
+    '/novideo.html': '<!doctype html><title>n</title><p>No video on this page.</p><div id="x"></div><script>for (let i = 0; i < 200; i++) document.getElementById("x").append(document.createElement("span"));</script>',
+    '/yt.html': '<!doctype html><title>y</title>' + SCRIPT + '<div id="box"></div>',
     '/frame-host.html': '<!doctype html><title>h</title><iframe src="https://player.test:8766/generic-frame.html" width="400" height="300"></iframe>',
     '/generic-frame.html': '<!doctype html><title>fr</title>' + SCRIPT + player('fp', 'embed-player ad-showing', '<button id="fskip" data-ends-ad="fp">Skip Ad</button>'),
     '/twitch.html': '<!doctype html><title>t</title>' + SCRIPT + player('tw', 'video-player', '<span data-a-target="video-ad-label">Ad</span>'),
@@ -53,9 +66,14 @@ try {
     await fire(p, 'p2'); await fire(p, 'p2', 'timeupdate');
     c = await clicks(p);
     check('Generic: ad class on a custom wrapper -> its own "Skip Ad" button clicked once', c.skip2 === 1, c);
+    await fire(p, 'p7'); await fire(p, 'p7', 'timeupdate');
+    c = await clicks(p);
+    check('Generic: an IMA container that plays no ad is not an ad -> its "Skip ad" is left alone', !c.skip7, c);
+    const adPlays = await p.evaluate(() => window.playAd('p5'));
+    await sleep(500);
     await fire(p, 'p5'); await fire(p, 'p5', 'timeupdate');
     c = await clicks(p);
-    check('Generic: a visible IMA layer covering the video counts as an ad -> "Skip ad" clicked', c.skip5 === 1, c);
+    check('Generic: an IMA ad video really playing over the content counts as an ad -> "Skip ad" clicked', adPlays === true && c.skip5 === 1, { adPlays, c });
     await fire(p, 'p3');
     await p.evaluate(() => { document.getElementById('p3').className = 'my-player'; });
     await fire(p, 'p3', 'timeupdate', 800);
@@ -95,6 +113,7 @@ try {
 
     // Frameworks.
     p = await open('https://pub.test:8766/frameworks.html');
+    await p.evaluate(() => window.playAd('pl')); await sleep(500);
     for (const id of ['jw', 'vj', 'sh', 'pl']) { await fire(p, id); await fire(p, id, 'timeupdate'); }
     c = await clicks(p);
     check('JW Player and Shaka: their own Skip controls clicked during an ad', c.jwskip === 1 && c.shskip === 1, c);
@@ -131,6 +150,63 @@ try {
         await p.close(); await sleep(1500);
         check('SDK: the IMA SDK is answered by the stand-in, recorded as sdk-replaced', ima === true && (await activity()).some(e => e.outcome === 'sdk-replaced' && e.host === 'video.test'), { ima });
     }
+    // ---- Lifecycle: resources really released (the engine's own counters, asked through tabs.sendMessage) ----
+    const vstate = (part) => call(async (s) => {
+        const tab = (await chrome.tabs.query({})).find(x => (x.url || '').includes(s));
+        return tab ? chrome.tabs.sendMessage(tab.id, { action: 'shieldVideoState' }, { frameId: 0 }).catch(e => ({ error: e.message })) : null;
+    }, part);
+    p = await open('https://quiet.test:8766/novideo.html', 1200);
+    const quiet = await vstate('quiet.test');
+    check('No video on the page: nothing tracked, no observers at all', quiet && quiet.tracked === 0 && quiet.classObservers === 0 && quiet.removalObserver === false, quiet);
+    await p.close();
+
+    p = await open('https://life.test:8766/life.html', 1200);
+    await p.evaluate(() => { add('a', 'w'); add('b', 'w'); add('c', 'w'); });
+    for (const id of ['a', 'b', 'c']) await fire(p, id, 'play', 100);
+    let st = await vstate('life.test');
+    check('Lifecycle: three players tracked, each with its class observer, one removal observer', st.tracked === 3 && st.classObservers === 3 && st.removalObserver, st);
+    await p.evaluate(() => del('a')); await sleep(300);
+    st = await vstate('life.test');
+    check('Lifecycle: a player removed without any class change is released (observer disconnected)', st.tracked === 2 && st.classObservers === 2, st);
+    await p.evaluate(() => document.getElementById('bv').remove()); await sleep(300);
+    st = await vstate('life.test');
+    check('Lifecycle: a video removed while its player stays is released', st.tracked === 1 && st.classObservers === 1, st);
+    await p.evaluate(() => { del('c'); add('c', 'w2'); }); await fire(p, 'c', 'play', 300);
+    st = await vstate('life.test');
+    check('Lifecycle: a player replaced by a new element -> the old one released, the new one tracked once', st.tracked === 1 && st.classObservers === 1, st);
+    await p.evaluate(() => { add('d', 'w'); add('e', 'w'); }); for (const id of ['d', 'e']) await fire(p, id, 'play', 100);
+    await p.evaluate(() => { document.getElementById('box').innerHTML = ''; }); await sleep(300);
+    st = await vstate('life.test');
+    check('Lifecycle: several players removed at once -> all released, the removal observer stops too', st.tracked === 0 && st.classObservers === 0 && st.removalObserver === false, st);
+    const before = (await activity()).filter(e => e.host === 'life.test').length;
+    const CYCLES = 30;
+    for (let i = 0; i < CYCLES; i++) {
+        await p.evaluate((n) => add('z' + n, 'w ad-showing', '<button id="zs' + n + '" data-ends-ad="z' + n + '">Skip Ad</button>'), i);
+        await fire(p, 'z' + i, 'playing', 40);
+        await p.evaluate((n) => del('z' + n), i);
+    }
+    await sleep(400);
+    st = await vstate('life.test');
+    const cyc = (await activity()).filter(e => e.host === 'life.test').length - before;
+    check(`Lifecycle: ${CYCLES} insert / ad / remove cycles (more than the 20-observer cap) leave nothing behind`, st.tracked === 0 && st.classObservers === 0 && st.removalObserver === false, st);
+    check('Lifecycle: exactly one report per ad, no duplicates', cyc === CYCLES, { cyc });
+    await p.evaluate(() => add('late', 'w ad-showing', '<button id="lateskip" data-ends-ad="late">Skip Ad</button>'));
+    await fire(p, 'late', 'playing', 300);
+    st = await vstate('life.test');
+    check('Lifecycle: a new player is still detected after many removals (observer room not exhausted)', (await clicks(p)).lateskip === 1, { st, clicks: await clicks(p) });
+    await p.close();
+
+    p = await open('https://www.youtube.com:8766/yt.html', 1200);
+    await p.evaluate(() => { add('y1', 'html5-video-player'); add('y2', 'html5-video-player'); });
+    for (const id of ['y1', 'y2']) await fire(p, id, 'play', 100);
+    const ytBefore = await vstate('youtube.com:8766');
+    for (let i = 0; i < 5; i++) { await p.evaluate(() => window.dispatchEvent(new Event('yt-navigate-finish'))); await sleep(100); await fire(p, 'y1', 'play', 100); }
+    await p.evaluate(() => window.dispatchEvent(new Event('yt-navigate-finish'))); await sleep(200);
+    const ytAfter = await vstate('youtube.com:8766');
+    check('SPA navigation (YouTube adapter): players identified, then released on each navigation without piling up',
+        ytBefore.tracked === 2 && ytBefore.players.every(x => x.adapter === 'youtube') && ytAfter.tracked === 0 && ytAfter.classObservers === 0, { ytBefore, ytAfter });
+    await p.close();
+
     const stats = await call(async () => { const s = (await chrome.storage.local.get('shieldStats')).shieldStats; const d = Object.values(s.days).pop(); return d.video; });
     check('Statistics keep video outcomes apart (networkBlocked, skipped, unsuccessful...)', stats && stats.networkBlocked >= 1 && stats.skipped >= 3, stats);
 } catch (e) {

@@ -225,26 +225,40 @@ export function matchProps(needles, req) {
 // no-fetch-if (prevent-fetch): fetch() calls matching propsToMatch get an empty successful answer instead of
 // reaching the network (ad and ad-check requests). responseBody: '' (default), 'emptyObj' -> {}, 'emptyArr' -> [].
 // Other bodies are trusted-only upstream and are not supported here (an empty body is answered instead).
+// Several no-fetch-if filters on one page share one wrapper (its rule list grows) instead of nesting proxies.
 export function noFetchIf(propsToMatch = '', responseBody = '') {
     const needles = parseProps(propsToMatch);
     if (!needles) return;
     const body = { emptyObj: '{}', emptyArr: '[]' }[responseBody] || '';
+    const KEY = Symbol.for('marquis.no-fetch-if');
+    if (window.fetch && window.fetch[KEY]) { window.fetch[KEY].push([needles, body]); return; }
+    const rules = [[needles, body]];
     window.fetch = new Proxy(window.fetch, {
         apply(target, thisArg, args) {
             const r = args[0], init = args[1] || {};
-            const req = { url: typeof r === 'string' ? r : (r && r.url) || String(r), method: String(init.method || (r && r.method) || 'GET').toUpperCase() };
-            if (!matchProps(needles, req)) return Reflect.apply(target, thisArg, args);
-            return Promise.resolve(new Response(body, { status: 200, statusText: 'OK', headers: { 'content-type': body ? 'application/json' : 'text/plain' } }));
+            let req;
+            try { req = { url: typeof r === 'string' ? r : (r && r.url) || String(r), method: String(init.method || (r && r.method) || 'GET').toUpperCase() }; }
+            catch (e) { return Reflect.apply(target, thisArg, args); }
+            const hit = rules.find(([n]) => matchProps(n, req));
+            if (!hit) return Reflect.apply(target, thisArg, args);
+            return Promise.resolve(new Response(hit[1], { status: 200, statusText: 'OK', headers: { 'content-type': hit[1] ? 'application/json' : 'text/plain' } }));
         },
+        get(target, prop, receiver) { return prop === KEY ? rules : Reflect.get(target, prop, receiver); },
     });
 }
 
 // no-xhr-if (prevent-xhr): XMLHttpRequests matching propsToMatch are not sent; they finish at once with an empty
 // successful answer (readyState 4, status 200) and the usual load events.
+// Several no-xhr-if filters share one patch of XMLHttpRequest (its rule list grows) instead of wrapping it again.
 export function noXhrIf(propsToMatch = '') {
     const needles = parseProps(propsToMatch);
     if (!needles) return;
     const XHR = window.XMLHttpRequest;
+    if (!XHR) return;
+    const KEY = Symbol.for('marquis.no-xhr-if');
+    if (XHR.prototype[KEY]) { XHR.prototype[KEY].push(needles); return; }
+    const rules = [needles];
+    Object.defineProperty(XHR.prototype, KEY, { value: rules });
     const requests = new WeakMap();
     const open = XHR.prototype.open, send = XHR.prototype.send;
     XHR.prototype.open = function (method, url, ...rest) {
@@ -253,11 +267,12 @@ export function noXhrIf(propsToMatch = '') {
     };
     XHR.prototype.send = function (...args) {
         const req = requests.get(this);
-        if (!req || !matchProps(needles, req)) return send.apply(this, args);
+        if (!req || !rules.some(n => matchProps(n, req))) return send.apply(this, args);
         const xhr = this;
         const set = (k, v) => Object.defineProperty(xhr, k, { value: v, configurable: true });
-        set('readyState', 4); set('status', 200); set('statusText', 'OK'); set('responseURL', req.url);
-        set('responseText', ''); set('response', xhr.responseType === 'json' ? null : xhr.responseType === 'arraybuffer' ? new ArrayBuffer(0) : '');
+        const type = xhr.responseType;
+        set('readyState', 4); set('status', 200); set('statusText', 'OK'); set('responseURL', req.url); set('responseText', '');
+        set('response', type === 'json' || type === 'document' ? null : type === 'arraybuffer' ? new ArrayBuffer(0) : type === 'blob' ? new Blob([]) : '');
         setTimeout(() => { for (const t of ['readystatechange', 'load', 'loadend']) xhr.dispatchEvent(new Event(t)); }, 0);
     };
 }

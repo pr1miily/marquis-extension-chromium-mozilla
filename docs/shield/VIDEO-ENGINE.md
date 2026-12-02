@@ -1,71 +1,99 @@
-# Marquis Shield — universal video ad protection (Phase 8)
+# Marquis Shield — universal video ad protection
 
-2026-12-02, after the reliability hardening on top of `e42bcbc`. Not committed.
+## Status and labels
 
-Video protection is one engine for every site. Platform adapters (YouTube, Twitch, Dailymotion and others) are added
-only where a site needs them.
+**History.** The engine was introduced in commit `65002c2`. The 2026-12-02 release-readiness pass on top of it fixed four things:
+
+- the player lifecycle;
+- the IMA signal;
+- the generic wrapper search;
+- scriptlet nesting.
+
+It also improved the live checks. These later changes are not committed until approved.
+
+Video protection is one engine for every site. Platform adapters exist only where a site needs one.
 
 **Status labels**
 
 | Label | Meaning |
 |---|---|
-| Fully verified | Fixture and live tests show the ad handling working |
-| Partially supported | Fixture-verified; live, only the player and normal playback were confirmed (no ad appeared) |
-| Detection only | Reports, never acts |
-| Not removable | The ads are part of the stream |
-| Untested | Not checked on the live site |
+| Fully verified | A real ad was handled and observed, with normal playback preserved |
+| Partially supported | Some capabilities are validated, but live ad handling is not yet observed |
+| Detection only | Ads can be identified or reported; no removal action exists |
+| Not removable | The delivery technology prevents safe separation from the stream |
+| Untested | No meaningful validation |
 
-Nothing is marked **Fully verified**: no ad appeared during the live checks.
+**No platform is "Fully verified":** no real ad appeared in any of the live visits (section 8).
 
 ## 1. Layers
 
 | Layer | What it does | Where |
 |---|---|---|
-| 1. Network | The filter lists block video-ad servers, VAST/VMAP calls and ad SDKs. Media CDNs, manifests and segments are never targeted by Marquis rules. A blocked video-ad request is recorded as **network-blocked** (a request, not an ad). | Lists (DNR), `background.js` `videoAdRequest` |
+| 1. Network | The filter lists block video-ad servers, VAST/VMAP calls and ad SDKs. No Marquis rule targets media CDNs, manifests or segments (live: playback ran on YouTube, Dailymotion, Twitch, Vimeo, Video.js and Plyr with Shield on). A blocked video-ad request is recorded as **network-blocked** (a request, not an ad). | Lists (DNR), `background.js` `videoAdRequest` |
 | 2. Detection | A media event starts the engine on a playing `<video>`. It finds the player through a platform adapter (by host), a framework adapter (by player element), or the nearest wrapper (generic). | `scripts/shield_video.js` |
 | 3. Cosmetic | The lists' hiding rules remove ad slots and overlays. The engine never hides a player, a video or its content. | Ghostery engine (`shield_content.js`) |
 | 4. Scriptlets and SDKs | The lists' scriptlets prune ad data and stop ad checks in the page world. The IMA stand-in answers the IMA SDK (**sdk-replaced**). GPT, AdSense and Amazon stand-ins cover display SDKs. | `shield/scriptlets/`, `shield/redirects/` |
-| 5. Adapters | One module per platform or framework, each with: identification, ad state, Skip control, overlay, anti-adblock, delivery type, declared capabilities and limits. | `scripts/video/adapters/*.js` |
+| 5. Adapters | One module per platform or framework: identification, ad state, Skip control, overlay, anti-adblock, delivery type, declared capabilities and limits. | `scripts/video/adapters/*.js` |
 
 ## 2. Execution contexts and browsers
 
 - **Isolated world.** The engine, the registry and the adapters run in the content script's isolated world, in every frame, at `document_start`. The page cannot see them or reach extension APIs through them.
-- **Page world.** Only the filter lists' scriptlets run in the page's own world, where they must intercept `fetch`, `XMLHttpRequest` and `JSON.parse`. They receive no extension data.
-- **Cross-origin player frames** (YouTube or Dailymotion embeds, IMA frames) run their own copy of the engine. Nothing reaches into a frame it does not run in. The IMA Skip button lives in Google's frame and is not clicked from the page (Video.js and IMA limitation).
-- **Dynamic and lazy players** are found when they first play (media events are caught at the document).
-- **Several players** on one page each keep their own state.
-- **In-page navigation:** an adapter's navigation event (YouTube `yt-navigate-finish`) or a new source (`loadstart`) starts the player's state over.
-- **Same behaviour in Chrome, Brave and Firefox.** The only difference is network-side reporting: Firefox reports only blocks it can attribute to a Shield list (host-level rules, or exact attribution with the optional feedback permission). A video-ad request blocked by a path-only rule is therefore not reported in Firefox (it is still blocked).
+- **Status message.** The engine answers `{ action: 'shieldVideoState' }` only to Marquis' own pages (checked by extension ID and extension URL). The tests and the live checks read the tracked players and counters this way.
+- **Page world.** Only the lists' scriptlets run in the page's own world, where they must intercept `fetch`, `XMLHttpRequest` and `JSON.parse`.
+- **Cross-origin player frames** (YouTube or Dailymotion embeds, IMA frames) run their own copy of the engine. Nothing reaches into a frame it does not run in, so the IMA Skip button inside Google's frame cannot be clicked.
+- **Chrome, Brave and Firefox behave the same,** except that Firefox reports only network blocks it can attribute to a Shield list. A path-only rule blocks there but is not reported.
 
-## 3. Generic fallback (unknown players)
+## 3. Player lifecycle (fixed in this pass)
+
+- **The defect.** Before, each player got a `MutationObserver` on its own `class` attribute, which also had to notice the player's removal. Removing a player does not change its class, so released players kept their observer, and the 20-observer cap could fill up for good.
+- **Tracking.** Players are now kept in a `Map` and released explicitly. Their class observer is disconnected and their state dropped as soon as the player or its video leaves the page.
+- **Removal detection.** One document-level `childList` observer finds removals. It exists only while at least one player is tracked and stops when the last one is released. On a page without video there are no observers at all.
+- **Replacement.** A player that starts showing another `<video>` is released and tracked again. A replaced player element is a new entry.
+- **Navigation.** An adapter's navigation event (YouTube `yt-navigate-finish`) releases everything.
+- **Observer cap.** The class-observer cap (20) only limits how quickly ad changes are noticed. Players beyond it are still checked on media events, and released players free their slots.
+- **IMA ad videos.** The ad `<video>` inside an IMA container is mapped to the content video of its player, so the player's state does not flip between the two.
+- **Proof** (`e2e_video.mjs`, counters read from the engine). These checks pass in Chrome, Brave and Firefox:
+  - no observers on a page without video;
+  - a removal without any class change is released;
+  - a removed video is released;
+  - a replaced player is tracked once;
+  - several players removed at once are all released, and the document observer stops;
+  - 30 insert / ad / remove cycles leave nothing tracked and produce exactly one report per ad;
+  - a new player is still handled after the churn;
+  - repeated YouTube navigations release everything.
+
+## 4. Generic fallback (unknown players)
 
 **An ad counts as confirmed only when one of these holds:**
 
 - a known ad class on the player: `ad-showing`, `ad-playing`, `vjs-ad-playing`, `jw-flag-ads` and similar;
-- a visible IMA layer covering at least half of the video;
-- an ad label with its countdown inside the player (for example "Ad 0:15").
+- **an IMA ad `<video>` actually playing** (not paused or ended, with data) over at least half of the content video;
+- an ad label with its countdown inside the player ("Ad 0:15").
 
-**Only while an ad is confirmed** (and auto-skip is on), the engine clicks a visible "Skip" or "Skip ad" button inside that player. It never clicks "Skip intro", "Next" or "Continue".
+**Tightened in this pass:** an IMA container that is present and sized but plays nothing (SDK loaded, no ad served) is **not** an ad. Before, a visible container was enough. There is a fixture for both cases.
 
-**When no ad is confirmed, it does nothing.** It never seeks, speeds up, mutes, pauses or hides anything.
+**Wrapper search fixed:** it measured the current element instead of its parent before climbing, so sibling players inside one container merged into one tracked player. It now climbs only while the parent is about the video's size and holds no other video.
 
-**What it reports:**
+**What it does:**
 
-- skipped, or unsuccessful (the ad played), when the ad state ends;
-- player errors, as **compat**.
+- Only during a confirmed ad, with auto-skip on, it clicks a visible "Skip" or "Skip ad" button inside that player. "Skip intro", "Next" and "Continue" are never clicked.
+- Without a confirmed ad it does nothing. It never seeks, speeds up, mutes, pauses or hides anything.
+- A loaded ad SDK on its own is never treated as an ad.
 
-## 4. Ad delivery
+**No new selectors were added** to raise the support count. The live demo sites for Video.js and Plyr now use new "media-skin" markup that the adapters do not target; the generic engine handled them.
+
+## 5. Ad delivery
 
 | Delivery | Handling |
 |---|---|
-| Client-side (CSAI): YouTube, Dailymotion, JW Player, Video.js, Plyr, Shaka with IMA | Network blocking, the SDK stand-in, scriptlets, then the player's own Skip control during a confirmed ad |
-| Server-side (SSAI): Twitch, many live and TV streams, Shaka with DAI | Reported as **not removable**. The stream is never cut or edited: nothing separates the ad segment from the content safely. |
-| Hybrid | Each part is handled as above. No stream manipulation. |
+| Client-side (CSAI) | Network blocking, the SDK stand-in, scriptlets, then the player's own Skip control during a confirmed ad |
+| Server-side (SSAI): Twitch, many live and TV streams, Shaka with DAI | Reported as **not removable**. The stream is never cut or edited. |
+| Hybrid | Each part is handled as above |
 | Sponsored posts (Facebook, Instagram) | **Detected** only |
 
-## 5. Outcomes, kept apart
+## 6. Outcomes, kept apart
 
-Each outcome is counted separately in Statistics and in the Video Protection activity. None is added to blocked requests or counted as "ads blocked".
+Each outcome is counted separately, never added to blocked requests, and never called "ads blocked".
 
 | Outcome | Meaning |
 |---|---|
@@ -78,97 +106,103 @@ Each outcome is counted separately in Statistics and in the Video Protection act
 | `unsuccessful` | The ad played |
 | `compat` | An anti-adblock wall or a player error |
 
-"Ad data removed" is not reported: the lists' `json-prune` scriptlets run in the page world and do not report back.
+"Ad data removed" is not reported: the `json-prune` scriptlets run in the page world and do not report back.
 
-## 6. Scriptlet audit
+## 7. Scriptlets and network audit
 
-- **Added** (Marquis-written from the documented filter syntax):
-  - `no-fetch-if` / `prevent-fetch`: a matching `fetch` gets an empty successful answer;
-  - `no-xhr-if` / `prevent-xhr`: a matching XHR completes empty without being sent.
-  - 1,213 list filters that were unsupported now apply.
-- **Still not implemented** (reasons):
-  - `adjust-setTimeout` / `adjust-setInterval` / `nano-sib`: they speed up timers, which can fast-forward ad countdowns, and playback must never be accelerated;
-  - `trusted-*` response rewrites: trusted-only upstream, rewriting arbitrary page data;
-  - `set-cookie` / `set-local-storage-item` (mostly consent): consent is excluded on purpose;
-  - `m3u-prune` (SSAI manifest editing): not implemented, because a wrong cut corrupts playback;
-  - `rmnt`, `remove-class`, `remove-attr`, `aost` and others: not video-specific, left for later.
+- **`no-fetch-if` / `prevent-fetch` and `no-xhr-if` / `prevent-xhr`** (Marquis-written):
+  - A request that does not match keeps its original behaviour: the same method and options, the real answer, and its promise or events. Only matching requests get an empty 200.
+  - **Fixed in this pass:** several filters on one page now share one wrapper instead of nesting proxies. `no-xhr-if` answers each `responseType` with the right empty value (JSON and document `null`, `Blob`, `ArrayBuffer`). A malformed request falls through to the original.
+  - Covered by `tests/scriptlets.selftest.mjs`: 16 checks, including unmatched pass-through, `Request` objects, the method filter, an invalid regex that matches nothing, and no nesting.
+- **`json-prune` / `json-prune-fetch-response`:** unchanged, used by the lists for YouTube player-response pruning.
+- **Not implemented:**
+  - `adjust-setTimeout` / `nano-sib`: they speed up timers;
+  - `trusted-*` response rewrites;
+  - consent `set-cookie`;
+  - `m3u-prune`: it edits stream manifests, and a wrong cut corrupts playback.
+- **DNR.** Marquis' video rulesets redirect the IMA SDK only:
+  - Standard: priority 50,000, below the lists' site exceptions;
+  - Aggressive: 1,500,000;
+  - user filters (4,000,000), Focus (14,000,000) and the Website Blocklist (14,500,000) stay above them.
 
-## 7. Capability matrix
+## 8. Platform results
 
-The Shield page (Video Protection) shows the same matrix from the adapters' own declarations.
+Live visits ran on 2026-12-02 with `tools/shield-poc/live_video.mjs`, Standard mode, video protection and auto-skip on. The test itself started playback, muted. "Adapter identified" means the engine running on that live page reported that adapter for the player.
 
-**What each player gets:**
+| Platform / Player | Detection (live) | Actual ad blocking (live) | Normal playback (live) | Browser coverage | Fixture | Status |
+|---|---|---|---|---|---|---|
+| YouTube | Adapter identified | No ad served in 9 visits (3 videos × 3 browsers); not observed | 32–42 s | Chrome 158, Brave 158, Firefox 161 | Ad state, Skip, overlay, wall, SPA release | Partially supported |
+| YouTube embed (nocookie) | Adapter identified in the embed frame | Not observed | Did not start (embedding restricted for that video) | All three | — | Partially supported |
+| Twitch | Adapter identified | No stream ad appeared; SSAI would be reported | 40 s | All three | Not removable (fixture) | Not removable |
+| Dailymotion | Adapter identified in its player frame | **IMA SDK replaced live** (Chrome, Firefox); no ad served | 31–41 s | All three | Generic | Partially supported |
+| Vimeo | Adapter identified | No known ad mechanism | Chrome 18 s; Brave and Firefox: autoplay did not start | All three | Generic | Partially supported |
+| Shaka Player (demo) | Adapter identified | **IMA SDK replaced and video-ad requests blocked live** (Chrome, Firefox) | Not started (the demo needs an asset chosen by hand) | All three | Ad counter, own Skip | Partially supported |
+| Video.js (videojs.org) | Generic (site uses new markup) | No ads on the site | 20 s | All three | Classic `.video-js` ad state | Partially supported (adapter untested live) |
+| Plyr (plyr.io) | Generic (site uses new markup) | No ads on the site | 20 s | All three | IMA ad video | Partially supported (adapter untested live) |
+| JW Player | — | — | — | Demo host does not resolve from this machine | Own Skip | Untested (live) |
+| Facebook | — | — | — | Login required; no signed-in session in the test browsers | Sponsored detected | Detection only (untested live) |
+| Instagram | — | — | — | Login required | — | Detection only (untested live) |
+| hls.js / dash.js | — | — | — | No dedicated live page tested | Generic only | Untested |
+| Generic engine | Identified on videojs.org, plyr.io and a second Dailymotion video | — | — | All three | Full fixture set (section 9) | Partially supported |
 
-| Site or player | Detection | Network | Overlay | Ad state | Skip | SDK | Anti-adblock |
-|---|---|---|---|---|---|---|---|
-| YouTube | Player element | Lists | Close button | `ad-showing` | Own Skip | Lists prune player data | Wall detected |
-| Twitch | Player element | Lists | — | Ad label | — (SSAI) | — | — |
-| Dailymotion | Player element, inside its frame | Lists | Generic | Generic | Generic (confirmed only) | IMA stand-in | — |
-| Vimeo | Player element | Lists | Generic | Generic | Generic | IMA stand-in if used | — |
-| Facebook | Post around the video | Lists | — | "Sponsored" | — | — | — |
-| Instagram | Post around the video | Lists | — | "Sponsored" | — | — | — |
-| JW Player | Player element | Lists (VAST) | — | `jw-flag-ads` | Own Skip | IMA stand-in | — |
-| Video.js | Player element | Lists (VAST) | — | `vjs-ad-playing` | Generic | IMA stand-in | — |
-| Plyr | Player element | Lists | — | IMA layer | Generic | IMA stand-in | — |
-| Shaka Player | Player element | Lists | — | Ad counter | Own Skip | IMA stand-in (CSAI) | — |
-| hls.js / dash.js (no UI) | Generic (the `<video>`) | Lists | — | Generic | Generic | — | — |
-| Any other player | Generic | Lists | — | Generic | Generic (confirmed only) | IMA stand-in | — |
+**What "not observed" means:**
 
-**Status and evidence:**
+- No ad was encountered on any site, so skipping, overlay removal and anti-adblock handling are not shown working live.
+- A site that loads and plays is not proof that its ads are blocked.
+- Automated-traffic and consent screens are recorded, never bypassed. None appeared in the final runs; an earlier Chrome/Brave run got YouTube's `google.com/sorry` page.
 
-| Site or player | Status | Fixture evidence | Live evidence |
-|---|---|---|---|
-| YouTube | Partially supported | Ad state, Skip, overlay close, wall (Stage 5) | Firefox: plays. Chrome and Brave: blocked by Google's automated-traffic check (`google.com/sorry`). Embed: player found, playback did not start. |
-| Twitch | Not removable | Ads reported as not removable | Plays in all three browsers; no stream ad appeared |
-| Dailymotion | Partially supported | Generic | Plays in all three browsers. Chrome: IMA SDK answered by the stand-in on the live site. |
-| Vimeo | Partially supported (generic) | Generic | Chrome (visible browser): plays. Brave and Firefox: player found, autoplay did not start. |
-| Facebook | Detection only | Sponsored video detected | Untested (needs a signed-in session) |
-| Instagram | Detection only | Untested | Untested (needs a signed-in session) |
-| JW Player | Partially supported | Own Skip clicked | Untested (demo host does not resolve from this machine) |
-| Video.js | Partially supported | Ad state, played to the end | videojs.org plays in all three browsers (no ads there) |
-| Plyr | Partially supported | IMA-layer ad state | plyr.io plays in all three browsers; no ad appeared |
-| Shaka Player | Partially supported | Ad counter, own Skip | Chrome: IMA SDK replaced and a video-ad request blocked on the demo page. Playback needs an asset chosen by hand. |
-| hls.js / dash.js | Untested | — | Untested |
-| Generic engine | Partially supported | All fixture checks below | — |
+## 9. Tests
 
-## 8. Tests
+**`e2e_video.mjs`** (fixtures): 25/25 in Chrome, Brave and Firefox. On top of the earlier 14 checks, it adds:
 
-**`e2e_video.mjs`** (fixtures): 14/14 in Chrome, Brave and Firefox (2026-12-02). Checks:
+- an IMA container with no ad playing, left alone;
+- an IMA ad video really playing (a canvas stream), skipped;
+- the lifecycle checks in section 3.
 
-- a custom wrapper, an IMA layer and a dynamically inserted player;
-- several players on one page;
-- "Skip intro" and a plain "Skip" left alone when no ad is confirmed;
-- a non-skippable ad reported as played;
-- auto-skip off: the ad is reported and nothing is clicked;
-- per-site video off: nothing is done or reported;
-- JW Player, Video.js, Shaka and Plyr adapters;
-- a cross-origin player frame;
-- Twitch SSAI;
-- a blocked VAST request (`network-blocked`), the IMA stand-in (`sdk-replaced`), and statistics keys kept apart.
+**`live_video.mjs`** records, for each visit:
 
-**`live_video.mjs`** visited the real sites in Chrome, Brave and Firefox:
+- browser and version, the final URL, and automated-traffic, consent and login screens;
+- the video elements and the player and adapter per frame;
+- playback progress (summed between samples, restarts counted separately);
+- blocked requests, ad requests blocked and SDK replaced;
+- ad state seen, detected, skipped, overlay removed and ad played;
+- anti-adblock warnings, and "no ad encountered".
 
-- it starts playback muted, as an autoplay would;
-- it records whether a video was found, how far playback moved, any ad state seen, and Shield's video activity;
-- results are in `tools/shield-poc/live_video_<browser>.json` (not committed) and summarised in section 7.
+Results are saved in `tools/shield-poc/live_video_<browser>*.json` (not committed).
 
-In the Firefox live run, the script's extension-page messages returned nothing, so Firefox's per-tab blocked counts were not collected. Playback results are complete.
+## 10. Manual validation (real ads)
 
-**Earlier suites still pass:** Stage 5 (video guard, IMA stand-in) and `e2e_shield2` (Facebook adapter, stand-ins). See SHIELD2-REPORT section 13 for the regression table.
+Automated visits rarely get ads. Validate by hand with a normal signed-in browser profile and the built extension loaded (`dist/chrome` or `dist/firefox`).
 
-## 9. Performance
+**Settings:** Marquis Shield → Overview, Standard mode, Video ad protection on. Video Protection → "Skip ads with the player's Skip button" on.
 
-- **Nothing runs until a `<video>` plays.** The engine only listens for media events at the document, so pages without video do no work.
-- **No polling.** `timeupdate` is throttled to once per 400 ms per video. Each player gets one `MutationObserver`, watching only its own `class` attribute (at most 20 per page). It is disconnected when the player leaves the page.
-- **Generic label search** looks at no more than 300 elements per check, and only for players no adapter knows.
-- **State per player** is kept in a `WeakMap` and reset on a new source or in-page navigation, so old players leave nothing behind.
+| Website | Browser | Scenario | What to check | How to report |
+|---|---|---|---|---|
+| youtube.com: several monetised videos, watched past a mid-roll point | Chrome, then Firefox | Pre-roll, mid-roll, skippable, non-skippable | Skippable ads: the Skip button is pressed as soon as it appears. Non-skippable ads play (reported "Unsuccessful (played)"). The video then plays normally. | Shield page → Video Protection → Recent video activity: copy the rows (site, player, result) and note the browser version |
+| youtube.com (same session) | Any | Overlay or banner, anti-adblock message | An overlay closes ("Overlay removed"); a wall shows as "Compatibility warning" | Same, plus a screenshot of a wall if one appears |
+| dailymotion.com video | Chrome, Firefox | Pre-roll | "SDK replaced" or "Network blocked" rows, and whether an ad still played | Activity rows, plus whether an ad was visible |
+| twitch.tv live channel, watched 10+ minutes | Any | Stream ad | "Not removable" row; the stream keeps playing | Activity row |
+| facebook.com feed, signed in | Chrome | Sponsored video | "Detected" row; nothing is clicked or hidden | Activity row |
+| instagram.com reels, signed in | Chrome | Sponsored reel | "Detected" row | Activity row |
+| A news site with a JW Player or Video.js player (for example a publisher's video article) | Any | Pre-roll | Skip clicked, or ad played; video then plays | Activity rows and the site address |
 
-## 10. Limitations
+If something breaks, use Shield → Repair on that tab and include what it lists.
 
-- **No live ad seen.** Live skipping and overlay closing are unverified on every site.
-- **YouTube** could not be checked live in Chrome or Brave: Google blocks automated browsers from this connection.
-- **Facebook and Instagram** need a signed-in session; they are untested live.
-- **SSAI** is never removed. Twitch and other in-stream ads are only reported.
-- **IMA's own UI is cross-origin.** Its Skip button cannot be clicked, so IMA ads the stand-in does not prevent play to the end.
-- **Ad data removal is not reported** (see section 5).
-- **Firefox** does not report path-only network blocks (see section 2).
+## 11. Performance
+
+- **Pages without video** do nothing: media listeners only, no observers (counter-checked).
+- **No polling.** `timeupdate` is throttled to once per 400 ms per video.
+- **Removal observer:** one document `childList` observer, only while players are tracked. Its callback ignores mutation batches without removed nodes.
+- **Class observers:** one per player, at most 20, released with the player.
+- **Generic label search:** no more than 300 elements per check, and only for players without adapter markup.
+- **Storage:** the video activity log is capped at 200 entries per session.
+
+## 12. Limitations
+
+- **No real ad was observed live,** so ad skipping, overlay removal and anti-adblock handling on real sites are unverified.
+- **Facebook and Instagram:** untested live (login).
+- **JW Player:** untested live (demo host unreachable from this machine).
+- **Adapters for current Video.js and Plyr markup:** untested live, because the official sites moved to new markup.
+- **IMA in iframes and VPAID:** ads rendered in cross-origin iframes cannot be seen or skipped from the page.
+- **SSAI** is reported, never removed.
+- **Firefox** reports only network blocks it can attribute to a Shield list.

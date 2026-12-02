@@ -179,7 +179,7 @@ node e2e_hardening.mjs chrome|brave|firefox            (Forget me, badge restart
 
 ## 13. Hardening pass (reliability, state recovery, data safety)
 
-Baseline `e42bcbc`, with no later commits. Every item below was checked against the source before it was changed.
+Baseline `e42bcbc` (no commits after it when this pass started). The pass was committed as `65002c2`. Every item below was checked against the source before it was changed.
 
 ### Confirmed defects and fixes
 
@@ -278,3 +278,53 @@ Not verified in a real browser:
 ## 14. Universal video ad protection (Phase 8)
 
 Architecture, the generic fallback, ad-delivery handling, outcome reporting, the scriptlet audit, the per-platform capability matrix with fixture and live evidence, and the limitations are in [VIDEO-ENGINE.md](VIDEO-ENGINE.md).
+
+## 15. Release-readiness pass (2026-12-02, on `65002c2`)
+
+The starting point was `main` at `65002c2`, equal to `origin/main`, with no later commits. The only untracked item is the user's `Marquis Store Images/`, which was left alone.
+
+### Defects found and fixed
+
+| # | Defect | Fix |
+|---|---|---|
+| V1 | Removing a player did not change its class, so released players kept their observer and the 20-observer cap could fill up for good. | Explicit tracking plus one bounded document observer for removals (VIDEO-ENGINE section 3). |
+| V2 | A visible IMA container counted as an ad even with nothing playing. | An IMA ad `<video>` must really be playing. |
+| V3 | A replaced video kept the old state, and an IMA ad video's events could flip the player's state. | Re-track on a new video; map ad-video events to the content video. |
+| V4 | The generic wrapper search measured the wrong element, so sibling players in one container merged into one. | Measure the parent before climbing, and stop at an element holding another video (found by the new lifecycle tests). |
+| S1 | Repeated `no-fetch-if` / `no-xhr-if` filters nested wrappers, and `no-xhr-if` gave `blob` responses a string. | One shared wrapper; correct empty values per `responseType`. |
+| W1 | Forget me reconciliation and badge persistence wrote storage even when nothing changed. | Write only on change. |
+| T1 | The Firefox live run lacked `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS`, so no Shield data was collected. | Fixed in `live_video.mjs`, together with the playback metric (summed progress, restarts counted) and the new result fields. |
+| D1 | Stale lines in the docs ("Not committed", "no later commits"). | Corrected. |
+
+**Re-audited unchanged:** Forget me, badge recovery and Adblock-Only from `65002c2`. Their suites still pass, and no other component writes to the badge API.
+
+### Tests on the final build
+
+| Suite | Chrome 158 | Brave (158) | Firefox 161 |
+|---|---|---|---|
+| `e2e_stage2` … `e2e_stage8` | 18 / 25 / 18 / 16 / 10 / 15 / 7 | 18 / 25 / 18 / 16 / 10 / 15 / 7 | 18 / 26 / 18 / 16 / 10 / 15 / 7 |
+| `e2e_shield2` | 28/28 | 28/28 | 27/27 |
+| `e2e_hardening` | 15/15 | 15/15 | 10/10 |
+| `e2e_video` (25 checks: generic, frameworks, SSAI, network side, lifecycle) | 25/25 | 25/25 | 25/25 |
+| `popup_real` | 8/8 | 8/8 | 8/8 |
+| `live_video` (real sites) | 13 sites, plus YouTube and Dailymotion re-run | same | same |
+
+Every suite above ran on the final build. `e2e_stage8` was re-run after a last text change on the Video Protection page (7/7 in all three browsers).
+
+**Node self-tests:** `background`, `shield`, `shield_custom`, `url_list` and `seo_crawler` pass, and the new `scriptlets` test passes 16/16.
+
+**Page self-tests** (headless Chrome): `meet_attendance` 4, `mq_float` 29 and `safe_html` 12, all pass.
+
+**Not run:**
+
+- Edge (admin policy) and Opera (not installed);
+- a real browser restart or crash (simulated in the self-test);
+- a worker restart in Firefox;
+- Facebook and Instagram live (no signed-in session in the test browsers);
+- JW Player live (demo host unreachable).
+
+### Build and version
+
+- **Packages:** `dist/marquis-chrome-4.0.41927.zip` (57.98 MB) and `dist/marquis-firefox-4.0.41927.zip` (57.98 MB).
+- **Contents verified:** 10 adapter modules, the new engine, the regenerated scriptlet files (8 contain the shared `no-fetch-if` wrapper), 18 redirect stand-ins, the same optional permissions, and the unchanged Firefox add-on ID.
+- **Version not raised.** The repository raises the version in a dedicated release commit ("Marquis 4.0.41926" → "Marquis 4.0.41927"). Nothing is being released now. The next release should be 4.0.41928 in both manifests.
