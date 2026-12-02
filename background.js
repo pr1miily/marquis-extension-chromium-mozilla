@@ -1886,6 +1886,15 @@ chrome.runtime.onMessage.addListener((request, sender) => {
 });
 
 // ==========================================
+// DOWNLOAD MANAGER
+// ==========================================
+// scripts/download_service.js owns every Marquis download (job model in download_core.js, IndexedDB in
+// download_store.js). The worker only starts it; its messages are { action: 'dl', op, ... } and the
+// runtime port "downloads". url_list.js is imported above (Bulk URL).
+importScripts('/scripts/download_core.js', '/scripts/download_store.js', '/scripts/download_service.js', '/scripts/download_engine_bridge.js');
+DownloadService.init();
+
+// ==========================================
 // 🟢 NOTIFICATION ICON PADDER (Fixes OS Cropping)
 // ==========================================
 async function getPaddedIcon(imageUrl) {

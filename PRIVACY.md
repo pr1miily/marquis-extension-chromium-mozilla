@@ -33,6 +33,14 @@ to the statistics. The toolbar count lives only in the browser session. A contac
 reports stays on this device; Shield never sends reports: it writes the text for you to read, copy and send
 yourself.
 
+The Download Manager keeps its records in the extension's own database on this device: file names, addresses (with
+sign-in tokens and signatures removed once a download ends), sizes, dates, site names, categories, queues, saved Site
+Grabber projects and download counts by day (90 days). It never stores file contents, cookies or passwords. Files are
+saved by your browser or, if you install it, by the Marquis Download Engine on this computer. Its permissions are
+asked for only when you use it: "downloads" (manage downloads), "downloads.open" (open a finished file from the
+Download Manager) and "nativeMessaging" (talk to the engine on this computer). Pages are read for links, files or
+media only when you ask (right-click, Site Grabber, Media), and private-window downloads are never captured.
+
 ## 3. Third-Party Couriers
 
 These services are contacted only when you use the tool named:
@@ -51,6 +59,10 @@ These services are contacted only when you use the tool named:
 - **Marquis Shield subscriptions**: only if you add a filter-list address yourself, Shield downloads that list
   from the address you entered, when you add it and once a day. The request carries no cookies and no data of
   yours; like any download, the site sees your IP address. Built-in lists are never downloaded.
+- **Download Manager**: only the sites whose files you download, crawl (Site Grabber) or scan for media are
+  contacted, by your browser or by the engine on this computer. Before a download starts, Marquis may ask that site
+  for the file's size and type once. The Site Grabber and these checks send no cookies and follow robots.txt when
+  crawling; like any download, the site sees your IP address.
 
 Tools that read a web page (SEO, QA, highlighter) do that work inside your browser.
 After uninstalling, the browser opens a short feedback page.

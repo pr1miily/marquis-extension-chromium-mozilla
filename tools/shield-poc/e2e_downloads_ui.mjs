@@ -1,0 +1,216 @@
+// Download Manager Stage 4: the manager page and the popup section, driven like a user.
+// node e2e_downloads_ui.mjs chrome|brave|firefox [nogrant]   (after `node tools/build.js`)
+//   nogrant: only the "not allowed yet" states (the downloads permission is optional and not granted)
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { start, sleep } from './harness.mjs';
+import { fileRoute, bytes } from './dl_fixtures.mjs';
+
+const which = process.argv[2] || 'chrome';
+const nogrant = process.argv[3] === 'nogrant';
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const DIR = path.join(HERE, 'profiles', `downloads-ui-${which}`);
+fs.rmSync(DIR, { recursive: true, force: true });
+fs.mkdirSync(DIR, { recursive: true });
+const LINKS = `<!doctype html><meta charset="utf-8"><title>links</title><body>
+<a href="/files/l1.pdf?size=1000">One</a> <a href="/files/l2.zip?size=1000">Two</a> <a href="/about.html">About</a> <img src="/files/l3.png?size=300&type=image/png">`;
+const t = await start(which, (u, req, res) => {
+    if (u.pathname === '/links.html') { res.setHeader('content-type', 'text/html'); res.end(LINKS); return; }
+    return fileRoute(u, req, res);
+}, nogrant ? { downloadDir: DIR } : { grant: ['downloads'], downloadDir: DIR });
+const { check } = t;
+const F = 'https://files.test:8766/files';
+const dl = (msg) => t.call((m) => chrome.runtime.sendMessage({ action: 'dl', ...m }), msg);
+const jobs = async () => (await dl({ op: 'snapshot' })).jobs;
+const openExt = async (p, errors) => {
+    // Firefox (BiDi) cannot resize extension pages: size the tab while it still shows a web page.
+    const page = await t.browser.newPage();
+    await page.setViewport({ width: 1280, height: 900 });
+    await page.goto('http://hop.test:8765/').catch(() => {});
+    await page.evaluate((u) => { location.href = u; }, `${t.base}/blocked.html`); // web-accessible: the way in from a web page
+    await sleep(1500);
+    if (errors) { page.on('pageerror', e => errors.push(String(e.message || e))); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); }); }
+    await page.evaluate((u) => { location.href = u; }, p);
+    await sleep(2000);
+    return page;
+};
+const text = (page) => page.evaluate(() => document.getElementById('dmMain').innerText);
+const until = async (fn, ms = 15000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn(); if (v) return v; await sleep(250); } return v; };
+const clickText = (page, label, scope = '#dmMain') => page.evaluate((label, scope) => {
+    const b = [...document.querySelector(scope).querySelectorAll('button, a')].find(x => x.textContent.trim() === label || x.getAttribute('aria-label') === label);
+    if (b) b.click();
+    return !!b;
+}, label, scope);
+const errors = [];
+
+try {
+    if (nogrant) {
+        const page = await openExt('/download_manager.html#downloads', errors);
+        const shown = await text(page);
+        check('Without permission: the page explains and offers Allow', /Allow Marquis to manage downloads/.test(shown) && /Allow downloads/.test(shown), shown.slice(0, 200));
+        check('Without permission: state says not allowed', /Not allowed yet/.test(await page.evaluate(() => document.getElementById('dmState').textContent)));
+        const r = await dl({ op: 'add', req: { url: `${F}/x.bin` } });
+        check('Without permission: adding is refused with a reason', !r.ok && r.needsPermission, r);
+        check('Without permission: no right-click entries', !(await t.call(() => new Promise(res => chrome.contextMenus.update('mqdl-link', { title: 'x' }, () => res(!chrome.runtime.lastError))))));
+        check('No script errors', errors.length === 0, errors);
+        await t.finish('downloads_ui_nogrant');
+        process.exit();
+    }
+    const page = await openExt('/download_manager.html#downloads', errors);
+    // Add form (shown when the list is empty): two addresses, one invalid line.
+    await page.type('#dmAddText', `${F}/a1.bin?size=3000\nnot a link\n${F}/a2.pdf?size=4000`);
+    await sleep(200);
+    const info = await page.evaluate(() => document.querySelector('#dmAddText').nextElementSibling.textContent);
+    check('Add form counts valid addresses and skipped lines', /2 addresses ready, 1 line skipped/.test(info), info);
+    await clickText(page, 'Add');
+    const two = await until(async () => { const js = await jobs(); return js.length === 2 && js.every(j => j.status === 'completed') && js; });
+    check('Add: both downloads complete', two && two.length === 2, (await jobs()).map(j => j.status));
+    await sleep(800);
+    check('List shows the files as Completed', await until(async () => { const s = await text(page); return /a1\.bin/.test(s) && /a2\.pdf/.test(s) && /Completed/.test(s); }));
+
+    // Single address with a name, then the same address again -> duplicate choice -> Keep both.
+    await page.evaluate(() => document.getElementById('dmAddBtn').click());
+    await sleep(400);
+    await page.type('#dmAddText', `${F}/named.bin?size=2000`);
+    await page.evaluate(() => { const i = document.querySelector('input[aria-label="File name"]'); i.value = 'My file.bin'; });
+    await clickText(page, 'Add');
+    check('Single address: saved under the chosen name', await until(() => fs.existsSync(path.join(DIR, 'My file.bin'))));
+    await page.type('#dmAddText', `${F}/named.bin?size=2000`);
+    await clickText(page, 'Add');
+    await sleep(800);
+    check('Same address again: Skip / Keep both / Rename / Replace offered', /already downloaded/.test(await text(page)) && await page.evaluate(() => ['Skip', 'Keep both', 'Rename…', 'Replace the existing file'].every(l => [...document.querySelectorAll('#dmAddResult button')].some(b => b.textContent.trim() === l))));
+    await clickText(page, 'Keep both', '#dmAddResult');
+    check('Keep both: a second copy is downloaded', await until(async () => (await jobs()).filter(j => /named\.bin/.test(j.url)).length === 2));
+
+    // Filters.
+    await page.evaluate(() => [...document.querySelectorAll('.mdl-filters button')].find(b => b.textContent.startsWith('Completed')).click());
+    await sleep(500);
+    const rowsDone = await page.evaluate(() => [...document.querySelectorAll('.mdl-table tbody tr')].map(r => r.innerText));
+    check('Filter Completed: only completed rows', rowsDone.length >= 3 && rowsDone.every(r => /Completed/.test(r)), rowsDone.length);
+    await page.evaluate(() => [...document.querySelectorAll('.mdl-filters button')].find(b => b.textContent.startsWith('All')).click());
+    await sleep(300);
+    await page.type('.mdl-search', 'a2.pdf');
+    await sleep(600);
+    check('Search narrows the list', (await page.evaluate(() => document.querySelectorAll('.mdl-table tbody tr').length)) === 1);
+    await page.evaluate(() => { const s = document.querySelector('.mdl-search'); s.value = ''; s.dispatchEvent(new Event('input')); });
+    await sleep(500);
+
+    // Row actions on a slow file: Pause then Resume.
+    const slow = await dl({ op: 'add', req: { url: `${F}/slow.bin?size=5000000&rate=600000` } });
+    await until(async () => (await jobs()).find(j => j.id === slow.job.id && j.received > 0));
+    await sleep(700);
+    const rowBtn = (label) => page.evaluate((label) => { const tr = [...document.querySelectorAll('.mdl-table tbody tr')].find(r => r.innerText.includes('slow.bin')); const b = tr && tr.querySelector(`button[aria-label="${label}"]`); if (b) b.click(); return !!b; }, label);
+    check('Running row has Pause', await until(() => rowBtn('Pause'), 5000));
+    check('Pause from the row', await until(async () => (await jobs()).find(j => j.id === slow.job.id).status === 'paused'));
+    await sleep(800);
+    check('Paused row offers Resume', await until(() => rowBtn('Resume'), 5000));
+    check('Resume from the row finishes the file', await until(async () => (await jobs()).find(j => j.id === slow.job.id).status === 'completed', 25000));
+
+    // Details + SHA-256 check of a file the user picks.
+    await sleep(500);
+    await page.evaluate(() => { const b = [...document.querySelectorAll('.mdl-name')].find(x => x.innerText.includes('a1.bin')); b.click(); });
+    await sleep(600);
+    const det = await page.evaluate(() => document.querySelector('.mdl-details')?.innerText || '');
+    check('Details: address, saved path, source, backend shown', /Address/.test(det) && /Saved as/.test(det) && /Added by address/.test(det) && /Browser download/.test(det), det.slice(0, 300));
+    const want = crypto.createHash('sha256').update(bytes(3000)).digest('hex');
+    await page.evaluate((w) => { const i = document.querySelector('.mdl-details input[aria-label="Expected SHA-256"]'); i.value = w; i.dispatchEvent(new Event('change')); }, want);
+    await sleep(800);
+    if (which === 'firefox') { // BiDi cannot set files on extension pages: hand the same bytes to the input
+        await page.evaluate((b64) => {
+            const i = document.querySelector('.mdl-details input[type=file]'), dt = new DataTransfer();
+            dt.items.add(new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], 'a1.bin'));
+            i.files = dt.files; i.dispatchEvent(new Event('change'));
+        }, fs.readFileSync(path.join(DIR, 'a1.bin')).toString('base64'));
+    } else await (await page.$('.mdl-details input[type=file]')).uploadFile(path.join(DIR, 'a1.bin'));
+    check('Checksum: the picked file matches the expected SHA-256', await until(async () => { const j = (await jobs()).find(x => /a1\.bin/.test(x.url)); return j.checksum && j.checksum.verified === true; }));
+    check('Checksum: result shown', await until(async () => /Matches/.test(await page.evaluate(() => document.querySelector('.mdl-details')?.innerText || '')), 5000));
+
+    // Queues: stop General, add -> waits; reorder; start -> runs.
+    await page.evaluate(() => { location.hash = 'queues'; });
+    await sleep(900);
+    const qt = await text(page);
+    check('Queues area lists General, Priority and Scheduled', /General/.test(qt) && /Priority/.test(qt) && /Scheduled/.test(qt));
+    await dl({ op: 'queueRun', id: 'main', running: false });
+    const q = [];
+    for (const k of [1, 2, 3]) q.push((await dl({ op: 'add', req: { url: `${F}/q${k}.bin?size=1000` } })).job.id);
+    await sleep(800);
+    check('Stopped queue: new downloads wait', (await jobs()).filter(j => q.includes(j.id)).every(j => j.status === 'queued'));
+    await page.evaluate(() => { location.hash = 'downloads'; }); await sleep(300); await page.evaluate(() => { location.hash = 'queues'; }); await sleep(900);
+    await page.evaluate(() => { const tr = [...document.querySelectorAll('.shd-table tbody tr')].find(r => r.innerText.includes('q3.bin')); tr.querySelector('button[aria-label="Move up"]').click(); });
+    await sleep(800);
+    const order = (await jobs()).filter(j => q.includes(j.id)).sort((a, b) => a.position - b.position).map(j => j.url.match(/q\d/)[0]);
+    check('Move up reorders the waiting downloads', order.join() === 'q1,q3,q2', order);
+    await clickText(page, 'Start');
+    check('Start the queue: waiting downloads run', await until(async () => (await jobs()).filter(j => q.includes(j.id)).every(j => j.status === 'completed')));
+
+    // Scheduled queue: schedule creates its alarm; the alarm starts the queue.
+    await dl({ op: 'saveQueue', queue: { id: 'scheduled', schedule: { enabled: true, start: '03:30', stop: '05:00', days: [0, 1, 2, 3, 4, 5, 6] } } });
+    const alarm = await t.call(() => new Promise(r => chrome.alarms.get('dlq_start_scheduled', r)));
+    check('Schedule: start alarm set for the next 03:30', alarm && new Date(alarm.scheduledTime).getHours() === 3 && new Date(alarm.scheduledTime).getMinutes() === 30, alarm);
+    await t.call(() => chrome.alarms.create('dlq_start_scheduled', { when: Date.now() + 1500 }));
+    check('Schedule: the alarm starts the queue', await until(async () => (await dl({ op: 'snapshot' })).queues.find(x => x.id === 'scheduled').running === true, 70000));
+
+    // Categories: a custom category by site, and category folders.
+    await dl({ op: 'saveCategory', category: { name: 'Test files', sites: 'files.test', folder: 'Test files' } });
+    await dl({ op: 'setSettings', patch: { categoryFolders: true } });
+    const c = await dl({ op: 'add', req: { url: `${F}/sorted.bin?size=1000` } });
+    const cj = await until(async () => { const j = (await jobs()).find(x => x.id === c.job.id); return j.status === 'completed' && j; });
+    check('Custom category by site and its folder are used', cj && cj.category.startsWith('c_') && fs.existsSync(path.join(DIR, 'Test files', 'sorted.bin')), cj && { category: cj.category, path: cj.path });
+    await dl({ op: 'setSettings', patch: { categoryFolders: false } });
+
+    // Link picker from a page.
+    const site = await t.browser.newPage();
+    await site.goto('https://site.test:8766/links.html').catch(() => {});
+    await sleep(800);
+    const tabId = await t.call(async () => (await chrome.tabs.query({})).find(x => /links\.html/.test(x.url || '')).id);
+    await dl({ op: 'menu', tabId, info: { menuItemId: 'mqdl-page', pageUrl: 'https://site.test:8766/links.html' } });
+    await sleep(2500);
+    let picker = null;
+    for (const p of await t.browser.pages()) { if (await p.evaluate(() => /download_manager\.html/.test(location.href) && /Choose links from/.test(document.body.innerText)).catch(() => false)) picker = p; }
+    check('Picker opens in the manager with the page\'s links', !!picker);
+    if (picker) {
+        const items = await picker.evaluate(() => [...document.querySelectorAll('.mdl-pick-item')].map(x => x.innerText));
+        check('Picker shows files only by default (no About page)', items.length === 3 && !items.some(x => /about\.html/.test(x)), items);
+        await picker.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Choose all shown').click());
+        await sleep(300);
+        await picker.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Add chosen').click());
+        check('Picker adds the chosen links (source: page links)', await until(async () => (await jobs()).filter(j => j.source === 'links').length === 3));
+    }
+
+    // Drag and drop of a link onto the page.
+    await page.evaluate(() => { location.hash = 'downloads'; });
+    await sleep(600);
+    await page.evaluate((u) => { const dt = new DataTransfer(); dt.setData('text/uri-list', u); window.dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt })); window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, cancelable: true })); }, `${F}/dropped.bin?size=500`);
+    await sleep(800);
+    check('Drop: the link lands in the Add form', /dropped\.bin/.test(await page.evaluate(() => document.getElementById('dmAddText')?.value || '')));
+
+    // Insights and Settings render real data.
+    await page.evaluate(() => { location.hash = 'insights'; });
+    await sleep(1200);
+    const ins = await text(page);
+    check('Insights: completed count and chart from real downloads', /Completed/.test(ins) && /per day/.test(ins) && /By category/.test(ins), ins.slice(0, 200));
+    await page.evaluate(() => { location.hash = 'settings'; });
+    await sleep(900);
+    const st = await text(page);
+    check('Settings: permissions, capture, notifications, engine, data', ['Permissions', 'Capture from web pages', 'Notifications', 'Native engine', 'Data'].every(s => st.includes(s)));
+    await page.evaluate(() => { const l = [...document.querySelectorAll('.shd-row')].find(r => r.innerText.startsWith('Floating')); l.querySelector('input').click(); });
+    check('Settings: floating button switch registers the page script', await until(async () => (await t.call(async () => (await chrome.scripting.getRegisteredContentScripts()).map(s => s.id))).includes('marquis-download-capture')));
+    const before = (await jobs()).length;
+    await sleep(800);
+    await clickText(page, 'Clear finished and cancelled downloads from the list');
+    await clickText(page, 'Click again: Clear finished and cancelled downloads from the list');
+    check('Clear history (two-step) removes finished records', await until(async () => (await jobs()).length < before));
+
+    // Popup section.
+    const popup = await openExt('/Marquis.html', errors);
+    await popup.evaluate(() => { const s = document.getElementById('menuSelector'); s.value = 'downloadsSection'; s.dispatchEvent(new Event('change', { bubbles: true })); });
+    await sleep(1500);
+    const pop = await popup.evaluate(() => document.getElementById('downloadsPopup')?.innerText || '');
+    check('Popup: section shows the count, the add field and the links', /downloads? running/.test(pop) && /Open Download Manager/.test(pop) && /Grab files from this site/.test(pop), pop.slice(0, 200));
+    check('No script errors on the pages', errors.length === 0, errors);
+} catch (e) {
+    check('harness', false, String(e && e.stack || e));
+}
+await t.finish('downloads_ui');

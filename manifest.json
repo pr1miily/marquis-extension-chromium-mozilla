@@ -20,9 +20,10 @@
     "alarms",
     "geolocation",
     "declarativeNetRequest",
-    "webRequest"
+    "webRequest",
+    "contextMenus"
   ],
-  "optional_permissions": ["declarativeNetRequestFeedback", "contentSettings", "privacy", "browsingData"],
+  "optional_permissions": ["declarativeNetRequestFeedback", "contentSettings", "privacy", "browsingData", "downloads", "downloads.open", "nativeMessaging"],
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],

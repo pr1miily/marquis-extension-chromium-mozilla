@@ -27,6 +27,10 @@ modes (inline picker or a tools window), chosen in Settings.
 - QA Testing Hub and a Device Simulator
 - CSS Inspector, SEO Spider & Audit
 - Bulk URL Opener
+- Download Manager (`download_manager.html`): queues and schedules, categories and folders, right-click and
+  floating capture, automatic capture rules, link picker, media panel, SHA-256 checks, history and insights;
+  Site Grabber (`site_grabber.html`) for the files a site offers. Optional desktop engine (`native/`) for
+  segmented, resumable downloads with speed limits and a scheduler that runs with the browser closed
 - Developer Toolkit (converters, calculator)
 - Text Extractor (OCR and PDF)
 - Multi-Highlighter, Design & Color Picker, Web Paint
@@ -113,6 +117,8 @@ the build stops if `background.js` imports a file that the Firefox manifest does
 | `tests/` | Self-test pages |
 | `platform/firefox/` | Firefox-only manifest and event-page shim (used by the Firefox build) |
 | `tools/build.js` | Builds `dist/chrome`, `dist/firefox` and the store zips |
+| `native/` | Marquis Download Engine (C#, .NET 10): optional desktop companion of the Download Manager; see `native/README.md` |
+| `docs/downloads/` | Download Manager design record and final report |
 
 ## Tests
 
@@ -122,8 +128,12 @@ shows a pass/fail summary:
 - `tests/mq_float.selftest.html`: floating menus and custom selects
 - `tests/safe_html.selftest.html`: HTML escaping and sanitizing
 
-The `.js` self-tests run in Node: `node tests/background.selftest.js`, `node tests/url_list.selftest.js` and
-`node tests/seo_crawler.selftest.js`.
+The `.js` self-tests run in Node: `node tests/background.selftest.js`, `node tests/url_list.selftest.js`,
+`node tests/seo_crawler.selftest.js` and `node tests/download_core.selftest.js`.
+
+Browser tests (puppeteer-core, `tools/shield-poc`, after `node tools/build.js`): `node e2e_downloads.mjs chrome`
+and the other `e2e_*.mjs` files, for `chrome`, `brave` or `firefox`. The engine: `node native/test/engine_test.mjs`
+(after building it, see `native/README.md`).
 
 ## Permissions
 
@@ -138,6 +148,10 @@ The `.js` self-tests run in Node: `node tests/background.selftest.js`, `node tes
 | `webNavigation` | Device Simulator (frame list) |
 | `geolocation` | Weather "use my location" |
 | `clipboardRead`, `clipboardWrite` | Paste into Bulk URL and the toolkit; copy results |
+| `contextMenus` | Download Manager right-click entries (created only after `downloads` is allowed) |
+| `downloads` (optional) | Download Manager: start, pause, resume and capture downloads; asked for on first use |
+| `downloads.open` (optional) | Open a finished file from the Download Manager; asked for on the first Open |
+| `nativeMessaging` (optional) | Talk to the Marquis Download Engine on this computer; asked for on Connect |
 
 The Firefox build asks for the same permissions except `power`, `offscreen` and `windows`, which Firefox does
 not have. It also declares the data Marquis sends to outside services (Firefox shows this when you install):

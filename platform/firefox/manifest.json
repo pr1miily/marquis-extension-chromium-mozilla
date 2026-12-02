@@ -35,9 +35,10 @@
     "alarms",
     "geolocation",
     "declarativeNetRequest",
-    "webRequest"
+    "webRequest",
+    "contextMenus"
   ],
-  "optional_permissions": ["declarativeNetRequestFeedback", "privacy", "browsingData"],
+  "optional_permissions": ["declarativeNetRequestFeedback", "privacy", "browsingData", "downloads", "downloads.open", "nativeMessaging"],
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],
@@ -121,6 +122,10 @@
       "scripts/shield_stats.js",
       "scripts/site_blocklist.js",
       "scripts/url_list.js",
+      "scripts/download_core.js",
+      "scripts/download_store.js",
+      "scripts/download_service.js",
+      "scripts/download_engine_bridge.js",
       "background.js"
     ]
   }

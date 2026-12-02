@@ -12,5 +12,6 @@ const MarquisNotifySources = Object.freeze({
     workspace: { label: 'Workspace Manager', icon: 'collection-fill', color: '#94a3b8' },
     bulk:      { label: 'Bulk URL Opener', icon: 'rocket-takeoff-fill', color: '#06b6d4' },
     seo:       { label: 'SEO Spider & Audit', icon: 'search-heart', color: '#84cc16' },
+    downloads: { label: 'Download Manager', icon: 'download', color: '#0ea5e9', open: 'download_manager.html' },
     marquis:   { label: 'Marquis', icon: 'bell-fill', color: '#64748b' } // fallback for older or unknown entries
 });

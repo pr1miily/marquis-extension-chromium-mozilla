@@ -30,7 +30,7 @@ function makeChrome() {
     const chrome = new Proxy({
         storage: { local: area('local'), session: area('session'), sync: area('sync'), onChanged: evt('storage') },
         runtime: { getURL: (p) => `chrome-extension://lab/${p.replace(/^\//, '')}`, onMessage: evt('message'),
-            getContexts: async () => [], onInstalled: evt(), onStartup: evt(), id: 'lab' },
+            getContexts: async () => [], onInstalled: evt(), onStartup: evt(), onConnect: evt(), id: 'lab' },
         notifications: { create: (id, opts) => log.created.push({ id, ...opts }), clear: (id) => log.cleared.push(id), onClicked: evt('clicked') },
         alarms: {
             create: async (name, { when }) => log.alarms.set(name, when),
@@ -61,7 +61,7 @@ function loadWorker() {
     });
     context.self = context;
     context.importScripts = (...files) => files.forEach(f => {
-        if (/notify_sources|badge|focus_timer|url_list|dnr_registry|shield|site_blocklist/.test(f)) vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), context, { filename: f });
+        if (/notify_sources|badge|focus_timer|url_list|dnr_registry|shield|site_blocklist|download_/.test(f)) vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), context, { filename: f });
     });
     vm.runInContext(fs.readFileSync(path.join(root, 'background.js'), 'utf8'), context, { filename: 'background.js' });
     return { ...env, context };

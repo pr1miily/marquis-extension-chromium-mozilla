@@ -56,11 +56,19 @@ export async function start(which, route, opts = {}) {
     if (has443) servers.push(tls443);
     const profile = path.join(HERE, 'profiles', 'e2e-' + which);
     fs.rmSync(profile, { recursive: true, force: true });
+    // opts.downloadDir: where the test browser saves downloads (Firefox: prefs below; Chromium: the profile's own
+    // preference, so the browser's real naming rules apply, e.g. "file (1).bin" instead of overwriting).
+    if (opts.downloadDir && which !== 'firefox') {
+        fs.mkdirSync(path.join(profile, 'Default'), { recursive: true });
+        fs.writeFileSync(path.join(profile, 'Default', 'Preferences'), JSON.stringify({ download: { default_directory: opts.downloadDir, prompt_for_download: false, directory_upgrade: true } }));
+    }
     const browser = which === 'firefox'
         ? await puppeteer.launch({ browser: 'firefox', executablePath: EXES.firefox, headless: true, userDataDir: profile, acceptInsecureCerts: true,
             env: { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1' },
             extraPrefsFirefox: { 'network.dns.forceResolve': '127.0.0.1', 'dom.security.https_first': false,
-                'dom.security.https_only_mode': false, 'extensions.openPopupWithoutUserGesture.enabled': true, 'extensions.webextensions.uuids': JSON.stringify({ '@marquis-of-meowan': FF_UUID }) } })
+                'dom.security.https_only_mode': false, 'extensions.openPopupWithoutUserGesture.enabled': true, 'extensions.webextensions.uuids': JSON.stringify({ '@marquis-of-meowan': FF_UUID }),
+                ...(opts.downloadDir ? { 'browser.download.dir': opts.downloadDir, 'browser.download.folderList': 2, 'browser.download.useDownloadDir': true,
+                    'browser.download.always_ask_before_handling_new_types': false, 'browser.download.alwaysOpenPanel': false, 'browser.download.start_downloads_in_tmp_dir': false } : {}) } })
         : await puppeteer.launch({ executablePath: EXES[which], headless: !process.env.HEADFUL, pipe: true, enableExtensions: true, userDataDir: profile, acceptInsecureCerts: true,
             args: ['--host-resolver-rules=MAP * 127.0.0.1, EXCLUDE localhost', '--no-first-run', '--no-default-browser-check'] });
     let extDir = path.resolve(HERE, '../../dist', which === 'firefox' ? 'firefox' : 'chrome');
