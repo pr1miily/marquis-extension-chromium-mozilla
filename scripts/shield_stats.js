@@ -11,11 +11,13 @@
 //   sites:   { [host]: n }        the site (tab) the blocks happened on; top 100 kept per day
 //   domains: { [host]: n }        the host that was blocked; top 100 kept per day
 //   lists:   { [list id]: n }
-//   video:   { skipped, unsuccessful, hidden, notRemovable, detected }   video guard outcomes (never summed)
+//   video:   { skipped, unsuccessful, hidden (overlay removed), notRemovable, detected, compat, networkBlocked, sdkReplaced }
+//            video protection outcomes (never summed, never added to blocked)
 // One blocked request is not one ad: a page can make several requests for a single ad, or none.
 globalThis.ShieldStats = globalThis.ShieldStats || (() => {
     const KEEP_DAYS = 90, TOP = 100;
-    const VIDEO = { skipped: 'skipped', unsuccessful: 'unsuccessful', hidden: 'hidden', 'not-removable': 'notRemovable', detected: 'detected' };
+    const VIDEO = { skipped: 'skipped', unsuccessful: 'unsuccessful', hidden: 'hidden', 'overlay-removed': 'hidden', 'not-removable': 'notRemovable', detected: 'detected',
+        compat: 'compat', 'network-blocked': 'networkBlocked', 'sdk-replaced': 'sdkReplaced' };
     const dayKey = (t = Date.now()) => {
         const d = new Date(t);
         return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;

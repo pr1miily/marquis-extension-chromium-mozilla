@@ -56,6 +56,18 @@ function pruneObject(obj, prune, needles) {
     for (const p of prune) removePath(obj, p.split('.'));
     return obj;
 }
+function parseProps(text) {
+    const s = String(text || '').trim();
+    if (!s) return null;
+    if (s === '*') return [];
+    return s.split(/\s+/).map(tok => {
+        const m = /^([a-zA-Z]+):(.+)$/.exec(tok);
+        return m && !/^https?$/i.test(m[1]) ? [m[1], toRegex(m[2])] : ['url', toRegex(tok)];
+    });
+}
+function matchProps(needles, req) {
+    return needles.every(([k, re]) => re.test(String(req[k] === undefined ? '' : req[k])));
+}
 function jsonPrune(prunePaths = '', needlePaths = '') {
     const prune = prunePaths.split(/\s+/).filter(Boolean);
     const needles = needlePaths.split(/\s+/).filter(Boolean);
@@ -63,6 +75,26 @@ function jsonPrune(prunePaths = '', needlePaths = '') {
     JSON.parse = new Proxy(JSON.parse, {
         apply(target, thisArg, args) { return pruneObject(Reflect.apply(target, thisArg, args), prune, needles); },
     });
+}
+function noXhrIf(propsToMatch = '') {
+    const needles = parseProps(propsToMatch);
+    if (!needles) return;
+    const XHR = window.XMLHttpRequest;
+    const requests = new WeakMap();
+    const open = XHR.prototype.open, send = XHR.prototype.send;
+    XHR.prototype.open = function (method, url, ...rest) {
+        requests.set(this, { method: String(method).toUpperCase(), url: String(url) });
+        return open.call(this, method, url, ...rest);
+    };
+    XHR.prototype.send = function (...args) {
+        const req = requests.get(this);
+        if (!req || !matchProps(needles, req)) return send.apply(this, args);
+        const xhr = this;
+        const set = (k, v) => Object.defineProperty(xhr, k, { value: v, configurable: true });
+        set('readyState', 4); set('status', 200); set('statusText', 'OK'); set('responseURL', req.url);
+        set('responseText', ''); set('response', xhr.responseType === 'json' ? null : xhr.responseType === 'arraybuffer' ? new ArrayBuffer(0) : '');
+        setTimeout(() => { for (const t of ['readystatechange', 'load', 'loadend']) xhr.dispatchEvent(new Event(t)); }, 0);
+    };
 }
 function abortCurrentScript(chain = '', needle = '') {
     if (!chain) return;
@@ -96,6 +128,19 @@ function abortOnPropertyWrite(chain = '') {
     if (!chain) return;
     whenOwner(chain, (owner, prop) => {
         try { Object.defineProperty(owner, prop, { configurable: false, get() { return undefined; }, set() { throw new ReferenceError('Marquis Shield'); } }); } catch (e) {}
+    });
+}
+function noFetchIf(propsToMatch = '', responseBody = '') {
+    const needles = parseProps(propsToMatch);
+    if (!needles) return;
+    const body = { emptyObj: '{}', emptyArr: '[]' }[responseBody] || '';
+    window.fetch = new Proxy(window.fetch, {
+        apply(target, thisArg, args) {
+            const r = args[0], init = args[1] || {};
+            const req = { url: typeof r === 'string' ? r : (r && r.url) || String(r), method: String(init.method || (r && r.method) || 'GET').toUpperCase() };
+            if (!matchProps(needles, req)) return Reflect.apply(target, thisArg, args);
+            return Promise.resolve(new Response(body, { status: 200, statusText: 'OK', headers: { 'content-type': body ? 'application/json' : 'text/plain' } }));
+        },
     });
 }
 function setConstant(chain = '', raw = '') {
@@ -141,9 +186,9 @@ function addEventListenerDefuser(type = '', needle = '') {
         },
     });
 }
-const F = { "json-prune": jsonPrune, "abort-current-script": abortCurrentScript, "abort-on-property-read": abortOnPropertyRead, "abort-on-property-write": abortOnPropertyWrite, "set-constant": setConstant, "no-setTimeout-if": noSetTimeoutIf, "addEventListener-defuser": addEventListenerDefuser };
-const H = {"www.reddit.com":[["json-prune","data.*.elements.edges.[].node.outboundLink"],["json-prune","data.children.[].data.outbound_link"]],"liberation.fr":[["abort-current-script","document.createElement","'.js'"]],"officedepot.fr":[["abort-current-script","document.createElement","'.js'"]],"oui.sncf":[["abort-current-script","document.createElement","'.js'"]],"sfr.fr":[["abort-on-property-read","_oEa"]],"brillen.de":[["abort-current-script","document.createElement","'script'"]],"frogogo.ru":[["abort-on-property-write","ADMITAD"]],"dataunlocker.com":[["set-constant","_hjSettings","undefined"],["set-constant","google_tag_manager","undefined"]],"bolighub.dk":[["set-constant","_hjSettings","undefined"],["set-constant","google_tag_manager","undefined"]],"aikatu.jp":[["no-setTimeout-if","error-report.com"]],"ark-unity.com":[["no-setTimeout-if","error-report.com"]],"cool-style.com.tw":[["no-setTimeout-if","error-report.com"]],"doanhnghiepvn.vn":[["no-setTimeout-if","error-report.com"]],"mykhel.com":[["no-setTimeout-if","error-report.com"]],"mynet.com":[["no-setTimeout-if","error-report.com"]],"tacobell.com":[["set-constant","bmak.js_post","false"]],"ericdraken.com":[["abort-on-property-read","dataLayer"]],"zefoy.com":[["set-constant","firebase.analytics","noopFunc"]],"threads.com":[["json-prune","require.0.3.0.__bbox.define.[].2.is_linkshim_supported"]],"threads.net":[["json-prune","require.0.3.0.__bbox.define.[].2.is_linkshim_supported"]],"idnes.cz":[["addEventListener-defuser","","/(ping|score)Url"]],"lidovky.cz":[["addEventListener-defuser","","/(ping|score)Url"]],"cnet.com":[["set-constant","Object.prototype.updateModifiedCommerceUrl","noopFunc"]],"f6s.com":[["addEventListener-defuser","","redirect"]],"heavyfetish.com":[["set-constant","flashvars.event_reporting","''"]],"nypost.com":[["json-prune","dataLayer.trackingId user.trackingId"]],"pagesix.com":[["json-prune","dataLayer.trackingId user.trackingId"]],"imgur.com":[["set-constant","Object.prototype.has_opted_out_tracking","trueFunc"]],"trendyol.com":[["set-constant","process","{}"],["set-constant","process.env","{}"]],"trendyol-milla.com":[["set-constant","process","{}"],["set-constant","process.env","{}"]],"natgeotv.com":[["set-constant","Visitor","{}"]],"laurelberninteriors.com":[["set-constant","adthrive._components.start","noopFunc"]],"mediamarkt.de":[["abort-on-property-write","ftr__startScriptLoad"]],"linklog.tiagorangel.com":[["set-constant","data","true"]],"smarturl.it":[["set-constant","linkfire.tracking","{}"]],"tiktok.com":[["set-constant","AppLogBridge.hasStarted","trueFunc"],["set-constant","AppLogBridge.onEventV3","noopFunc"],["set-constant","AppLogBridge.profileSet","noopFunc"],["set-constant","AppLogBridge.profileSetOnce","noopFunc"],["set-constant","AppLogBridge.profileIncrement","noopFunc"],["set-constant","AppLogBridge.profileUnset","noopFunc"],["set-constant","AppLogBridge.profileAppend","noopFunc"]],"tasma.ru":[["abort-on-property-write","decodeURIComponent"]],"shrink-service.it":[["abort-on-property-read","WebAssembly"]],"djs.sk":[["abort-on-property-read","miner"]],"wayfair.com":[["set-constant","navigator.sendBeacon","noopFunc"]],"kick.com":[["no-setTimeout-if","_startBeaconSending"]]};
-const X = {};
+const F = { "json-prune": jsonPrune, "no-xhr-if": noXhrIf, "abort-current-script": abortCurrentScript, "abort-on-property-read": abortOnPropertyRead, "abort-on-property-write": abortOnPropertyWrite, "no-fetch-if": noFetchIf, "set-constant": setConstant, "no-setTimeout-if": noSetTimeoutIf, "addEventListener-defuser": addEventListenerDefuser };
+const H = {"www.reddit.com":[["json-prune","data.*.elements.edges.[].node.outboundLink"],["json-prune","data.children.[].data.outbound_link"]],"docs.google.com":[["no-xhr-if","method:POST url:/logImpressions"]],"liberation.fr":[["abort-current-script","document.createElement","'.js'"]],"officedepot.fr":[["abort-current-script","document.createElement","'.js'"]],"oui.sncf":[["abort-current-script","document.createElement","'.js'"]],"sfr.fr":[["abort-on-property-read","_oEa"]],"brillen.de":[["abort-current-script","document.createElement","'script'"]],"frogogo.ru":[["abort-on-property-write","ADMITAD"]],"search.brave.com":[["no-fetch-if","body:browser"]],"dataunlocker.com":[["set-constant","_hjSettings","undefined"],["set-constant","google_tag_manager","undefined"]],"bolighub.dk":[["set-constant","_hjSettings","undefined"],["set-constant","google_tag_manager","undefined"]],"aikatu.jp":[["no-setTimeout-if","error-report.com"]],"ark-unity.com":[["no-setTimeout-if","error-report.com"]],"cool-style.com.tw":[["no-setTimeout-if","error-report.com"]],"doanhnghiepvn.vn":[["no-setTimeout-if","error-report.com"]],"mykhel.com":[["no-setTimeout-if","error-report.com"]],"mynet.com":[["no-setTimeout-if","error-report.com"]],"tacobell.com":[["set-constant","bmak.js_post","false"]],"endbasic.dev":[["no-xhr-if","method:POST"]],"ericdraken.com":[["abort-on-property-read","dataLayer"]],"zhihu.com":[["no-xhr-if","log-sdk.ksapisrv.com/rest/wd/common/log/collect method:POST"]],"fingerprint.com":[["no-xhr-if","method:POST"]],"zefoy.com":[["set-constant","firebase.analytics","noopFunc"]],"threads.com":[["json-prune","require.0.3.0.__bbox.define.[].2.is_linkshim_supported"]],"threads.net":[["json-prune","require.0.3.0.__bbox.define.[].2.is_linkshim_supported"]],"idnes.cz":[["addEventListener-defuser","","/(ping|score)Url"]],"lidovky.cz":[["addEventListener-defuser","","/(ping|score)Url"]],"cnet.com":[["set-constant","Object.prototype.updateModifiedCommerceUrl","noopFunc"]],"f6s.com":[["addEventListener-defuser","","redirect"]],"intellischool.id":[["no-xhr-if","fingerprintjs-pro-react"]],"heavyfetish.com":[["set-constant","flashvars.event_reporting","''"]],"nypost.com":[["json-prune","dataLayer.trackingId user.trackingId"]],"pagesix.com":[["json-prune","dataLayer.trackingId user.trackingId"]],"imgur.com":[["set-constant","Object.prototype.has_opted_out_tracking","trueFunc"]],"trendyol.com":[["set-constant","process","{}"],["set-constant","process.env","{}"]],"trendyol-milla.com":[["set-constant","process","{}"],["set-constant","process.env","{}"]],"natgeotv.com":[["no-xhr-if","/VisitorAPI|AppMeasurement/"],["set-constant","Visitor","{}"]],"airtel.in":[["no-xhr-if","analytics/bulk-pixel"]],"coursera.org":[["no-fetch-if","eventing"]],"blog.cloudflare.com":[["no-fetch-if","method:POST body:zaraz"]],"www.cloudflare.com":[["no-fetch-if","method:POST body:zaraz"]],"dailystar.co.uk":[["no-xhr-if","cmp.inmobi.com/geoip"]],"mirror.co.uk":[["no-xhr-if","cmp.inmobi.com/geoip"]],"bentasker.co.uk":[["no-xhr-if","method:POST url:pfanalytics.bentasker.co.uk"]],"discord.com":[["no-xhr-if","discord.com/api/v9/science"]],"laurelberninteriors.com":[["set-constant","adthrive._components.start","noopFunc"]],"myanimelist.net":[["no-fetch-if","method:POST body:/content_view|impression|page_view/"]],"mediamarkt.de":[["abort-on-property-write","ftr__startScriptLoad"]],"linklog.tiagorangel.com":[["set-constant","data","true"]],"dailydot.com":[["no-fetch-if","url:/undefined method:POST"]],"smarturl.it":[["set-constant","linkfire.tracking","{}"]],"fileditchfiles.me":[["no-fetch-if","method:POST body:/pageview|engagement/"]],"pooembed.eu":[["no-xhr-if","body:pageview method:POST"]],"webex.com":[["no-xhr-if","svc.webex.com/metrics"]],"vaughn.live":[["no-fetch-if","method:POST body:zaraz"]],"x.com":[["no-xhr-if","/api/1.1/flow/viewer.json"],["no-xhr-if","/api/1.1/flow/timeline.json"],["no-xhr-if","/api/1.1/graphql/viewer_context.json"]],"civitai.com":[["no-fetch-if","faro.civitai.com"]],"adhs-zentrum.de":[["no-xhr-if","method:POST body:/\"track\"|adblock/"]],"okteve.com":[["no-fetch-if","method:POST body:tracker"]],"oklivetv.com":[["no-fetch-if","method:POST body:tracker"]],"tiktok.com":[["set-constant","AppLogBridge.hasStarted","trueFunc"],["set-constant","AppLogBridge.onEventV3","noopFunc"],["set-constant","AppLogBridge.profileSet","noopFunc"],["set-constant","AppLogBridge.profileSetOnce","noopFunc"],["set-constant","AppLogBridge.profileIncrement","noopFunc"],["set-constant","AppLogBridge.profileUnset","noopFunc"],["set-constant","AppLogBridge.profileAppend","noopFunc"]],"tasma.ru":[["abort-on-property-write","decodeURIComponent"]],"shrink-service.it":[["abort-on-property-read","WebAssembly"]],"djs.sk":[["abort-on-property-read","miner"]],"meeting.tencent.com":[["no-xhr-if","/(trace|beacon)\\.qq\\.com/"]],"notion.so":[["no-fetch-if","splunkcloud.com/services/collector"]],"olympics.com":[["no-fetch-if","event-router.olympics.com"]],"ceramic.or.kr":[["no-fetch-if","hostingcloud.racing"]],"timesofindia.indiatimes.com":[["no-fetch-if","tvid.in/log/"]],"duolingo.com":[["no-xhr-if","excess.duolingo.com/batch"]],"study.com":[["no-xhr-if","/eventLog.ajax"]],"wayfair.com":[["no-xhr-if","t.wayfair.com/b.php?"],["set-constant","navigator.sendBeacon","noopFunc"]],"pandadoc.com":[["no-fetch-if","segment.io"]],"shahid.mbc.net":[["no-fetch-if","mparticle.com"]],"view.ceros.com":[["no-xhr-if","ceros.com/a?data"]],"smallpdf.com":[["no-fetch-if","pluto.smallpdf.com"]],"chatgpt.com":[["no-fetch-if","method:/post/i url:/\\/\\/chatgpt\\.com\\/ces\\/v1\\/[a-z]$/"],["no-fetch-if","method:/post/i url:ab.chatgpt.com/v1/rgstr"]],"barstoolsports.com":[["no-fetch-if","method:HEAD"]],"miro.com":[["no-xhr-if","/eventhub\\.\\w+\\.miro\\.com\\/api\\/stream/"]],"netflix.com":[["no-fetch-if","logs.netflix.com"]],"lared.cl":[["no-xhr-if","s73cloud.com/metrics/"]],"igniteseurope.com":[["no-xhr-if","igniteseurope.com/stats/"]],"kick.com":[["no-setTimeout-if","_startBeaconSending"],["no-fetch-if","litix.io"]],"xhamster.com":[["no-xhr-if","/hpyjmp|marzaent/"],["no-fetch-if","/hpyjmp|marzaent/"]],"cnn.com":[["no-xhr-if","brightline.tv"],["no-fetch-if","litix.io"]],"play.discoveryplus.com":[["no-xhr-if","brightline.tv"],["no-fetch-if","litix.io"]],"play.hbomax.com":[["no-xhr-if","brightline.tv"],["no-fetch-if","litix.io"]]};
+const X = {"dev.fingerprint.com":["[\"no-xhr-if\",\"method:POST\"]"],"docs.fingerprint.com":["[\"no-xhr-if\",\"method:POST\"]"]};
 const labels = location.hostname.split('.');
 const chain = labels.map((_, i) => labels.slice(i).join('.')).slice(0, -1);
 const off = new Set(chain.flatMap(h => X[h] || []));

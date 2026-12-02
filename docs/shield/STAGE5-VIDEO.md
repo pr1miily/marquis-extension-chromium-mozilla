@@ -2,6 +2,8 @@
 
 Status: done 2026-12-01; committed in 4a3eb2e (2026-12-02). No UI yet (Stage 8). The activity log feeds the Stage 6 statistics.
 
+> Superseded in part by the universal video engine (Phase 8): adapters, generic fallback, outcomes and the capability matrix are in [VIDEO-ENGINE.md](VIDEO-ENGINE.md).
+
 ## Layers (none of them YouTube-only)
 
 1. **Network (every site):**

@@ -205,7 +205,10 @@ try {
     }
 
     // Video: Facebook adapter only observes (sponsored video reported as detected).
-    await look('https://www.facebook.com:8766/fb.html', () => { document.getElementById('v').dispatchEvent(new Event('play')); return 1; }, 1500);
+    // Give the report time to reach the worker before the page closes (closing at once can drop the message).
+    const fb = await open('https://www.facebook.com:8766/fb.html', 1500);
+    await fb.evaluate(() => document.getElementById('v').dispatchEvent(new Event('play')));
+    await sleep(1000); await fb.close();
     const video = await call(async () => (await chrome.storage.session.get('shieldVideoActivity')).shieldVideoActivity || []);
     check('Facebook video adapter reports a sponsored video as detected, never skipped', video.some(v => v.player === 'facebook' && v.outcome === 'detected'), video.slice(0, 3));
 

@@ -84,10 +84,19 @@ function render() {
 
     // Toolbar badge so the state is visible from any tab (the countdown sets its own digits).
     // The worker's badge coordinator (scripts/badge.js) shows it above other badge states.
-    if (state !== 'READY') chrome.runtime.sendMessage({ action: 'marquisBadge', owner: 'recorder', text: { RECORDING: 'REC', PAUSED: 'II' }[state] || '',
-        color: state === 'PAUSED' ? '#f59e0b' : '#ef4444' }).catch(() => {});
+    if (state !== 'READY') recorderBadge({ RECORDING: 'REC', PAUSED: 'II' }[state] || '', state === 'PAUSED' ? '#f59e0b' : '#ef4444');
     renderTimer();
 }
+
+// The badge this window shows now, sent to the worker and given back when a restarted worker asks for it.
+// Kept on the (hoisted) function, so it works even if the state changes before this line has run.
+function recorderBadge(text, color) {
+    recorderBadge.shown = { text, color };
+    chrome.runtime.sendMessage({ action: 'marquisBadge', owner: 'recorder', text, color }).catch(() => {});
+}
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (request && request.action === 'marquisRecorderState' && sender.id === chrome.runtime.id) sendResponse(recorderBadge.shown || { text: '' });
+});
 
 function elapsedMs() {
     if (!session) return 0;
@@ -198,7 +207,7 @@ function countdown(s, seconds) {
         let left = seconds;
         const show = () => {
             el.textContent = left;
-            chrome.runtime.sendMessage({ action: 'marquisBadge', owner: 'recorder', text: String(left), color: '#ef4444' }).catch(() => {});
+            recorderBadge(String(left), '#ef4444');
         };
         el.classList.remove('d-none');
         show();

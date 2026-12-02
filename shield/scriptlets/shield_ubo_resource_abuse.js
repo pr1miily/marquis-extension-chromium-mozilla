@@ -56,6 +56,18 @@ function pruneObject(obj, prune, needles) {
     for (const p of prune) removePath(obj, p.split('.'));
     return obj;
 }
+function parseProps(text) {
+    const s = String(text || '').trim();
+    if (!s) return null;
+    if (s === '*') return [];
+    return s.split(/\s+/).map(tok => {
+        const m = /^([a-zA-Z]+):(.+)$/.exec(tok);
+        return m && !/^https?$/i.test(m[1]) ? [m[1], toRegex(m[2])] : ['url', toRegex(tok)];
+    });
+}
+function matchProps(needles, req) {
+    return needles.every(([k, re]) => re.test(String(req[k] === undefined ? '' : req[k])));
+}
 function abortOnPropertyWrite(chain = '') {
     if (!chain) return;
     whenOwner(chain, (owner, prop) => {
@@ -66,6 +78,39 @@ function abortOnPropertyRead(chain = '') {
     if (!chain) return;
     whenOwner(chain, (owner, prop) => {
         try { Object.defineProperty(owner, prop, { configurable: false, get() { throw new ReferenceError('Marquis Shield'); }, set() {} }); } catch (e) {}
+    });
+}
+function noXhrIf(propsToMatch = '') {
+    const needles = parseProps(propsToMatch);
+    if (!needles) return;
+    const XHR = window.XMLHttpRequest;
+    const requests = new WeakMap();
+    const open = XHR.prototype.open, send = XHR.prototype.send;
+    XHR.prototype.open = function (method, url, ...rest) {
+        requests.set(this, { method: String(method).toUpperCase(), url: String(url) });
+        return open.call(this, method, url, ...rest);
+    };
+    XHR.prototype.send = function (...args) {
+        const req = requests.get(this);
+        if (!req || !matchProps(needles, req)) return send.apply(this, args);
+        const xhr = this;
+        const set = (k, v) => Object.defineProperty(xhr, k, { value: v, configurable: true });
+        set('readyState', 4); set('status', 200); set('statusText', 'OK'); set('responseURL', req.url);
+        set('responseText', ''); set('response', xhr.responseType === 'json' ? null : xhr.responseType === 'arraybuffer' ? new ArrayBuffer(0) : '');
+        setTimeout(() => { for (const t of ['readystatechange', 'load', 'loadend']) xhr.dispatchEvent(new Event(t)); }, 0);
+    };
+}
+function noFetchIf(propsToMatch = '', responseBody = '') {
+    const needles = parseProps(propsToMatch);
+    if (!needles) return;
+    const body = { emptyObj: '{}', emptyArr: '[]' }[responseBody] || '';
+    window.fetch = new Proxy(window.fetch, {
+        apply(target, thisArg, args) {
+            const r = args[0], init = args[1] || {};
+            const req = { url: typeof r === 'string' ? r : (r && r.url) || String(r), method: String(init.method || (r && r.method) || 'GET').toUpperCase() };
+            if (!matchProps(needles, req)) return Reflect.apply(target, thisArg, args);
+            return Promise.resolve(new Response(body, { status: 200, statusText: 'OK', headers: { 'content-type': body ? 'application/json' : 'text/plain' } }));
+        },
     });
 }
 function setConstant(chain = '', raw = '') {
@@ -98,8 +143,8 @@ function noSetTimeoutIf(needle = '', delay = '') {
         },
     });
 }
-const F = { "abort-on-property-write": abortOnPropertyWrite, "abort-on-property-read": abortOnPropertyRead, "set-constant": setConstant, "no-setTimeout-if": noSetTimeoutIf };
-const H = {"tasma.ru":[["abort-on-property-write","decodeURIComponent"]],"shrink-service.it":[["abort-on-property-read","WebAssembly"]],"djs.sk":[["abort-on-property-read","miner"]],"wayfair.com":[["set-constant","navigator.sendBeacon","noopFunc"]],"kick.com":[["no-setTimeout-if","_startBeaconSending"]]};
+const F = { "abort-on-property-write": abortOnPropertyWrite, "abort-on-property-read": abortOnPropertyRead, "no-xhr-if": noXhrIf, "no-fetch-if": noFetchIf, "set-constant": setConstant, "no-setTimeout-if": noSetTimeoutIf };
+const H = {"tasma.ru":[["abort-on-property-write","decodeURIComponent"]],"shrink-service.it":[["abort-on-property-read","WebAssembly"]],"djs.sk":[["abort-on-property-read","miner"]],"meeting.tencent.com":[["no-xhr-if","/(trace|beacon)\\.qq\\.com/"]],"notion.so":[["no-fetch-if","splunkcloud.com/services/collector"]],"olympics.com":[["no-fetch-if","event-router.olympics.com"]],"ceramic.or.kr":[["no-fetch-if","hostingcloud.racing"]],"timesofindia.indiatimes.com":[["no-fetch-if","tvid.in/log/"]],"duolingo.com":[["no-xhr-if","excess.duolingo.com/batch"]],"study.com":[["no-xhr-if","/eventLog.ajax"]],"wayfair.com":[["no-xhr-if","t.wayfair.com/b.php?"],["set-constant","navigator.sendBeacon","noopFunc"]],"pandadoc.com":[["no-fetch-if","segment.io"]],"shahid.mbc.net":[["no-fetch-if","mparticle.com"]],"view.ceros.com":[["no-xhr-if","ceros.com/a?data"]],"smallpdf.com":[["no-fetch-if","pluto.smallpdf.com"]],"chatgpt.com":[["no-fetch-if","method:/post/i url:/\\/\\/chatgpt\\.com\\/ces\\/v1\\/[a-z]$/"],["no-fetch-if","method:/post/i url:ab.chatgpt.com/v1/rgstr"]],"barstoolsports.com":[["no-fetch-if","method:HEAD"]],"miro.com":[["no-xhr-if","/eventhub\\.\\w+\\.miro\\.com\\/api\\/stream/"]],"netflix.com":[["no-fetch-if","logs.netflix.com"]],"lared.cl":[["no-xhr-if","s73cloud.com/metrics/"]],"igniteseurope.com":[["no-xhr-if","igniteseurope.com/stats/"]],"kick.com":[["no-setTimeout-if","_startBeaconSending"],["no-fetch-if","litix.io"]],"xhamster.com":[["no-xhr-if","/hpyjmp|marzaent/"],["no-fetch-if","/hpyjmp|marzaent/"]],"cnn.com":[["no-xhr-if","brightline.tv"],["no-fetch-if","litix.io"]],"play.discoveryplus.com":[["no-xhr-if","brightline.tv"],["no-fetch-if","litix.io"]],"play.hbomax.com":[["no-xhr-if","brightline.tv"],["no-fetch-if","litix.io"]]};
 const X = {};
 const labels = location.hostname.split('.');
 const chain = labels.map((_, i) => labels.slice(i).join('.')).slice(0, -1);

@@ -81,8 +81,9 @@
         compatibility: 'Site fixes', regional: 'Regional', video: 'Video ads', custom: 'Your filters', unattributed: 'Blocked by an extension (no Shield list identified)', other: 'Other' };
     const BASIS = { exact: 'Exact: the browser named the rule', likely: 'Likely: a Shield list blocks this host', unattributed: 'Unattributed' };
     const MODE = { standard: 'Standard', aggressive: 'Aggressive', adblock: 'Adblock-Only', custom: 'Custom' };
-    const VIDEO = { skipped: 'Skipped with the player\'s Skip button', hidden: 'Ad overlay closed', unsuccessful: 'Played to the end (not stopped)',
-        notRemovable: 'Part of the video stream (cannot be removed)', detected: 'Anti-adblock wall or playback error seen' };
+    const VIDEO = { networkBlocked: 'Video-ad requests blocked (requests, not ads)', sdkReplaced: 'Ad SDK answered by the stand-in', skipped: 'Skipped with the player\'s Skip button',
+        hidden: 'Ad overlay removed', detected: 'Detected, not removed', notRemovable: 'Part of the video stream (cannot be removed)',
+        unsuccessful: 'Played to the end (not stopped)', compat: 'Compatibility warning (anti-adblock wall or player error)' };
 
     let S = null;
     async function load() {
@@ -237,7 +238,8 @@
                 tri('level', 'Hiding strength', ['standard', 'aggressive'], 'bi-layers', 'Element hiding only; network rules follow the mode.'),
                 tri('block3p', 'Third-party requests', ['lists', 'scripts', 'all'], 'bi-diagram-3'),
                 caps.js.level !== 'unsupported' && tri('js', 'Page JavaScript', ['allow', 'block'], 'bi-filetype-js', caps.js.level === 'partial' ? caps.js.note : null),
-                caps.siteCookies.level !== 'unsupported' && tri('cookies', 'Cookies', ['allow', 'session', 'block'], 'bi-database'),
+                caps.siteCookies.level !== 'unsupported' && tri('cookies', 'Cookies', ['allow', 'session', 'block'], 'bi-database',
+                    c.mode === 'adblock' ? `Paused in Adblock-Only: kept, applied again when you return to ${MODE[c.previousMode]}.` : null),
                 tri('forget', 'Forget me when I close this site', [true, false], 'bi-clock-history', 'Cookies and storage are deleted after its last tab closes.'),
                 tri('socialFacebook', 'Facebook logins and embedded posts', [true, false], 'bi-facebook'),
                 tri('socialX', 'X embedded posts', [true, false], 'bi-twitter'),
@@ -292,8 +294,14 @@
         const ask = (cap) => !cap || !cap.permission || granted[cap.permission] ? Promise.resolve(true)
             : chrome.permissions.request({ permissions: [cap.permission] }).catch(() => false);
         const needs = (cap) => cap.permission && !granted[cap.permission] ? `Needs the browser's "${cap.permission}" permission; it asks when you turn this on.` : null;
-        const err = (x) => x && x.error ? h('div', { class: 'shd-form-error', role: 'alert', text: `The browser did not apply it: ${x.error}` }) : null;
+        // What the browser is really doing, next to each control: refused, not active (permission), or paused (mode).
+        const err = (x) => x && x.error ? h('div', { class: 'shd-form-error', role: 'alert', text: `The browser did not apply it: ${x.error}` })
+            : x && x.inactive ? h('div', { class: 'shd-form-error', role: 'status', text: 'Not active: the browser permission was not given or was removed. Choose the setting again to ask for it.' }) : null;
         const adblock = c.mode === 'adblock';
+        const paused = (what) => adblock && h('div', { class: 'shd-row-hint text-warning-emphasis', role: 'status' }, icon('bi-pause-circle'),
+            ` Paused in Adblock-Only: ${what} is kept but not applied now. It comes back when you return to ${MODE[c.previousMode]}.`);
+        const { shieldForgetPending: pendingRaw = {} } = await chrome.storage.local.get('shieldForgetPending');
+        const pending = Object.entries(pendingRaw).map(([site, v]) => ({ site, hosts: Array.isArray(v) ? v : v.hosts || [], attempts: v.attempts || 0, error: v.error }));
         const privacyLists = S.catalog.filter(l => l.category === 'privacy' && (S.status.enabledRulesets || []).includes(l.id)).map(l => l.name);
         const cookieOptions = [['allow', 'Allow (browser default)'], ['block-third-party', 'Block third-party cookies'],
             caps.sessionCookies.level !== 'unsupported' && ['session', 'Session only, every site'], caps.allCookies.level !== 'unsupported' && ['block', 'Block all cookies']].filter(Boolean);
@@ -318,7 +326,7 @@
                     ? row('bi-fingerprint', 'Resist fingerprinting (whole browser)', sw('Resist fingerprinting', c.privacy.fingerprinting === 'on', async (v) => {
                         if (v && !(await ask(caps.fingerprinting))) return render();
                         ShieldCore.update({ privacy: { ...c.privacy, fingerprinting: v ? 'on' : 'off' } });
-                    }), [caps.fingerprinting.how, caps.fingerprinting.note, needs(caps.fingerprinting), err(st.fingerprinting)])
+                    }), [caps.fingerprinting.how, caps.fingerprinting.note, needs(caps.fingerprinting), paused('fingerprinting resistance'), err(st.fingerprinting)])
                     : row('bi-fingerprint', 'Best-effort protection', null, [caps.fingerprinting.how, caps.fingerprinting.note,
                         privacyLists.length ? `On now: ${privacyLists.join(', ')}.` : 'Off now: no privacy list is on in this mode.'])),
             panel('Cookies', 'A cookie policy here is the browser\'s own setting, so it applies in every tab. Blocking third-party cookies is not the same as blocking all cookies: "Block all" signs you out everywhere.', null,
@@ -327,11 +335,12 @@
                     if (cap && !(await ask(cap))) return render();
                     ShieldCore.update({ privacy: { ...c.privacy, cookies: v } });
                 }, 'Cookie policy')), [h('div', { class: 'shd-row-hint' }, capTag(c.privacy.cookies === 'block-third-party' ? caps.thirdPartyCookies : caps.allCookies), ' ',
-                    c.privacy.cookies === 'block-third-party' ? caps.thirdPartyCookies.how : caps.allCookies.how), err(st.cookieBrowser), err(st.cookies)]),
+                    c.privacy.cookies === 'block-third-party' ? caps.thirdPartyCookies.how : caps.allCookies.how), paused('this cookie policy'), err(st.cookieBrowser), err(st.cookies)]),
                 row('bi-sliders', 'Cookies for one site', null, caps.siteCookies.level === 'unsupported' ? caps.siteCookies.how
-                    : 'Allow, Session only or Block for one site under Site Management (sign-ins keep working where you allow them).')),
+                    : ['Allow, Session only or Block for one site under Site Management (sign-ins keep working where you allow them).', paused('every per-site cookie setting')])),
             panel('Forget me when I close a site', 'When the last tab of a chosen site closes, Shield asks the browser to delete that site\'s cookies and storage. Off unless you turn it on for a site.', capTag(caps.forget),
-                row('bi-clock-history', 'What is deleted', null, [caps.forget.note, 'Never passwords, history, downloads or other sites. Navigating away does not count; closing the tab does. If the browser closes with the site open, it is cleared at the next start.', needs(caps.forget)]),
+                row('bi-clock-history', 'What is deleted', null, [caps.forget.note, 'Never passwords, history, downloads, private windows or other sites. Navigating away does not count; closing the last tab does, and a tab of the same domain (for example www and shop of one site) keeps it waiting. If the browser closes with the site open, it is cleared at the next start, after restored tabs have reopened. Turning Forget me off cancels a waiting cleanup.', needs(caps.forget),
+                    !c.enabled && h('div', { class: 'shd-row-hint text-warning-emphasis', text: 'Paused while Shield is off: nothing is recorded or cleared.' })]),
                 h('div', { class: 'shd-form' }, forgetInput, btn('Add', async () => {
                     forgetErr.textContent = '';
                     try {
@@ -342,8 +351,12 @@
                 }, 'btn-primary', 'bi-plus-lg'), forgetErr),
                 table(['Site', 'Scope', ''], forgetSites.map(([host, s]) => [h('span', { class: 'shd-mono', text: host }), s.scope === 'host' ? 'This address only' : 'With subdomains',
                     btn('Turn off', () => ShieldCore.setProfile(host, { forget: null }), 'btn-outline-secondary', 'bi-x-lg')]), 'No sites are forgotten when closed.'),
+                pending.length > 0 && table(['Waiting', 'Host names seen', 'State'], pending.map(e => [h('span', { class: 'shd-mono', text: e.site }), e.hosts.join(', '),
+                    e.error ? h('div', null, h('span', { class: 'text-danger', text: `Failed ${e.attempts} time(s): ${e.error}` }), ' ',
+                        btn('Retry now', () => chrome.runtime.sendMessage({ action: 'shieldForgetRetry' }).then(render), 'btn-outline-secondary', 'bi-arrow-repeat'))
+                        : 'Cleared when its last tab closes']), ''),
                 log.length > 0 && table(['When', 'Site', 'Result'], log.slice(0, 10).map(e => [when(e.at), e.site,
-                    e.ok ? `Cleared by the browser: ${e.types.join(', ')}` : h('span', { class: 'text-danger', text: `Not cleared: ${e.error}` })]), '')),
+                    e.ok ? `The browser removed ${e.types.join(', ')} for ${(e.scope || []).join(', ')}${e.note ? `. ${e.note}` : ''}` : h('span', { class: 'text-danger', text: `Not cleared: ${e.error}` })]), '')),
             panel('Social media', 'Narrow exceptions so sign-ins and embedded posts keep working when a filter list would block them. Their trackers (for example the Facebook Pixel) stay blocked. Sites can differ under Site Management; the Website Blocklist and Focus Mode still win.', null,
                 row('bi-facebook', 'Allow Facebook logins and embedded posts', sw('Allow Facebook logins and embedded posts', c.defaults.socialFacebook, (v) => ShieldCore.setDefaults({ socialFacebook: v })),
                     'Facebook\'s login SDK and dialog, and embedded post and video frames.'),
@@ -481,7 +494,15 @@
     // ---------- Video Protection ----------
     function video() {
         const c = S.config;
-        const OUT = { skipped: 'Skipped', unsuccessful: 'Played (not stopped)', hidden: 'Overlay closed', 'not-removable': 'In the stream, cannot be removed', detected: 'Detected' };
+        const OUT = { 'network-blocked': 'Network blocked', 'sdk-replaced': 'SDK replaced', skipped: 'Skipped', 'overlay-removed': 'Overlay removed', hidden: 'Overlay removed',
+            detected: 'Detected', 'not-removable': 'Not removable', unsuccessful: 'Unsuccessful (played)', compat: 'Compatibility warning' };
+        // Capabilities as each adapter declares them (scripts/video/adapters), plus the generic engine for any other player.
+        const adapters = (globalThis.MarquisVideo && MarquisVideo.adapters) || [];
+        const DELIVERY = { csai: 'Client-side', ssai: 'Server-side (in the stream)', hybrid: 'Both', 'in-feed': 'Sponsored posts', unknown: 'Not known' };
+        const matrix = [...adapters.map(a => [a.label || a.name, a.kind === 'platform' ? 'Site' : 'Player', DELIVERY[a.delivery] || '', a.capabilities.adState, a.capabilities.skip,
+            a.capabilities.overlay, a.capabilities.sdk, a.capabilities.antiAdblock, a.limits]),
+            ['Any other video player', 'Generic', 'Not known', 'Ad classes, a visible IMA layer, or an "Ad 0:15" label', 'A "Skip" / "Skip ad" button, only during a confirmed ad', 'None', 'IMA stand-in', 'None',
+                'Leaves playback alone when no ad is confirmed.']];
         return [
             panel('Video ad protection', 'Works on every site with a video player. The filter lists keep blocking video ad servers either way.', null,
                 row('bi-play-btn', 'Video ad protection', sw('Video ad protection', c.video.enabled, (v) => ShieldCore.update({ video: { ...c.video, enabled: v } })),
@@ -490,6 +511,8 @@
                     'Only the player\'s own Skip control, only while the player shows an ad. Shield never seeks, speeds up, mutes or hides a video.'),
                 row('bi-broadcast', 'Ads inside the stream', null,
                     'Many live and TV streams (and Twitch) put ads into the video itself. Shield cannot tell them apart from the video, so it reports them and leaves them. Turn the guard off for one site under Site Management.')),
+            panel('What each player gets', 'One engine for every site: a site or player adapter where one exists, careful generic detection everywhere else. Network rules and hiding come from the filter lists on every site.', null,
+                table(['Site or player', 'Type', 'Ad delivery', 'Ad detection', 'Skip', 'Overlays', 'Ad SDK', 'Anti-adblock', 'Limits'], matrix, '')),
             panel('Recent video activity', 'This browser session.', null,
                 table(['Time', 'Site', 'Player', 'What', 'Result'], S.video.map(v => [new Date(v.at).toLocaleTimeString(), v.host, v.player, v.kind, h('span', { class: 'shd-tag', text: OUT[v.outcome] || v.outcome })]),
                     'No video ads seen yet.')),

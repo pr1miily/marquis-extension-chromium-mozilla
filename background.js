@@ -112,6 +112,30 @@ chrome.runtime.onMessage.addListener((request, sender) => {
     return false;
 });
 chrome.tabs.onRemoved.addListener((tabId) => MarquisBadge.forgetTab(tabId));
+// A tab that opens a new page may have its tab-specific badge reset by the browser: write it again.
+chrome.webNavigation.onCommitted.addListener(({ tabId, frameId }) => { if (frameId === 0) MarquisBadge.refresh(tabId); });
+
+// After any worker start (browser start, or the worker waking after being stopped), the badge states come back from
+// storage.session, then each owner is checked against its source of truth: tabs that closed meanwhile are dropped, a
+// full-page capture's SCAN is dropped (that operation ran in the stopped worker), the recorder window is asked for its
+// real state, and the unread and Shield counts are recomputed.
+async function recoverRecorderBadge() {
+    const { recorderWindowId } = await chrome.storage.session.get('recorderWindowId');
+    const alive = recorderWindowId && await chrome.windows.get(recorderWindowId).then(() => true, () => false);
+    if (!alive) {
+        if (recorderWindowId) await chrome.storage.session.remove('recorderWindowId');
+        return MarquisBadge.clear('recorder');
+    }
+    const state = await chrome.runtime.sendMessage({ action: 'marquisRecorderState' }).catch(() => null);
+    return state && state.text ? MarquisBadge.set('recorder', { text: String(state.text).slice(0, 4), color: state.color || '#ef4444' }) : MarquisBadge.clear('recorder');
+}
+const badgeRecovery = (async () => {
+    await MarquisBadge.restore();
+    await MarquisBadge.reconcile({ tabs: (await chrome.tabs.query({})).map(t => t.id), drop: ['scan'] });
+    await recoverRecorderBadge();
+    await syncNotifyBadge();
+    await syncShieldBadges();
+})().catch(err => console.warn('Badge recovery failed:', err));
 chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && changes.marquisNotifications) syncNotifyBadge();
 });
@@ -883,7 +907,7 @@ async function syncShieldScripts(config, lists) {
         for (const l of lists) {
             if (l.scriptlets && l.scriptlets.file) register(`shield_js_${l.id}`, 'scriptlets', l.scriptlets.hosts.map(h => ShieldCore.hostPattern(h)), { js: [l.scriptlets.file], world: 'MAIN' });
         }
-        if (config.video.enabled) register('shield_video', 'video', ALL, { js: ['scripts/shield_video.js'] });
+        if (config.video.enabled) register('shield_video', 'video', ALL, { js: VIDEO_SCRIPTS });
     }
     const drop = ours.filter(id => !want.some(s => s.id === id));
     const keep = want.filter(s => ours.includes(s.id));
@@ -893,6 +917,10 @@ async function syncShieldScripts(config, lists) {
     if (add.length) await chrome.scripting.registerContentScripts(add);
     return want.length;
 }
+
+// The universal video guard: adapter registry, one module per platform or framework, then the engine.
+const VIDEO_SCRIPTS = ['scripts/video/registry.js', ...['youtube', 'twitch', 'facebook', 'instagram', 'vimeo', 'dailymotion', 'jwplayer', 'videojs', 'plyr', 'shaka']
+    .map(n => `scripts/video/adapters/${n}.js`), 'scripts/shield_video.js'];
 
 // Two match patterns "*://host/*" / "*://*.host/*" can match the same page (one host equals or contains the other).
 function patternOverlap(a, b) {
@@ -958,26 +986,46 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (changes.shieldConfig || changes.shieldCustomRules || changes.shieldSubscriptions) syncShield();
 });
 chrome.runtime.onStartup.addListener(() => syncShield());
+// A permission granted later applies the waiting settings; a revoked one turns them into "not active" in the status.
+if (chrome.permissions && chrome.permissions.onAdded) chrome.permissions.onAdded.addListener(() => syncShield());
+if (chrome.permissions && chrome.permissions.onRemoved) chrome.permissions.onRemoved.addListener(() => syncShield());
 chrome.runtime.onInstalled.addListener(() => syncShield());
 
-// Video guard reports (scripts/shield_video.js) -> storage.session shieldVideoActivity, newest first, at most 200:
-//   { at, host, player, kind, outcome, seconds?, detail? }. The host comes from the sender, never from the page.
-const VIDEO_KINDS = ['ad', 'overlay', 'error', 'anti-adblock'];
-const VIDEO_OUTCOMES = ['skipped', 'unsuccessful', 'hidden', 'not-removable', 'detected'];
+// Video protection activity -> storage.session shieldVideoActivity, newest first, at most 200:
+//   { at, host, player, kind, outcome, seconds?, detail? }. The host comes from the sender (or the blocked request's
+//   page), never from page content. Outcomes are kept apart and never added to the blocked-request statistics:
+//   from the page guard (scripts/shield_video.js): skipped, unsuccessful, overlay-removed, not-removable, detected,
+//   compat (anti-adblock wall or player error); from the network side (below): network-blocked (a video-ad request
+//   such as a VAST/VMAP or IMA ad call did not load), sdk-replaced (the IMA SDK was answered by Marquis' stand-in).
+const VIDEO_KINDS = ['ad', 'overlay', 'error', 'anti-adblock', 'ad-request', 'sdk'];
+const VIDEO_OUTCOMES = ['skipped', 'unsuccessful', 'overlay-removed', 'not-removable', 'detected', 'compat', 'network-blocked', 'sdk-replaced'];
 let videoChain = Promise.resolve();
-chrome.runtime.onMessage.addListener((request, sender) => {
-    if (request.action !== 'shieldVideoEvent' || !sender.tab) return;
-    const host = ShieldCore.hostOf(sender.url || '');
-    if (!host || !VIDEO_KINDS.includes(request.kind) || !VIDEO_OUTCOMES.includes(request.outcome)) return;
-    const entry = { at: Date.now(), host, player: String(request.player || 'html5').slice(0, 20), kind: request.kind, outcome: request.outcome };
-    if (Number.isFinite(request.seconds)) entry.seconds = Math.max(0, Math.min(86400, Math.round(request.seconds)));
-    if (request.detail) entry.detail = String(request.detail).slice(0, 80);
+function logVideo(entry, incognito) {
     videoChain = videoChain.then(async () => {
         const { shieldVideoActivity: list = [] } = await chrome.storage.session.get('shieldVideoActivity');
         await chrome.storage.session.set({ shieldVideoActivity: [entry, ...list].slice(0, 200) });
     }).catch(err => console.warn('Video activity not saved:', err));
-    if ((request.kind === 'ad' || request.kind === 'overlay') && !sender.tab.incognito) queueShieldStat({ at: entry.at, video: request.outcome });
+    if (!incognito) queueShieldStat({ at: entry.at, video: entry.outcome });
+}
+chrome.runtime.onMessage.addListener((request, sender) => {
+    if (request.action !== 'shieldVideoEvent' || !sender.tab) return;
+    const host = ShieldCore.hostOf(sender.url || '');
+    const outcome = request.outcome === 'hidden' ? 'overlay-removed' : request.outcome; // 2.0 name
+    if (!host || !VIDEO_KINDS.includes(request.kind) || !VIDEO_OUTCOMES.slice(0, 6).includes(outcome)) return;
+    const entry = { at: Date.now(), host, player: String(request.player || 'html5').slice(0, 20), kind: request.kind, outcome };
+    if (Number.isFinite(request.seconds)) entry.seconds = Math.max(0, Math.min(86400, Math.round(request.seconds)));
+    if (request.detail) entry.detail = String(request.detail).slice(0, 80);
+    logVideo(entry, sender.tab.incognito);
 });
+// A request that only video ads make (ad SDKs, VAST/VMAP ad calls). Used to label blocks, never to block.
+const VIDEO_AD_REQUEST = /imasdk\.googleapis\.com\/js\/sdkloader|\/gampad\/ads\?[^#]*(output=(xml_)?vast|output=vmap|env=vp|ad_type=video)|[/?&._-]v(ast|map)([/?&.=_-]|\d|$)/i;
+function videoAdRequest(url, listId) { return /^shield_marquis_video/.test(listId || '') || VIDEO_AD_REQUEST.test(url); }
+// The IMA SDK answered by Marquis' stand-in (a list redirect): the player starts without an ad.
+chrome.webRequest.onBeforeRedirect.addListener((d) => {
+    if (d.tabId < 0 || !String(d.redirectUrl || '').startsWith(chrome.runtime.getURL('shield/redirects/google-ima3.js'))) return;
+    const site = ShieldCore.hostOf(d.initiator || d.documentUrl || d.originUrl || '') || ShieldCore.hostOf(d.url);
+    tabIncognito(d.tabId).then(incognito => logVideo({ at: Date.now(), host: site, player: 'ima', kind: 'sdk', outcome: 'sdk-replaced', detail: 'IMA SDK stand-in' }, incognito));
+}, { urls: ['http://*/*', 'https://*/*'], types: ['script'] });
 
 
 // ==========================================
@@ -1074,7 +1122,10 @@ async function recordShieldBlock(d, chromeBlock) {
     if (!inspectQueue.has(d.tabId)) inspectQueue.set(d.tabId, []);
     inspectQueue.get(d.tabId).push(event);
     // Private windows: the per-tab log (session storage, gone when the browser closes) but no saved statistics.
-    if (!(d.incognito ?? await tabIncognito(d.tabId))) queueShieldStat({ at: event.at, category: event.category, basis: event.basis, listId, site, domain: host });
+    const incognito = d.incognito ?? await tabIncognito(d.tabId);
+    if (!incognito) queueShieldStat({ at: event.at, category: event.category, basis: event.basis, listId, site, domain: host });
+    // Video-ad requests also go to the video activity (as requests, not ads: one ad can need several).
+    if (videoAdRequest(d.url, listId)) logVideo({ at: event.at, host: site || host, player: 'network', kind: 'ad-request', outcome: 'network-blocked', detail: host }, incognito);
 }
 
 const incognitoTabs = new Map(); // tabId -> incognito, so statistics never record private-window sites
@@ -1092,6 +1143,7 @@ async function showShieldCount(tabId, count) {
     else MarquisBadge.clear('shield', tabId);
 }
 async function syncShieldBadges() {
+    await MarquisBadge.restore();
     const all = await chrome.storage.session.get(null);
     const counts = Object.entries(all).filter(([k]) => k.startsWith('shieldCount_')).map(([k, v]) => [Number(k.slice(12)), v]);
     const shown = Object.entries(MarquisBadge.state().tabs).filter(([, owners]) => owners.shield).map(([t]) => Number(t));
@@ -1245,53 +1297,133 @@ async function shieldPickerSave(request, sender) {
 // A site entry with forget: true has its data cleared once no tab shows it any more: when its last tab closes, or
 // at the next browser start if the browser closed with it open. Navigating away in a tab does not count (login
 // redirects leave and come back). Only what the browser's site-data API removes for the host names seen while open
-// (scripts/shield_privacy.js forget); never passwords, history, downloads or other sites.
-//   local shieldForgetPending: { [site entry host]: [host names seen] }   host names only, removed once cleared
-//   session shieldForgetLog: [{ at, site, ok, types?, error? }], newest first, at most 50 (what the browser confirmed)
+// (scripts/shield_privacy.js forget); never passwords, history, downloads, private windows or other sites.
+// Safety rules (docs/shield/SHIELD2-REPORT.md, "Forget me lifecycle"):
+//   - Only explicit site entries count (never a global default). While Shield is off, Forget me is paused: nothing is
+//     recorded, dropped or cleared.
+//   - The settings are read again right before each deletion. A host whose site no longer has Forget me on is dropped
+//     without deleting anything; a host now covered by another Forget me entry moves to that entry.
+//   - Turning Forget me on (or changing settings) records the matching tabs that are already open.
+//   - "Still open" means any tab, in any window, on the same registrable domain: Chromium removes cookies for the
+//     whole registrable domain, so a sibling site's open tab postpones the cleanup.
+//   - After a browser start, cleanup waits until restored tabs stop appearing.
+//   - A failed removal stays pending and is retried on the next tab close or start, at most FORGET_MAX_ATTEMPTS times
+//     (then only from the Shield page's "Retry").
+//   local shieldForgetPending: { [site entry host]: { hosts: [host names seen], attempts, error? } }  (2.0: plain arrays)
+//   session shieldForgetLog: [{ at, site, ok, types?, scope?, error? }], newest first, at most 50 (what the browser confirmed)
+const FORGET_MAX_ATTEMPTS = 5;
 let forgetChain = Promise.resolve();
 const queueForget = (fn) => (forgetChain = forgetChain.then(fn).catch(err => console.warn('Forget me:', err)));
+const forgetDomain = (host) => (globalThis.ShieldEngine && ShieldEngine.getDomain(host)) || host;
+const tabHost = (t) => ShieldCore.hostOf(t.url || t.pendingUrl || '');
 
-async function forgetEntryOf(host, config) {
-    if (!host) return null;
+// The site entry whose Forget me applies to host now, or null.
+function forgetOwner(config, host) {
+    if (!host || !config.enabled) return null;
     const e = ShieldCore.effective(config, host, 'forget');
     return e.value === true && e.source === 'site' ? e.host : null;
 }
 
-// A tab shows a forget site: remember the host name so its data can be cleared later.
+async function loadForgetPending() {
+    const { shieldForgetPending: raw = {} } = await chrome.storage.local.get('shieldForgetPending');
+    const out = {};
+    for (const [key, v] of Object.entries(raw || {})) {
+        const hosts = Array.isArray(v) ? v : v && Array.isArray(v.hosts) ? v.hosts : [];
+        if (!hosts.length) continue;
+        out[key] = { hosts: [...new Set(hosts)].slice(0, 50), attempts: (v && v.attempts) || 0 };
+        if (v && v.error) out[key].error = String(v.error).slice(0, 200);
+    }
+    return out;
+}
+
+// Files every remembered host, and every open tab's host, under the entry that owns it now; hosts without an owner are
+// dropped (cancelled: nothing is deleted for them). Private-window tabs are never recorded.
+function regroupForget(config, pending, tabs) {
+    const next = {};
+    const add = (owner, host, from) => {
+        const e = next[owner] ||= { hosts: [], attempts: from ? from.attempts : 0, ...(from && from.error ? { error: from.error } : {}) };
+        if (!e.hosts.includes(host) && e.hosts.length < 50) e.hosts.push(host);
+    };
+    for (const [key, e] of Object.entries(pending)) {
+        for (const host of e.hosts) { const owner = forgetOwner(config, host); if (owner) add(owner, host, owner === key ? e : null); }
+    }
+    for (const t of tabs) {
+        if (t.incognito) continue;
+        const host = tabHost(t), owner = forgetOwner(config, host);
+        if (owner) add(owner, host, pending[owner]);
+    }
+    return next;
+}
+
+// Brings the pending records in line with the settings and the open tabs. null while Shield is off (paused).
+async function reconcileForget(tabs) {
+    const config = await ShieldCore.load();
+    if (!config.enabled) return null;
+    const pending = regroupForget(config, await loadForgetPending(), tabs || await chrome.tabs.query({}));
+    await chrome.storage.local.set({ shieldForgetPending: pending });
+    return pending;
+}
+
+// A tab shows a Forget me site: remember the host name so its data can be cleared later.
 chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
     if (!info.url || tab.incognito) return; // private windows lose their data when they close anyway
     queueForget(async () => {
-        const host = ShieldCore.hostOf(info.url);
-        const key = await forgetEntryOf(host, await (shieldConfigLoad ||= ShieldCore.load()));
-        if (!key) return;
-        const { shieldForgetPending: pending = {} } = await chrome.storage.local.get('shieldForgetPending');
-        if ((pending[key] || []).includes(host)) return;
-        pending[key] = [...(pending[key] || []), host].slice(0, 50);
+        const config = await ShieldCore.load();
+        const host = ShieldCore.hostOf(info.url), owner = forgetOwner(config, host);
+        if (!owner) return;
+        const pending = await loadForgetPending();
+        const e = pending[owner] ||= { hosts: [], attempts: 0 };
+        if (e.hosts.includes(host) || e.hosts.length >= 50) return;
+        e.hosts.push(host);
         await chrome.storage.local.set({ shieldForgetPending: pending });
     });
 });
+// Turning Forget me on or off (or any settings change): record open tabs, cancel what no longer applies.
+chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && changes.shieldConfig) queueForget(() => reconcileForget()); });
 
-// Clears every pending site that no open tab shows (by host, whatever the settings are now).
-function forgetClosedSites() {
+// Clears every pending site whose registrable domain no open tab shows. retry: also sites that reached the attempt cap.
+function forgetClosedSites({ retry = false } = {}) {
     return queueForget(async () => {
-        const { shieldForgetPending: pending = {} } = await chrome.storage.local.get('shieldForgetPending');
-        const keys = Object.keys(pending);
-        if (!keys.length) return;
-        const open = (await chrome.tabs.query({})).map(t => ShieldCore.hostOf(t.url || '')).filter(Boolean);
-        const config = await ShieldCore.load();
-        for (const key of keys) {
-            const exact = config.sites[key] && config.sites[key].scope === 'host';
-            if (open.some(h => h === key || (!exact && h.endsWith('.' + key)))) continue;
-            const result = await ShieldPrivacy.forget(pending[key]);
+        const tabs = await chrome.tabs.query({});
+        const pending = await reconcileForget(tabs);
+        if (!pending) return;
+        const open = new Set(tabs.map(tabHost).filter(Boolean).map(forgetDomain));
+        for (const [key, entry] of Object.entries(pending)) {
+            if (retry) entry.attempts = 0;
+            if (entry.attempts >= FORGET_MAX_ATTEMPTS || entry.hosts.some(h => open.has(forgetDomain(h)))) continue;
+            // Last check against the settings as they are now, immediately before the browser deletes anything.
+            const config = await ShieldCore.load();
+            const hosts = entry.hosts.filter(h => forgetOwner(config, h) === key);
+            if (!hosts.length) { delete pending[key]; continue; }
+            const result = await ShieldPrivacy.forget(hosts);
             const { shieldForgetLog: log = [] } = await chrome.storage.session.get('shieldForgetLog');
             await chrome.storage.session.set({ shieldForgetLog: [{ at: Date.now(), site: key, ...result }, ...log].slice(0, 50) });
             if (result.ok) delete pending[key];
+            else Object.assign(entry, { attempts: entry.attempts + 1, error: String(result.error || 'unknown error').slice(0, 200) });
         }
         await chrome.storage.local.set({ shieldForgetPending: pending });
     });
 }
+
+// Restored tabs appear during the first seconds of a start: wait until the tab list stops changing (3 equal counts a
+// second apart, at most 60 s), so a site that is coming back is not cleared.
+async function tabsSettled() {
+    let last = -1, stable = 0;
+    for (let i = 0; i < 60 && stable < 3; i++) {
+        await new Promise(r => setTimeout(r, 1000));
+        const n = (await chrome.tabs.query({})).length;
+        stable = n === last ? stable + 1 : 0;
+        last = n;
+    }
+}
 chrome.tabs.onRemoved.addListener(() => { forgetClosedSites(); });
-chrome.runtime.onStartup.addListener(() => { forgetClosedSites(); });
+chrome.runtime.onStartup.addListener(() => { tabsSettled().then(() => forgetClosedSites()); });
+// Shield page "Retry" for a site whose cleanup failed.
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (request.action !== 'shieldForgetRetry' || !String(sender.url || '').startsWith(chrome.runtime.getURL(''))) return false;
+    forgetClosedSites({ retry: true }).then(() => sendResponse({ ok: true }), err => sendResponse({ ok: false, error: err.message }));
+    return true;
+});
 
 
 // ==========================================

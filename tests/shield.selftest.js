@@ -90,8 +90,10 @@ function makeChrome() {
     return { chrome, store, listeners, rules, statics, dnrConst, catalog: [], scripts: () => registered };
 }
 
-function loadWorker() {
+// setup(env) runs before background.js, to add stubs a test needs (tabs, browsingData, events it fires).
+function loadWorker(setup) {
     const env = makeChrome();
+    if (setup) setup(env);
     const context = vm.createContext({
         chrome: env.chrome, console: { log() {}, warn() {}, error() {} },
         setTimeout, clearTimeout, setInterval, clearInterval, URL, URLSearchParams, Blob, TextEncoder, TextDecoder,
@@ -461,6 +463,190 @@ const ids = (list, lo, hi) => list.filter(r => r.id >= lo && r.id <= hi);
         check('badge: clearing higher states restores the Shield count', text(5) === '12' && text('global') === '');
         await B.clear('shield', 5); await B.flush();
         check('badge: a tab with no states of its own inherits the global badge again', text(5) === null);
+    }
+
+    // Hardening: Forget me lifecycle (background.js) with the browser's tabs and site-data API simulated.
+    {
+        const world = { tabs: [], removed: [], fail: 0, startup: [], updated: [], closed: [] };
+        const env = loadWorker((e) => {
+            e.chrome.tabs.query = async () => JSON.parse(JSON.stringify(world.tabs));
+            e.chrome.tabs.onUpdated = { addListener: (l) => world.updated.push(l) };
+            e.chrome.tabs.onRemoved = { addListener: (l) => world.closed.push(l) };
+            e.chrome.runtime.onStartup = { addListener: (l) => world.startup.push(l) };
+            e.chrome.permissions = { contains: async () => true, onAdded: { addListener() {} }, onRemoved: { addListener() {} } };
+            e.chrome.browsingData = { remove: async (opts) => {
+                if (world.fail > 0) { world.fail--; throw new Error('simulated failure'); }
+                world.removed.push(opts.origins.filter(o => o.startsWith('https://')).map(o => o.slice(8)).join());
+            } };
+        });
+        const { context, store, listeners } = env;
+        const S = context.ShieldCore;
+        const wait = async (n = 3) => { for (let i = 0; i < n; i++) await settle(); };
+        const open = async (id, url) => { world.tabs.push({ id, url }); world.updated.forEach(l => l(id, { url }, { id, url })); await wait(); };
+        const close = async (...ids) => { world.tabs = world.tabs.filter(t => !ids.includes(t.id)); for (const id of ids) world.closed.forEach(l => l(id, {})); await wait(4); };
+        const pending = () => store.local.shieldForgetPending || {};
+        const log = () => store.session.shieldForgetLog || [];
+
+        await open(1, 'https://one.test/a');
+        await S.setProfile('one.test', { forget: true }); await wait();
+        check('forget 1: turning it on records a tab that is already open', (pending()['one.test'] || {}).hosts?.join() === 'one.test');
+        await close(1);
+        check('forget 4: last tab closed -> the browser removes that site only, confirmed in the log', world.removed.join('|') === 'one.test'
+            && log()[0].ok && log()[0].site === 'one.test' && !pending()['one.test']);
+
+        world.removed = [];
+        await open(2, 'https://two.test/'); await open(3, 'https://www.two.test/');
+        await S.setProfile('two.test', { forget: true }); await wait();
+        check('forget 2: several open tabs of the site recorded', (pending()['two.test'] || {}).hosts?.sort().join() === 'two.test,www.two.test');
+        await close(2);
+        check('forget 3: one tab closed while another stays open -> nothing deleted', world.removed.length === 0);
+        await close(3);
+        check('forget 4: the last one closed -> every host seen is removed', world.removed.join('|') === 'two.test,www.two.test');
+
+        world.removed = [];
+        await open(4, 'https://three.test/'); await S.setProfile('three.test', { forget: true }); await wait();
+        await S.setProfile('three.test', { forget: null }); await wait();
+        check('forget 5: turning it off cancels the waiting cleanup at once', !pending()['three.test']);
+        await close(4);
+        check('forget 5: closing the last tab afterwards deletes nothing', world.removed.length === 0 && !log().some(e => e.site === 'three.test'));
+        await open(5, 'https://three.test/'); await S.setProfile('three.test', { forget: true }); await wait();
+        await close(5);
+        check('forget 6: turned on again -> cleared normally', world.removed.join('|') === 'three.test');
+
+        world.removed = [];
+        await S.setProfile('par.test', { forget: true }); await S.setProfile('kid.par.test', { forget: true }); await wait();
+        await open(6, 'https://par.test/'); await open(7, 'https://kid.par.test/');
+        check('forget 12: overlapping entries keep their own hosts', pending()['par.test']?.hosts.join() === 'par.test' && pending()['kid.par.test']?.hosts.join() === 'kid.par.test');
+        await S.setProfile('par.test', { forget: null }); await wait();
+        await close(6, 7);
+        check('forget 7: parent turned off, child still on -> only the child is removed', world.removed.join('|') === 'kid.par.test');
+
+        world.removed = [];
+        await S.setProfile('par2.test', { forget: true }); await S.setProfile('kid.par2.test', { forget: true }); await wait();
+        await open(8, 'https://kid.par2.test/');
+        await S.setProfile('kid.par2.test', { forget: null }); await wait();
+        check('forget: child turned off, parent on -> its host moves to the parent entry', pending()['par2.test']?.hosts.join() === 'kid.par2.test' && !pending()['kid.par2.test']);
+        await close(8);
+        check('forget: ... and is removed under the parent', world.removed.join('|') === 'kid.par2.test' && log()[0].site === 'par2.test');
+
+        world.removed = [];
+        await S.setProfile('shop.dom.test', { forget: true, scope: 'host' }); await wait();
+        await open(9, 'https://shop.dom.test/'); await open(10, 'https://www.dom.test/');
+        await close(9);
+        check('forget: a tab on the same registrable domain (cookie scope) postpones the cleanup', world.removed.length === 0);
+        await close(10);
+        check('forget: ... and it runs once that tab closes', world.removed.join('|') === 'shop.dom.test');
+
+        world.removed = []; world.fail = 1;
+        await S.setProfile('fail.test', { forget: true }); await wait();
+        await open(11, 'https://fail.test/'); await close(11);
+        check('forget 10: a failed removal is logged as not cleared and stays pending', !log()[0].ok && pending()['fail.test']?.attempts === 1 && /simulated/.test(pending()['fail.test'].error));
+        await open(12, 'https://unrelated.test/'); await close(12);
+        check('forget 10: retried on the next tab close and then confirmed', world.removed.join('|') === 'fail.test' && !pending()['fail.test']);
+
+        world.removed = []; world.fail = 99;
+        await S.setProfile('cap.test', { forget: true }); await wait();
+        await open(13, 'https://cap.test/'); await close(13);
+        for (let i = 0; i < 7; i++) { await open(30 + i, 'https://unrelated.test/'); await close(30 + i); }
+        check('forget: automatic retries stop after 5 failures', pending()['cap.test']?.attempts === 5 && world.fail === 94);
+        world.fail = 0;
+        await new Promise(r => listeners.message.forEach(l => l({ action: 'shieldForgetRetry' }, { url: 'chrome-extension://lab/shield.html' }, r)));
+        await wait();
+        check('forget: "Retry now" from the Shield page tries again', world.removed.join('|') === 'cap.test' && !pending()['cap.test']);
+
+        world.removed = [];
+        await S.setProfile('sim.test', { forget: true }); await wait();
+        await open(14, 'https://sim.test/'); await open(15, 'https://sim.test/b');
+        await close(14, 15);
+        check('forget 11: two tabs closing together -> one removal', world.removed.join('|') === 'sim.test');
+
+        world.removed = [];
+        await S.setProfile('off.test', { forget: true }); await wait();
+        await open(16, 'https://off.test/');
+        await S.update({ enabled: false }); await wait();
+        await close(16);
+        check('forget: paused while Shield is off (kept, nothing deleted)', world.removed.length === 0 && !!pending()['off.test']);
+        await S.update({ enabled: true }); await wait();
+        await open(17, 'https://unrelated.test/'); await close(17);
+        check('forget: cleared once Shield is on again and the site is closed', world.removed.join('|') === 'off.test');
+
+        world.removed = [];
+        await S.setProfile('boot.test', { forget: true }); await wait();
+        await context.chrome.storage.local.set({ shieldForgetPending: { 'boot.test': ['boot.test'] } }); // 2.0 record format
+        world.tabs = [];
+        world.startup.forEach(l => l());
+        setTimeout(() => world.tabs.push({ id: 20, url: 'https://boot.test/' }), 1500); // the session restores it a moment later
+        await new Promise(r => setTimeout(r, 6500));
+        check('forget 8: browser start waits for restored tabs; the restored site is not cleared', world.removed.length === 0 && pending()['boot.test']?.hosts.join() === 'boot.test');
+        world.tabs = [{ id: 21, url: 'chrome://newtab/' }];
+        world.startup.forEach(l => l());
+        await new Promise(r => setTimeout(r, 5000));
+        check('forget 9: start after a crash without the site restored -> cleared (old record format read)', world.removed.join('|') === 'boot.test' && !pending()['boot.test']);
+        check('forget: private-window tabs are never recorded', (() => { const before = JSON.stringify(pending()); world.updated.forEach(l => l(40, { url: 'https://cap.test/' }, { id: 40, url: 'https://cap.test/', incognito: true })); return true; })()
+            && (await wait(), !pending()['cap.test']));
+    }
+    // Hardening: browser settings with a missing permission are reported as not active, never as applied.
+    {
+        const env = loadWorker((e) => { e.chrome.permissions = { contains: async () => false, onAdded: { addListener() {} }, onRemoved: { addListener() {} } }; });
+        const S = env.context.ShieldCore;
+        await S.update({ defaults: { ...S.DEFAULTS, js: 'block' }, privacy: { fingerprinting: 'off', cookies: 'block-third-party' } });
+        await settle(); await settle(); await settle();
+        const st = (env.store.session.shieldStatus || {}).privacy || {};
+        check('permissions: JavaScript and cookie policy without permission show as not active', st.js?.inactive === 'permission' && st.cookieBrowser?.inactive === 'permission', st);
+        await S.update({ mode: 'adblock' }); await settle(); await settle(); await settle();
+        const ab = (env.store.session.shieldStatus || {}).privacy || {};
+        check('Adblock-Only: cookie settings reported as paused, saved values untouched', ab.paused === 'adblock' && !ab.cookieBrowser
+            && env.store.local.shieldConfig.privacy.cookies === 'block-third-party', ab);
+    }
+    // Hardening: badge coordinator across a worker restart (same storage.session, fresh worker).
+    {
+        const store = {};
+        const src = fs.readFileSync(path.join(root, 'scripts/badge.js'), 'utf8');
+        const worker = () => {
+            const writes = [];
+            const ctx = vm.createContext({ console: { warn() {} }, chrome: {
+                action: { setBadgeText: async (d) => writes.push([d.tabId ?? 'global', d.text]), setBadgeBackgroundColor: async () => {} },
+                storage: { session: { get: async (k) => ({ [k]: store[k] && JSON.parse(JSON.stringify(store[k])) }), set: async (o) => Object.assign(store, JSON.parse(JSON.stringify(o))) } } } });
+            ctx.globalThis = ctx;
+            vm.runInContext(src, ctx);
+            return { B: ctx.MarquisBadge, text: (tab) => (writes.filter(w => w[0] === tab).at(-1) || [])[1] };
+        };
+        const w1 = worker();
+        await w1.B.set('notifications', { text: '2', color: '#ef4444' }); await w1.B.set('shield', { text: '9' }, 5);
+        await w1.B.set('scan', { text: 'SCAN' }, 6); await w1.B.set('capture', { text: 'ERR' }, 7); await w1.B.flush();
+        const w2 = worker(); // the first worker stopped; its Maps are gone
+        await w2.B.set('shield', { text: '10' }, 5); await w2.B.flush();
+        check('badge restart: saved states come back before the first write (the unread count still beats the Shield count)', w2.text(5) === '2');
+        await w2.B.reconcile({ tabs: [5, 6], drop: ['scan'] }); await w2.B.flush();
+        check('badge restart: SCAN of a capture that ran in the stopped worker is cleared from the tab; a closed tab is forgotten',
+            w2.text(6) === null && !w2.B.state().tabs[6] && !w2.B.state().tabs[7]);
+        await w2.B.clear('notifications'); await w2.B.flush();
+        check('badge restart: clearing the unread count shows the restored Shield count again', w2.text(5) === '10' && w2.text('global') === '');
+        await Promise.all([w2.B.set('shield', { text: '11' }, 5), w2.B.set('capture', { text: 'ERR' }, 5), w2.B.clear('shield', 5)]); await w2.B.flush();
+        check('badge: concurrent updates are applied in order', w2.text(5) === 'ERR' && !w2.B.state().tabs[5].shield);
+    }
+    // Hardening: background.js rebuilds badge owners from their sources after a worker start.
+    for (const recorderAlive of [true, false]) {
+        const writes = [];
+        const any = () => new Proxy(function () {}, { get: (_, k) => (k === 'then' ? undefined : any()), apply: () => Promise.resolve() });
+        const env = loadWorker((e) => {
+            e.store.session.marquisBadgeState = { global: { notifications: { text: '1', color: '#ef4444' }, recorder: { text: 'REC', color: '#ef4444' } },
+                tabs: { 31: { scan: { text: 'SCAN', color: '#6366f1' } }, 32: { shield: { text: '4', color: '#475569' } } } };
+            e.store.session.recorderWindowId = 99;
+            e.store.session.shieldCount_32 = 4;
+            e.store.local.marquisNotifications = [{ id: 1, isRead: false }, { id: 2, isRead: false }];
+            e.store.local.shieldConfig = { badge: true };
+            e.chrome.tabs.query = async () => [{ id: 31 }, { id: 32 }];
+            e.chrome.windows = new Proxy({ get: async (id) => { if (!recorderAlive) throw new Error('No window'); return { id }; } }, { get: (t, k) => (k in t ? t[k] : any()) });
+            e.chrome.runtime.sendMessage = async (m) => (m.action === 'marquisRecorderState' ? { text: 'II', color: '#f59e0b' } : undefined);
+            e.chrome.action = { setBadgeText: async (d) => writes.push([d.tabId ?? 'global', d.text]), setBadgeBackgroundColor: async () => {} };
+        });
+        await new Promise(r => setTimeout(r, 400));
+        const st = env.context.MarquisBadge.state();
+        if (recorderAlive) check('worker start: the recorder window is asked for its real state (paused), stale SCAN dropped, Shield count restored',
+            st.global.recorder?.text === 'II' && !st.tabs[31] && st.tabs[32]?.shield?.text === '4' && (writes.filter(w => w[0] === 'global').at(-1) || [])[1] === 'II', { st, writes });
+        else check('worker start: recorder window gone -> its badge cleared, unread count recomputed from storage (2)',
+            !st.global.recorder && st.global.notifications?.text === '2' && !env.store.session.recorderWindowId, { st });
     }
 
     console.log(failed ? `${failed} FAILED` : 'ALL PASS');

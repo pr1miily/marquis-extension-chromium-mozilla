@@ -174,4 +174,107 @@ cd tools/shield && npm install && npm run lists        (offline rebuild: npm run
 node tools/build.js                                    (repo root: dist/chrome, dist/firefox, zips)
 node tests/shield.selftest.js                          (and the other tests/*.selftest.js)
 cd tools/shield-poc && npm install && node e2e_shield2.mjs chrome|brave|firefox
+node e2e_hardening.mjs chrome|brave|firefox            (Forget me, badge restart, Adblock-Only cookies)
 ```
+
+## 13. Hardening pass (reliability, state recovery, data safety)
+
+Baseline `e42bcbc`, with no later commits. Every item below was checked against the source before it was changed.
+
+### Confirmed defects and fixes
+
+| # | Defect | Fix |
+|---|---|---|
+| F1 | **Critical.** Cleanup never re-read the settings, so a site's data was still deleted after Forget me was turned off. | Every cleanup run first regroups the pending hosts under the entry that owns them now, and reads the settings again right before each deletion. Hosts whose site no longer has Forget me on are dropped without deleting anything. Turning it off cancels at once (settings-change listener). |
+| F2 | Tabs already open when Forget me was turned on were never recorded, because only `tabs.onUpdated` was watched. | Every settings change reconciles with every open tab, in all windows. Private-window tabs are skipped and hosts are deduplicated. It is safe to run repeatedly. |
+| F3 | Cleanup on browser start ran before session restore, so a site being restored could be cleared. | Cleanup waits until the tab list stops changing (three equal counts one second apart, 60 s at most), then reconciles with the restored tabs. |
+| F4 | The "still open" check used the entry's scope, but Chromium removes cookies for the whole registrable domain, so an open sibling site could lose its cookies. | "Open" now means any tab on the same registrable domain. That postpones the cleanup; it does not delete. |
+| F5 | A failed cleanup was retried on every tab close without limit, and its error was not shown. | Pending records hold `{ hosts, attempts, error }` (the 2.0 array format is still read). Retries stop after 5 failures; the Shield page shows the error and a "Retry now" button. |
+| F6 | Firefox removal had no cookie store, so private-window data was not excluded explicitly. Firefox also refuses service workers together with a cookie store. | Cookies, localStorage and IndexedDB are removed in `firefox-default` only. Service workers get a separate host-only call (private windows run none). The result lists only the types that succeeded, with a note for any that did not. |
+| F7 | Forget me kept recording and clearing while Shield was off. | It is paused while Shield is off: nothing is recorded, dropped or cleared, and it resumes when Shield is turned on. |
+| B1 | Badge states lived in in-memory Maps. After a worker restart the next Shield write ignored the unread or recorder badge the browser still showed, and covered it. | States are saved to `storage.session` (`marquisBadgeState`) after every change, and nothing is written before they are read back. |
+| B2 | A full-page capture's SCAN badge could stay forever if the worker stopped during the capture. | At worker start, `reconcile` drops SCAN (that operation cannot outlive the worker) and states of closed tabs, then rewrites every affected tab. |
+| B3 | The recorder state was never recovered after a worker restart. | At worker start the recorder window is asked for the badge it shows (`marquisRecorderState`). If the window is gone, the badge and `recorderWindowId` are cleared. |
+| B4 | The browser may reset a tab's badge when the tab navigates. | The badge is rewritten on each main-frame commit. |
+| A1 | Adblock-Only released the cookie settings, but the UI still showed them as active. | Site Management and Privacy say "Paused in Adblock-Only: kept, applied again when you return to …". The worker status reports `paused: 'adblock'`. |
+| S1 | A permission granted or revoked later was not re-applied. | `permissions.onAdded` and `onRemoved` re-sync Shield. |
+| S2 | A setting whose permission was missing looked enforced. | The status reports `inactive: 'permission'`, and the UI says "Not active: the browser permission was not given or was removed". |
+
+Already correct: `scripts/badge.js` is the only badge writer in the repository (the recorder goes through it by message). Chromium's `browsingData` reports exactly the types it was asked to remove.
+
+### Forget me lifecycle and deletion scope
+
+1. **Recording.** A tab shows a host whose most specific setting is an explicit site entry with Forget me on, and Shield is on. The host is recorded under that entry, from `tabs.onUpdated` and from reconciliation when settings change or the browser starts. Private windows are never recorded.
+2. **Cleanup triggers.** Cleanup runs when any tab closes, at browser start (after restore settles), or from Retry.
+3. **Re-check before deleting.** Hosts are regrouped under their current owner, and hosts without one are dropped. An entry is cleared only when no tab, in any window, shows its registrable domain. The settings are read once more just before the deletion.
+4. **Chromium.** `browsingData.remove({ origins })` removes cookies, localStorage, IndexedDB, Cache Storage, service workers, file systems and the HTTP cache. Cookies go for the whole registrable domain. Data of the incognito profile cannot be reached from the extension's regular context.
+5. **Firefox.** Cookies, localStorage and IndexedDB are removed for the host names in the default container. Service workers are removed by host name. Container tabs are not cleared.
+6. **Log.** Session storage keeps time, site, the types and hosts the browser confirmed, or the error. No URLs or page content are stored.
+
+### Badge recovery strategy
+
+- **Saved state.** `marquisBadgeState` in `storage.session` holds `{ global, tabs, colored }` and is written after each change. It is session-only, like the badge itself.
+- **At worker start:**
+  1. Restore the saved states. Every write waits for this.
+  2. Reconcile: keep live tabs only, drop SCAN, and rewrite the affected tabs.
+  3. Ask the recorder window for its real state.
+  4. Recompute the unread count from `marquisNotifications`. This is skipped while the recorder window is open, where REC outranks it anyway; it runs when the window closes.
+  5. Recompute the Shield counts from `shieldCount_<tab>`.
+- **Priorities unchanged:** capture 90 > recorder 80 > scan 70 > notifications 50 > Shield 10.
+
+### Adblock-Only cookie behaviour
+
+| | Standard (or Aggressive / Custom) | Adblock-Only |
+|---|---|---|
+| Browser-wide policy (third-party, session, block all) | Applied | Released; the saved value is kept |
+| Per-site cookie settings (Chromium) | Applied | Released; every entry is kept |
+| Fingerprinting resistance (Firefox) | Applied when on | Released; the saved value is kept |
+| UI | Normal | "Paused in Adblock-Only" next to each of these controls |
+| Returning to the previous mode | | Everything is applied again, including exact-host and subdomain entries (tested) |
+
+### Hardening tests
+
+| Suite | Chrome 158 | Brave | Firefox 161 |
+|---|---|---|---|
+| `tests/shield.selftest.js` hardening block (38 checks: Forget me scenarios 1–12, attempt cap and Retry, Shield-off pause, private tabs, start with restored or missing tabs, the old record format, permission "not active", Adblock-Only paused status, badge restart and concurrent updates, worker-start recovery with the recorder open or gone) | all pass (Node) | | |
+| `e2e_hardening.mjs`: real deletion, read back from the site | 15/15 | 15/15 | 10/10 |
+
+What `e2e_hardening.mjs` checks:
+
+- **Forget me:** scenarios 1, 3, 4, 5, 6, 7 and 11, plus what the log reports.
+- **Badge (Chrome and Brave):** the worker is really stopped through DevTools `ServiceWorker.stopAllWorkers`, and the unread badge still beats the Shield count after it wakes.
+- **Cookies:** Standard enforces each setting (subdomain block, exact-host block, session-only, third-party). Adblock-Only releases all of them, keeps the saved settings and shows "Paused". Standard enforces them again afterwards. Firefox runs the same transition with the browser-wide policy.
+
+Not verified in a real browser:
+
+- browser restart and crash recovery (simulated in the self-test);
+- a worker restart in Firefox (the test driver cannot suspend the event page);
+- recorder recovery with a real recording (self-test only);
+- a cleanup failure in a real browser (simulated).
+
+### Regression on the final build (hardening plus Phase 8)
+
+| Suite | Chrome 158 | Brave | Firefox 161 |
+|---|---|---|---|
+| `e2e_stage2` … `e2e_stage8` | 18 / 25 / 18 / 16 / 10 / 15 / 7 | same | 18 / 26 / 18 / 16 / 10 / 15 / 7 |
+| `e2e_shield2` | 28/28 | 28/28 | 27/27 |
+| `e2e_hardening` | 15/15 | 15/15 | 10/10 |
+| `e2e_video` | 14/14 | 14/14 | 14/14 |
+| `popup_real` | 8/8 | 8/8 | 8/8 |
+
+**Node self-tests:** `background`, `shield`, `shield_custom`, `url_list` and `seo_crawler` all pass.
+
+**Page self-tests** (in headless Chrome): `meet_attendance` 4, `mq_float` 29 and `safe_html` 12, all pass.
+
+**One test race fixed:** `e2e_shield2` closed the Facebook fixture page right after dispatching `play`, which could drop the report message. It now waits one second; Chrome passed 28/28 twice afterwards.
+
+### Remaining limitations
+
+- **Chromium cookie scope.** Clearing a Forget me site removes cookies for its whole registrable domain. The cleanup therefore waits for every tab of that domain to close, but a sibling site that is closed at that moment loses its cookies too (seen in the tests: `par.test`'s cookie, not its storage).
+- **Firefox containers.** Container tabs are not cleared.
+- **After a crash,** data is cleared at the next start unless the browser restores the site's tabs within the settle window (up to 60 s). If you restore a crashed session by hand later, the data is already gone.
+- **No version bump** yet. The pending-record format changed (`{ hosts, attempts, error }`), and 2.0 arrays are still read. `marquisBadgeState` is new in session storage. No new permissions.
+
+## 14. Universal video ad protection (Phase 8)
+
+Architecture, the generic fallback, ad-delivery handling, outcome reporting, the scriptlet audit, the per-platform capability matrix with fixture and live evidence, and the limitations are in [VIDEO-ENGINE.md](VIDEO-ENGINE.md).

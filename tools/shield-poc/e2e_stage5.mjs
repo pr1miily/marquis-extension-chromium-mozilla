@@ -135,7 +135,8 @@ try {
     check('Normal video: a skip-looking button outside an ad is left alone, nothing logged', r && r.clicked === 0 && act.length === 0, { r, act });
     r = await report('player', S('m.youtube.com', '/player.html?kind=wall'));
     act = await activity();
-    check('Anti-adblock wall noticed and logged', act.some(e => e.kind === 'anti-adblock' && e.outcome === 'detected'), act);
+    // Phase 8: walls and player errors are reported as a compatibility warning ('compat'; it was 'detected').
+    check('Anti-adblock wall noticed and logged', act.some(e => e.kind === 'anti-adblock' && e.outcome === 'compat'), act);
     await clearActivity();
     r = await report('player', S('news.test', '/player.html?kind=jw'));
     act = await activity();

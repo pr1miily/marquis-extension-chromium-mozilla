@@ -26,10 +26,12 @@ Shield's Privacy settings use the browser itself, and each one asks for its perm
 page JavaScript and per-site cookie settings ("contentSettings", Chrome-based browsers), the browser's cookie
 policy and Firefox's fingerprinting resistance ("privacy"), and "Forget me when I close this site"
 ("browsingData"). For a site you mark Forget me, Shield remembers only that site's host names until its data is
-cleared, and asks the browser to delete that site's cookies and storage after its last tab closes; it never deletes
-passwords, history, downloads or other sites' data. Blocks in private windows are never added to the statistics.
-The toolbar count lives only in the browser session. A contact address you save for broken-site reports stays on
-this device; Shield never sends reports: it writes the text for you to read, copy and send yourself.
+cleared, and asks the browser to delete that site's cookies and storage after its last tab closes (never while a
+tab of the same domain is open, never after you turn Forget me off, and not while Shield is off); it never deletes
+passwords, history, downloads, private-window data or other sites' data. Blocks in private windows are never added
+to the statistics. The toolbar count lives only in the browser session. A contact address you save for broken-site
+reports stays on this device; Shield never sends reports: it writes the text for you to read, copy and send
+yourself.
 
 ## 3. Third-Party Couriers
 

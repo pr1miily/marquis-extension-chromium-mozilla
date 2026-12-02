@@ -36,7 +36,7 @@ globalThis.ShieldPrivacy = globalThis.ShieldPrivacy || (() => {
                 : pick('best-effort', 'Filter lists (EasyPrivacy, uBlock filters – Privacy) block known fingerprinting scripts.', null,
                     'This browser has no fingerprinting setting for extensions; Shield does not change browser properties.'),
             forget: pick('native', firefox ? 'Firefox site-data removal by host name.' : 'Browser site-data removal by origin.', 'browsingData',
-                firefox ? 'Cookies, local storage, IndexedDB and service workers of the host names visited.'
+                firefox ? 'Cookies, local storage and IndexedDB of the host names visited (default container only, never private windows), and their service workers.'
                     : 'Cookies are removed for the whole registrable domain (example.com and its subdomains); other data for each origin visited.'),
             privateWindows: pick('native', 'The picker runs in private windows when the browser allows Marquis there.', null),
             badge: pick('native', 'Toolbar badge per tab.', null),
@@ -74,12 +74,25 @@ globalThis.ShieldPrivacy = globalThis.ShieldPrivacy || (() => {
     async function apply(config) {
         const out = {};
         const privacyMode = config.enabled && config.mode !== 'adblock';
+        const sites = Object.values(config.sites);
+        // What the settings ask for, so a missing permission shows as "not active" instead of looking enforced.
+        const wantsJs = config.enabled && (config.defaults.js === 'block' || sites.some(s => s.js === 'block'));
+        const wantsSiteCookies = privacyMode && (['session', 'block'].includes(config.privacy.cookies) || sites.some(s => s.cookies && s.cookies !== 'allow'));
+        const wantsBrowserCookies = privacyMode && config.privacy.cookies !== 'allow';
+        const wantsFingerprinting = privacyMode && firefox && config.privacy.fingerprinting === 'on';
+        if (config.enabled && config.mode === 'adblock') out.paused = 'adblock'; // cookie and fingerprinting settings kept, not applied
         if (!firefox && await has('contentSettings')) {
             out.js = await applyContent('javascript', config, 'js', { allow: 'allow', block: 'block' }, config.enabled, config.defaults.js);
             out.cookies = await applyContent('cookies', config, 'cookies', { allow: 'allow', session: 'session_only', block: 'block' }, privacyMode,
                 { block: 'block', session: 'session' }[config.privacy.cookies]);
+        } else if (!firefox) {
+            if (wantsJs) out.js = { inactive: 'permission' };
+            if (wantsSiteCookies) out.cookies = { inactive: 'permission' };
         }
-        if (await has('privacy')) {
+        if (!(await has('privacy'))) {
+            if (wantsBrowserCookies && (firefox || config.privacy.cookies === 'block-third-party')) out.cookieBrowser = { inactive: 'permission' };
+            if (wantsFingerprinting) out.fingerprinting = { inactive: 'permission' };
+        } else {
             const want = privacyMode ? config.privacy.cookies : 'allow';
             const w = chrome.privacy.websites;
             if (firefox) {
@@ -100,9 +113,21 @@ globalThis.ShieldPrivacy = globalThis.ShieldPrivacy || (() => {
         const bd = chrome.browsingData;
         try {
             if (firefox) {
-                const types = { cookies: true, localStorage: true, indexedDB: true, serviceWorkers: true };
-                try { await bd.remove({ hostnames: hosts }, types); return { ok: true, types: Object.keys(types), scope: hosts }; }
-                catch { await bd.remove({ hostnames: hosts }, { cookies: true, localStorage: true }); return { ok: true, types: ['cookies', 'localStorage'], scope: hosts }; }
+                // Default cookie store only: never private-window data (container tabs are not cleared either).
+                // If the broader set is refused, the narrower one is reported as exactly that.
+                const opts = { hostnames: hosts, cookieStoreId: 'firefox-default' };
+                const removed = [], notes = [];
+                try { await bd.remove(opts, { cookies: true, localStorage: true, indexedDB: true }); removed.push('cookies', 'localStorage', 'indexedDB'); }
+                catch (broad) {
+                    await bd.remove(opts, { cookies: true, localStorage: true });
+                    removed.push('cookies', 'localStorage');
+                    notes.push(`IndexedDB was not removed (${broad.message})`);
+                }
+                // Firefox refuses service workers together with a cookie store; private windows run none, so the host
+                // names alone cannot reach private data here.
+                try { await bd.remove({ hostnames: hosts }, { serviceWorkers: true }); removed.push('serviceWorkers'); }
+                catch (sw) { notes.push(`Service workers were not removed (${sw.message})`); }
+                return { ok: true, types: removed, scope: hosts, ...(notes.length ? { note: notes.join('; ') } : {}) };
             }
             const origins = hosts.flatMap(h => [`https://${h}`, `http://${h}`]);
             const types = { cookies: true, localStorage: true, indexedDB: true, cacheStorage: true, serviceWorkers: true, fileSystems: true, cache: true };

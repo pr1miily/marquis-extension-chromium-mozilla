@@ -56,6 +56,18 @@ function pruneObject(obj, prune, needles) {
     for (const p of prune) removePath(obj, p.split('.'));
     return obj;
 }
+function parseProps(text) {
+    const s = String(text || '').trim();
+    if (!s) return null;
+    if (s === '*') return [];
+    return s.split(/\s+/).map(tok => {
+        const m = /^([a-zA-Z]+):(.+)$/.exec(tok);
+        return m && !/^https?$/i.test(m[1]) ? [m[1], toRegex(m[2])] : ['url', toRegex(tok)];
+    });
+}
+function matchProps(needles, req) {
+    return needles.every(([k, re]) => re.test(String(req[k] === undefined ? '' : req[k])));
+}
 function setConstant(chain = '', raw = '') {
     const named = {
         undefined: undefined, false: false, true: true, null: null, '': '', emptyStr: '', yes: true, no: false,

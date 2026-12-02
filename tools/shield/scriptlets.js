@@ -207,7 +207,62 @@ export function jsonPruneFetchResponse(prunePaths = '', needlePaths = '', ...ext
     });
 }
 
-export const HELPERS = [toRegex, findDescriptor, whenOwner, hasPath, removePath, pruneObject];
+// "propsToMatch" of no-fetch-if / no-xhr-if: space-separated "key:value" pairs (value plain or /regex/), a bare
+// value meaning the URL; "*" matches every request. null when nothing is given (the scriptlet does nothing).
+export function parseProps(text) {
+    const s = String(text || '').trim();
+    if (!s) return null;
+    if (s === '*') return [];
+    return s.split(/\s+/).map(tok => {
+        const m = /^([a-zA-Z]+):(.+)$/.exec(tok);
+        return m && !/^https?$/i.test(m[1]) ? [m[1], toRegex(m[2])] : ['url', toRegex(tok)];
+    });
+}
+export function matchProps(needles, req) {
+    return needles.every(([k, re]) => re.test(String(req[k] === undefined ? '' : req[k])));
+}
+
+// no-fetch-if (prevent-fetch): fetch() calls matching propsToMatch get an empty successful answer instead of
+// reaching the network (ad and ad-check requests). responseBody: '' (default), 'emptyObj' -> {}, 'emptyArr' -> [].
+// Other bodies are trusted-only upstream and are not supported here (an empty body is answered instead).
+export function noFetchIf(propsToMatch = '', responseBody = '') {
+    const needles = parseProps(propsToMatch);
+    if (!needles) return;
+    const body = { emptyObj: '{}', emptyArr: '[]' }[responseBody] || '';
+    window.fetch = new Proxy(window.fetch, {
+        apply(target, thisArg, args) {
+            const r = args[0], init = args[1] || {};
+            const req = { url: typeof r === 'string' ? r : (r && r.url) || String(r), method: String(init.method || (r && r.method) || 'GET').toUpperCase() };
+            if (!matchProps(needles, req)) return Reflect.apply(target, thisArg, args);
+            return Promise.resolve(new Response(body, { status: 200, statusText: 'OK', headers: { 'content-type': body ? 'application/json' : 'text/plain' } }));
+        },
+    });
+}
+
+// no-xhr-if (prevent-xhr): XMLHttpRequests matching propsToMatch are not sent; they finish at once with an empty
+// successful answer (readyState 4, status 200) and the usual load events.
+export function noXhrIf(propsToMatch = '') {
+    const needles = parseProps(propsToMatch);
+    if (!needles) return;
+    const XHR = window.XMLHttpRequest;
+    const requests = new WeakMap();
+    const open = XHR.prototype.open, send = XHR.prototype.send;
+    XHR.prototype.open = function (method, url, ...rest) {
+        requests.set(this, { method: String(method).toUpperCase(), url: String(url) });
+        return open.call(this, method, url, ...rest);
+    };
+    XHR.prototype.send = function (...args) {
+        const req = requests.get(this);
+        if (!req || !matchProps(needles, req)) return send.apply(this, args);
+        const xhr = this;
+        const set = (k, v) => Object.defineProperty(xhr, k, { value: v, configurable: true });
+        set('readyState', 4); set('status', 200); set('statusText', 'OK'); set('responseURL', req.url);
+        set('responseText', ''); set('response', xhr.responseType === 'json' ? null : xhr.responseType === 'arraybuffer' ? new ArrayBuffer(0) : '');
+        setTimeout(() => { for (const t of ['readystatechange', 'load', 'loadend']) xhr.dispatchEvent(new Event(t)); }, 0);
+    };
+}
+
+export const HELPERS = [toRegex, findDescriptor, whenOwner, hasPath, removePath, pruneObject, parseProps, matchProps];
 export const SCRIPTLETS = {
     'set-constant': setConstant,
     'abort-on-property-read': abortOnPropertyRead,
@@ -218,6 +273,8 @@ export const SCRIPTLETS = {
     'no-window-open-if': noWindowOpenIf,
     'json-prune': jsonPrune,
     'json-prune-fetch-response': jsonPruneFetchResponse,
+    'no-fetch-if': noFetchIf,
+    'no-xhr-if': noXhrIf,
 };
 // Names filter lists use for the same scriptlets (".js" suffixes are removed before lookup).
 export const ALIASES = {
@@ -228,4 +285,5 @@ export const ALIASES = {
     aeld: 'addEventListener-defuser', 'prevent-addEventListener': 'addEventListener-defuser',
     nostif: 'no-setTimeout-if', 'prevent-setTimeout': 'no-setTimeout-if', 'setTimeout-defuser': 'no-setTimeout-if',
     nowoif: 'no-window-open-if', 'prevent-window-open': 'no-window-open-if', 'window.open-defuser': 'no-window-open-if',
+    'prevent-fetch': 'no-fetch-if', 'prevent-xhr': 'no-xhr-if',
 };
