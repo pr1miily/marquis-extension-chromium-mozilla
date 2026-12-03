@@ -1,7 +1,7 @@
 // Marquis Shield section of the toolbar popup (template tmpl_shieldSection in Marquis.html), laid out as a shield
-// panel: this site and its switch, what Shield blocked on this page, options for this site, Repair / picker /
-// Blocklist, then the setting for all sites and links into shield.html. Writes go through ShieldCore / SiteBlocklist;
-// the worker applies them. Text from pages is set as text only. Styles: .shd-* in styles/main.css.
+// panel: this site and its switch, what Shield blocked on this page, and Advanced Options: the setting for all sites,
+// links into shield.html and the options for this site. Writes go through ShieldCore; the worker applies them.
+// Text from pages is set as text only. Styles: .shd-* in styles/main.css.
 (async () => {
     const root = document.getElementById('shieldPopup');
     if (!root || root.dataset.ready) return;
@@ -93,7 +93,7 @@
             h('span', { text: `Repair changes on ${pending.host} end at ${time(pending.until)}.` }),
             btn('Keep', null, () => ShieldCore.keepRepair(pending.host), 'btn-primary'), btn('Undo', null, () => ShieldCore.undoRepair(pending.host)));
 
-        let options = null;
+        let siteRows = [], changed = false;
         if (state === 'on') {
             const OPTION_KEYS = ['cosmetic', 'scriptlets', 'video', 'level', 'block3p', 'js', 'forget'];
             const eff = (k) => ShieldCore.effective(config, site, k);
@@ -101,13 +101,11 @@
             const inherited = (k) => { const e = matches.find(x => x.host !== site && x[k] !== undefined); return e ? e[k] : config.defaults[k]; };
             // Writes on this host only (never a parent, so other sites keep theirs); the inherited value removes the override.
             const set = (k, v) => ShieldCore.setProfile(site, { [k]: v === inherited(k) ? null : v });
-            const changed = OPTION_KEYS.some(k => matches.some(x => x.host === site && x[k] !== undefined));
+            changed = OPTION_KEYS.some(k => matches.some(x => x.host === site && x[k] !== undefined));
             const tag = (k) => eff(k).source === 'site' ? ` Set for ${eff(k).host}.` : ' Default for all sites.';
             const caps = ShieldPrivacy.caps();
             const ask = (permission) => permission ? chrome.permissions.request({ permissions: [permission] }).catch(() => false) : Promise.resolve(true);
-            options = h('details', { class: 'shd-group', open: changed || localStorage.getItem('shieldPopupOptions') === '1',
-                ontoggle: (e) => localStorage.setItem('shieldPopupOptions', e.target.open ? '1' : '0') },
-                h('summary', null, icon('bi-sliders'), 'Options for this site', changed && h('span', { class: 'shd-tag', text: 'Changed' }), h('i', { class: 'bi bi-chevron-down shd-chev', 'aria-hidden': 'true' })),
+            siteRows = [h('div', { class: 'shd-group-title', text: `Only on ${site}` }),
                 row('bi-eye-slash', 'Hide ad spaces', sw('shdCosmetic', 'Hide ad spaces', eff('cosmetic').value, (v) => set('cosmetic', v)),
                     'Removes banners and empty ad frames.' + tag('cosmetic'), 'shdCosmetic'),
                 row('bi-code-slash', 'Anti-adblock fixes', sw('shdScriptlets', 'Anti-adblock fixes', eff('scriptlets').value, (v) => set('scriptlets', v)),
@@ -128,27 +126,12 @@
                 row('bi-diagram-3', 'Third-party requests', select('shdBlock3p', 'Third-party requests', [['lists', 'As filter lists'], ['scripts', 'Block scripts'], ['all', 'Block all']], eff('block3p').value,
                     (v) => set('block3p', v))),
                 changed && h('div', { class: 'shd-actions' }, btn('Use the defaults on this site', 'bi-arrow-counterclockwise',
-                    () => ShieldCore.setProfile(site, Object.fromEntries(OPTION_KEYS.map(k => [k, null]))))));
+                    () => ShieldCore.setProfile(site, Object.fromEntries(OPTION_KEYS.map(k => [k, null])))))];
         }
-
-        let armed = 0;
-        const blockBtn = site && state !== 'blocked' && btn('Block site', 'bi-slash-circle', async () => {
-            if (!armed) { blockBtn.lastChild.textContent = 'Click again to block'; armed = setTimeout(() => { armed = 0; blockBtn.lastChild.textContent = 'Block site'; }, 3000); return; }
-            clearTimeout(armed); await SiteBlocklist.add(site);
-        }, 'btn-outline-danger ms-auto');
-        const actions = site && h('div', { class: 'shd-actions' },
-            state === 'on' && btn('Repair site', 'bi-tools', () => openPage('repair', tab.id), 'btn-primary'),
-            state === 'on' && btn('Hide an element', 'bi-cursor', async () => {
-                const r = await chrome.runtime.sendMessage({ action: 'shieldPickerStart', tabId: tab.id });
-                if (r && r.ok) window.close();
-            }),
-            state === 'blocked' && btn('Manage blocked sites', 'bi-globe2', () => openPage('sites')),
-            state === 'on' && chrome.extension.inIncognitoContext && h('span', { class: 'shd-row-hint', text: 'Hidden elements are saved as normal filters and also apply in regular windows.' }),
-            blockBtn);
-
-        root.replaceChildren(...[
-            h('div', { class: `shd-tone-${state}` }, hero),
-            countEl, note, options, actions,
+        // The first part is global, whatever the site in this tab.
+        const options = h('details', { class: 'shd-group', open: localStorage.getItem('shieldPopupOptions') === '1',
+            ontoggle: (e) => localStorage.setItem('shieldPopupOptions', e.target.open ? '1' : '0') },
+            h('summary', null, icon('bi-sliders'), 'Advanced Options', changed && h('span', { class: 'shd-tag', text: 'Changed' }), h('i', { class: 'bi bi-chevron-down shd-chev', 'aria-hidden': 'true' })),
             row('bi-globe2', 'Shield on all sites',
                 h('div', { class: 'd-flex align-items-center gap-3' },
                     select('shieldMode', 'Blocking mode', [['standard', 'Standard'], ['aggressive', 'Aggressive'], ['adblock', 'Adblock-Only'], ['custom', 'Custom']], config.mode, (v) => ShieldCore.setMode(v)),
@@ -159,7 +142,13 @@
                 h('button', { type: 'button', class: 'shd-link', onclick: () => openPage('sites') }, icon('bi-globe2'), 'Sites'),
                 h('button', { type: 'button', class: 'shd-link', onclick: () => openPage('lists') }, icon('bi-funnel'), 'Filter lists'),
                 h('button', { type: 'button', class: 'shd-link ms-auto', onclick: () => openPage('overview') }, icon('bi-box-arrow-up-right'), 'Open Marquis Shield')),
-            state === 'on' && h('div', { class: 'shd-hint', text: 'Site not working? Repair shows what Shield blocked here and fixes this site only.' }),
+            siteRows);
+
+        const actions = state === 'blocked' && h('div', { class: 'shd-actions' }, btn('Manage blocked sites', 'bi-globe2', () => openPage('sites')));
+
+        root.replaceChildren(...[
+            h('div', { class: `shd-tone-${state}` }, hero),
+            countEl, note, actions, options,
         ].filter(Boolean)); // replaceChildren would print an empty slot as "undefined"
         if (window.MarquisFloat) MarquisFloat.enhanceAll(root);
     }

@@ -33,11 +33,13 @@
 					</span>
 				</button>
 
-				<button type="button" id="keepAwakeContainer" class="mq-icon-btn d-none" title="Keep Awake: Off" aria-label="Keep Awake">
-					<span class="position-relative d-inline-flex">
-						<i id="keepAwakeIcon" class="bi bi-cup-hot text-secondary transition-icon fs-6" aria-hidden="true"></i>
-						<span id="keepAwakeTimer" class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger border border-dark p-0 px-1 d-none" style="font-size: var(--mq-fs-xs); margin-top: 4px;"></span>
-					</span>
+				<!-- Opened from here instead of the tool list: hidden options of #menuSelector. -->
+				<button type="button" class="mq-icon-btn" data-open-tool="shieldSection" title="Marquis Shield" aria-label="Marquis Shield">
+					<i class="bi bi-shield-fill-check text-secondary transition-icon fs-6" aria-hidden="true"></i>
+				</button>
+
+				<button type="button" class="mq-icon-btn" data-open-tool="downloadsSection" title="My Downloads" aria-label="My Downloads">
+					<i class="bi bi-arrow-down-circle-fill text-secondary transition-icon fs-6" aria-hidden="true"></i>
 				</button>
 
 				<button type="button" id="commandCenterToggle" class="mq-icon-btn" title="Marquis Command Center (Pro)" aria-label="Command Center">
@@ -82,9 +84,9 @@
 								<option value="homeSection" data-icon="bi bi-house-door-fill" data-color="var(--mq-accent)" selected>Home</option>
 								<option value="favoritesSection" data-icon="bi bi-star-fill" data-color="#eab308">My Favorites</option>
 
-								<optgroup label="Protection">
-									<option value="shieldSection" data-icon="bi bi-shield-check" data-color="#10b981">Marquis Shield</option>
-								</optgroup>
+								<!-- Opened from the header. -->
+								<option value="shieldSection" data-icon="bi bi-shield-check" data-color="#10b981" hidden>Marquis Shield</option>
+								<option value="downloadsSection" data-icon="bi bi-download" data-color="#0ea5e9" hidden>My Downloads</option>
 
 								<optgroup label="Productivity">
 									<option value="kanbanSection" data-icon="bi bi-trello" data-color="#8b5cf6">Kanban Board</option>
@@ -104,7 +106,6 @@
 									<option value="cssInspectorSection" data-icon="bi bi-filetype-css" data-color="#d946ef">CSS Inspector</option>
 									<option value="seoSection" data-icon="bi bi-search-heart" data-color="#84cc16">SEO Spider & Audit</option>
 									<option value="buoSection" data-icon="bi bi-rocket-takeoff-fill" data-color="#06b6d4">Bulk URL Opener</option>
-									<option value="downloadsSection" data-icon="bi bi-download" data-color="#0ea5e9">My Downloads</option>
 									<option value="toolkitSection" data-icon="bi bi-tools" data-color="#8b5cf6">Developer Toolkit (Converters, Calc)</option>
 									<option value="extractSection" data-icon="bi bi-file-earmark-text" data-color="#334155">Text Extractor (OCR/PDF)</option>
 									<option value="highlighterSection" data-icon="bi bi-pen-fill" data-color="#eab308">Multi-Highlighter</option>
@@ -3303,6 +3304,58 @@
 								</div>
 							</div>
 
+							<!-- Keep Awake: script.js; the worker keeps the state and the timer (background.js). -->
+							<div id="keepAwakeContainer" class="mb-3">
+								<h6 class="mq-overline mb-2" id="kaModeLabel">Power Settings</h6>
+								<div class="row g-2 mb-2" role="radiogroup" aria-labelledby="kaModeLabel">
+									<div class="col-4">
+										<input type="radio" class="btn-check" name="kaMode" id="kaModeDefault" value="default" autocomplete="off" checked>
+										<label class="btn btn-outline-secondary mq-choice w-100 h-100 text-start p-2" for="kaModeDefault">
+											<span class="d-block fw-bold">Default</span>
+											<span class="mq-choice-desc d-block small fw-normal mt-1">Normal sleep settings.</span>
+										</label>
+									</div>
+									<div class="col-4">
+										<input type="radio" class="btn-check" name="kaMode" id="kaModeSystem" value="system" autocomplete="off">
+										<label class="btn btn-outline-secondary mq-choice w-100 h-100 text-start p-2" for="kaModeSystem">
+											<span class="d-block fw-bold">System Running</span>
+											<span class="mq-choice-desc d-block small fw-normal mt-1">Stays awake, the screen can dim.</span>
+										</label>
+									</div>
+									<div class="col-4">
+										<input type="radio" class="btn-check" name="kaMode" id="kaModeDisplay" value="display" autocomplete="off">
+										<label class="btn btn-outline-secondary mq-choice w-100 h-100 text-start p-2" for="kaModeDisplay">
+											<span class="d-block fw-bold">Screen On</span>
+											<span class="mq-choice-desc d-block small fw-normal mt-1">Stays awake, the screen stays on.</span>
+										</label>
+									</div>
+								</div>
+								<p id="kaPowerUnsupported" class="d-none small text-body-secondary mb-2">This browser does not let extensions keep the computer awake, so Screen On and System Running are not available. The countdown timer still works.</p>
+
+								<div class="p-2 bg-body border border-secondary-subtle rounded-3 shadow-sm">
+									<div class="d-flex align-items-center gap-2">
+										<label class="fw-bold text-body me-auto" for="kaMinutes">Countdown Timer</label>
+										<span id="kaTimerStatus" class="d-none fw-bold font-monospace text-primary" role="timer">00:00:00</span>
+										<div class="input-group input-group-sm flex-shrink-0" style="width: 7rem;">
+											<input type="number" id="kaMinutes" class="form-control" placeholder="60" value="60" min="1">
+											<span class="input-group-text">min</span>
+										</div>
+										<button type="button" id="kaToggleTimerBtn" class="btn btn-sm btn-outline-primary fw-bold flex-shrink-0">Start Timer</button>
+									</div>
+									<div class="border-top border-secondary-subtle pt-2 mt-2">
+										<div class="small text-body-secondary mb-1">When the timer ends</div>
+										<div class="form-check mb-1">
+											<input class="form-check-input" type="checkbox" id="kaActionReset" checked>
+											<label class="form-check-label" for="kaActionReset">Switch to default state</label>
+										</div>
+										<div class="form-check mb-0">
+											<input class="form-check-input" type="checkbox" id="kaActionCloseTab">
+											<label class="form-check-label" for="kaActionCloseTab">Close audible or active tab</label>
+										</div>
+									</div>
+								</div>
+							</div>
+
 							<h6 class="mq-overline mb-2">Localization</h6>
 							
 							<div class="mb-2 p-2 bg-body border border-secondary-subtle rounded-3 shadow-sm">
@@ -3715,71 +3768,6 @@
 				<div class="modal-body p-2 custom-scrollbar">
 					<div id="globalNotifList" class="d-flex flex-column gap-2" aria-live="polite"></div>
 					<div id="notifEmptyState" class="mq-home-empty d-none"><i class="bi bi-bell-slash" aria-hidden="true"></i>You're all caught up.</div>
-				</div>
-			</div>
-		</div>
-	</div>
-
-	<!-- Keep Awake Section -->
-	<div class="modal fade" id="keepAwakeModal" tabindex="-1" aria-hidden="true">
-		<div class="modal-dialog modal-dialog-centered modal-sm">
-			<div class="modal-content border-0 shadow">
-				<div class="modal-header py-2 bg-body-tertiary border-bottom-0">
-					<h6 class="modal-title fw-bold small">
-						<i class="bi bi-cup-hot-fill me-2 text-primary"></i>Power Manager
-					</h6>
-					<button type="button" class="btn-close small" data-bs-dismiss="modal" aria-label="Close"></button>
-				</div>
-				<div class="modal-body">
-					
-					<h6 class="fw-bold small border-bottom pb-2 mb-2">System State</h6>
-					<div class="d-flex flex-column gap-2 mb-2">
-						<div class="form-check">
-							<input class="form-check-input" type="radio" name="kaMode" id="kaModeDisplay" value="display">
-							<label class="form-check-label" for="kaModeDisplay">
-								<strong>Screen On</strong> <span class="text-muted d-block" style="font-size:var(--mq-fs-xs)">System stays awake, screen stays on.</span>
-							</label>
-						</div>
-						<div class="form-check">
-							<input class="form-check-input" type="radio" name="kaMode" id="kaModeSystem" value="system">
-							<label class="form-check-label" for="kaModeSystem">
-								<strong>System Running</strong> <span class="text-muted d-block" style="font-size:var(--mq-fs-xs)">System stays awake, screen can dim.</span>
-							</label>
-						</div>
-						<div class="form-check">
-							<input class="form-check-input" type="radio" name="kaMode" id="kaModeDefault" value="default" checked>
-							<label class="form-check-label" for="kaModeDefault">
-								<strong>Default</strong> <span class="text-muted d-block" style="font-size:var(--mq-fs-xs)">Normal sleep settings.</span>
-							</label>
-						</div>
-					</div>
-					<p id="kaPowerUnsupported" class="d-none small text-body-secondary mb-2">This browser does not let extensions keep the computer awake, so Screen On and System Running are not available. The countdown timer still works.</p>
-
-					<h6 class="fw-bold small border-bottom pb-2 mb-2">Countdown Timer</h6>
-					<div class="mb-2">
-						<div class="form-check mb-1">
-							<input class="form-check-input" type="checkbox" id="kaActionReset" checked>
-							<label class="form-check-label" for="kaActionReset">Switch to default state</label>
-						</div>
-						<div class="form-check mb-2">
-							<input class="form-check-input" type="checkbox" id="kaActionCloseTab">
-							<label class="form-check-label" for="kaActionCloseTab">Close audible or active tab</label>
-						</div>
-						
-						<div class="input-group input-group-sm mb-2">
-							<input type="number" id="kaMinutes" class="form-control" placeholder="60" value="60" min="1">
-							<span class="input-group-text">min</span>
-						</div>
-
-						<div id="kaTimerStatus" class="d-none alert alert-primary p-1 text-center small mb-2 fw-bold font-monospace">
-							00:00:00
-						</div>
-
-						<button id="kaToggleTimerBtn" class="btn btn-sm btn-outline-primary w-100 fw-bold">
-							Start Timer
-						</button>
-					</div>
-
 				</div>
 			</div>
 		</div>

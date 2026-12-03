@@ -222,17 +222,19 @@ document.addEventListener("DOMContentLoaded", async function () {
     // 🧭 TOOL REGISTRY · HOME · NAVIGATION MODE
     // The options of #menuSelector are the one tool registry: the inline picker shows them, Home and
     // the tools window (#navModal) are built from them, and every launch goes through the select's
-    // change event (toggleMenu). Favorites stay owned by favorites.js (window.marquisFavorites).
+    // change event (toggleMenu). Hidden options open from the header ([data-open-tool]): no list shows them,
+    // but Home's search finds them and they can be favorites.
+    // Favorites stay owned by favorites.js (window.marquisFavorites).
     // ==========================================
     const HOME = 'homeSection';
     const { esc } = MarquisHtml;
 
     // Launchable options in picker order: each <optgroup> is a category, loose options form unlabeled groups.
-    function toolGroups() {
+    function toolGroups(all = false) {
         const groups = [];
         for (const el of menuSelector.children) {
             const isGroup = el.tagName === 'OPTGROUP';
-            const options = (isGroup ? [...el.children] : [el]).filter(o => o.value && !o.hidden && !o.disabled);
+            const options = (isGroup ? [...el.children] : [el]).filter(o => o.value && (all || !o.hidden) && !o.disabled);
             if (!options.length) continue;
             if (!isGroup && groups.length && !groups.at(-1).label) groups.at(-1).options.push(...options);
             else groups.push({ label: isGroup ? el.label : '', options });
@@ -242,7 +244,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     const toolOptions = () => toolGroups().flatMap(g => g.options);
     // Favorites are stored as section ids (worldTimeSection), the registry uses option values (worldTime).
     const favoriteOptions = () => {
-        const all = toolOptions();
+        const all = toolGroups(true).flatMap(g => g.options);
         return (window.marquisFavorites?.() || []).map(id => all.find(o => getSectionId(o.value) === id)).filter(Boolean);
     };
 
@@ -250,6 +252,7 @@ document.addEventListener("DOMContentLoaded", async function () {
         menuSelector.value = value;
         menuSelector.dispatchEvent(new Event('change'));
     }
+    document.querySelectorAll('[data-open-tool]').forEach(b => b.addEventListener('click', () => launchTool(b.dataset.openTool)));
 
     // --- Usage history: local.toolHistory = { [option value]: { n: times opened, t: last opened (ms) } } ---
     let toolHistory = localData.toolHistory || {};
@@ -267,7 +270,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     };
     const PIN_HINT = `Click the <i class="bi bi-star" role="img" aria-label="star"></i> in any tool's header to pin it here.`;
     // Search shared by Home and the tools window: matches the tool name or its category.
-    const filterGroups = (q) => toolGroups()
+    const filterGroups = (q, all) => toolGroups(all)
         .map(g => ({ ...g, options: q ? g.options.filter(o => `${o.text} ${g.label}`.toLowerCase().includes(q)) : g.options }))
         .filter(g => g.options.length);
 
@@ -298,7 +301,7 @@ document.addEventListener("DOMContentLoaded", async function () {
         homeDashboard.classList.toggle('d-none', !!q);
         homeResults.classList.toggle('d-none', !q);
         if (q) {
-            const hits = filterGroups(q).flatMap(g => g.options).filter(o => o.value !== HOME);
+            const hits = filterGroups(q, true).flatMap(g => g.options).filter(o => o.value !== HOME);
             homeResults.innerHTML = hits.length
                 ? `<div class="mq-home-title"><i class="bi bi-search" aria-hidden="true"></i> Results <span class="mq-home-meta">${hits.length} found · Enter opens the first</span></div>
                    <div class="row row-cols-2 g-1">${hits.map(o => `<div class="col">${row(o)}</div>`).join('')}</div>`
@@ -639,12 +642,8 @@ document.addEventListener("DOMContentLoaded", async function () {
 
 
     // ==========================================
-    // ☕ KEEP AWAKE MODAL LOGIC (SECURE & DYNAMIC)
+    // ☕ KEEP AWAKE (Settings > Preferences > Power Settings)
     // ==========================================
-    const _kaModalEl = document.getElementById('keepAwakeModal');
-    const kaModal = _kaModalEl ? new bootstrap.Modal(_kaModalEl) : null;
-    const kaIconContainer = document.getElementById('keepAwakeContainer');
-
     const kaRadios = document.querySelectorAll('input[name="kaMode"]');
     const kaMinutesInput = document.getElementById('kaMinutes');
     const kaActionReset = document.getElementById('kaActionReset');
@@ -659,30 +658,14 @@ document.addEventListener("DOMContentLoaded", async function () {
         document.getElementById('kaPowerUnsupported')?.classList.remove('d-none');
     }
 
-    function checkKeepAwakeVisibility() {
-        if (kaIconContainer) kaIconContainer.classList.remove('d-none');
-        syncKaUI();
-    }
-    checkKeepAwakeVisibility();
-
+    syncKaUI();
+    // The worker changes these too: the timer ended, or another Marquis window set them.
     chrome.storage.onChanged.addListener((changes, area) => {
-        if (area === 'local' && (changes.attUser || changes.attStatus)) {
-            checkKeepAwakeVisibility();
-        }
+        if (area === 'local' && (changes.kaCurrentMode || changes.kaTimer)) syncKaUI();
     });
 
-    if (kaIconContainer && kaModal) {
-        kaIconContainer.addEventListener('click', () => {
-            syncKaUI();
-            kaModal.show();
-        });
-    }
-
     kaRadios.forEach(radio => {
-        radio.addEventListener('change', (e) => {
-            chrome.runtime.sendMessage({ action: 'setPowerMode', mode: e.target.value });
-            updateIconState(e.target.value);
-        });
+        radio.addEventListener('change', (e) => chrome.runtime.sendMessage({ action: 'setPowerMode', mode: e.target.value }));
     });
 
     if (kaTimerBtn) {
@@ -707,7 +690,6 @@ document.addEventListener("DOMContentLoaded", async function () {
             const mode = res.kaCurrentMode || 'default';
             const targetRadio = document.getElementById(`kaMode${mode.charAt(0).toUpperCase() + mode.slice(1)}`);
             if (targetRadio) targetRadio.checked = true;
-            updateIconState(mode);
 
             if (res.kaTimer && res.kaTimer.endTime > Date.now()) {
                 startCountdown(res.kaTimer.endTime);
@@ -721,21 +703,6 @@ document.addEventListener("DOMContentLoaded", async function () {
                 if (kaTimerStatus) kaTimerStatus.classList.add('d-none');
             }
         });
-    }
-
-    function updateIconState(mode) {
-        const icon = document.getElementById('keepAwakeIcon');
-        if (!icon) return;
-        if (mode === 'display') {
-            icon.className = "bi bi-lightning-charge text-warning transition-icon";
-            icon.parentElement.title = "Screen On (Keep Awake)";
-        } else if (mode === 'system') {
-            icon.className = "bi bi-cpu-fill text-success transition-icon";
-            icon.parentElement.title = "System Running (Keep Awake)";
-        } else {
-            icon.className = "bi bi-cup-hot text-secondary transition-icon";
-            icon.parentElement.title = "Default Power Settings";
-        }
     }
 
     function startCountdown(endTime) {

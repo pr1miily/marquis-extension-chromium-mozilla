@@ -43,7 +43,42 @@ try {
     const size = await ev((w) => ({ window: [w.innerWidth, w.innerHeight], body: Math.round(w.document.body.getBoundingClientRect().width),
         popup: w.document.body.classList.contains('popup-mode') }));
     check('Real popup opens with the 600 px popup body', size && size.popup && size.body === 600, size);
-    await ev((w) => { const s = w.document.getElementById('menuSelector'); s.value = 'shieldSection'; s.dispatchEvent(new w.Event('change', { bubbles: true })); });
+    // Shield and My Downloads open from the header, beside Notifications, and no tool list shows them.
+    const head = await ev((w) => {
+        const d = w.document, bell = d.getElementById('notifContainer'), next = [bell.nextElementSibling, bell.nextElementSibling.nextElementSibling];
+        const box = (b) => { const r = b.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), Math.round(r.top)]; };
+        d.getElementById('navModal').dispatchEvent(new w.Event('show.bs.modal')); // fills the tools window
+        return { next: next.map(b => [b.dataset.openTool, b.title]), boxes: [bell, ...next].map(box), tools: d.getElementById('navModalList').textContent,
+            home: [...d.querySelectorAll('#homeDashboard [data-value]')].map(x => x.dataset.value), picker: [...d.querySelectorAll('#menuSelector option:not([hidden])')].map(o => o.value) };
+    });
+    check('Header: Marquis Shield and My Downloads beside Notifications, same height and line', JSON.stringify(head.next) === '[["shieldSection","Marquis Shield"],["downloadsSection","My Downloads"]]'
+        && head.boxes.every(b => b[1] === head.boxes[0][1] && b[2] === head.boxes[0][2]), head);
+    check('No tool list shows them', !/Marquis Shield|My Downloads/.test(head.tools) && /Kanban Board/.test(head.tools) && ![...head.home, ...head.picker].some(v => /^(shield|downloads)Section$/.test(v)));
+    await ev((w) => w.document.querySelector('[data-open-tool="downloadsSection"]').click());
+    await sleep(1500);
+    check('Header: My Downloads opens its section', await ev((w) => !!w.document.querySelector('#downloadsSection:not(.d-none) #downloadsPopup .shd-links')));
+
+    // Power Settings are plain settings: no window of their own, and they still drive the worker.
+    const power = () => call(async () => chrome.storage.local.get(['kaCurrentMode', 'kaTimer']));
+    const ka = await ev((w) => ({ inline: !!w.document.querySelector('#settingsModal #keepAwakeContainer #kaToggleTimerBtn'), modal: !!w.document.getElementById('keepAwakeModal'),
+        off: w.document.getElementById('kaModeDisplay').disabled, why: !w.document.getElementById('kaPowerUnsupported').classList.contains('d-none') }));
+    await ev((w) => w.document.getElementById('kaModeDisplay').click());
+    await sleep(600);
+    const awake = await power();
+    check(ff ? 'Power Settings: inside Settings; Firefox says why the computer cannot be kept awake' : 'Power Settings: inside Settings, Screen On reaches the worker',
+        ka.inline && !ka.modal && (ff ? ka.off && ka.why : !ka.off && !ka.why && awake.kaCurrentMode === 'display'), { ka, awake });
+    await ev((w) => w.document.getElementById('kaToggleTimerBtn').click());
+    await sleep(800);
+    const timer = { stored: (await power()).kaTimer, shown: await ev((w) => [w.document.getElementById('kaToggleTimerBtn').textContent.trim(), w.document.getElementById('kaTimerStatus').textContent]) };
+    await ev((w) => w.document.getElementById('kaToggleTimerBtn').click());
+    await sleep(800);
+    check('Power Settings: the countdown starts, shows and stops', timer.stored && timer.stored.endTime > Date.now() && timer.shown[0] === 'Stop' && /^00:59:|^01:00:/.test(timer.shown[1]) && !(await power()).kaTimer, timer);
+    // The worker resets the state (as when the timer ends): the open Settings follow.
+    await call(() => chrome.storage.local.set({ kaCurrentMode: 'default' }));
+    await sleep(400);
+    check('Power Settings follow a change made by the worker', await ev((w) => w.document.getElementById('kaModeDefault').checked));
+
+    await ev((w) => w.document.querySelector('[data-open-tool="shieldSection"]').click());
     await sleep(2000);
     const shown = await ev((w) => {
         const r = w.document.getElementById('shieldPopup');
@@ -54,6 +89,22 @@ try {
     check('Popup shows the active tab, its state and what was blocked on it', shown.host === 'news.test' && /up for this site/.test(shown.state) && shown.count >= 1 && shown.siteSwitch, shown);
     check('No horizontal overflow and no stray text', !shown.overflowX && !shown.undefinedText, shown);
     await shot('popup_real');
+    const layout = await ev((w) => {
+        const r = w.document.getElementById('shieldPopup'), adv = r.querySelector('details.shd-group');
+        return { buttons: [...r.querySelectorAll('button')].map(b => b.textContent.trim()), hint: /Site not working/.test(r.textContent), title: adv.querySelector('summary').textContent.trim(), open: adv.open,
+            inside: ['#shieldOn', '#shieldMode'].every(s => adv.querySelector(s)), label: /Shield on all sites/.test(adv.textContent), links: [...adv.querySelectorAll('.shd-link')].map(b => b.textContent.trim()) };
+    });
+    check('Shield popup: no Repair site, Hide an element or Block site, no Repair message', !layout.hint && !layout.buttons.some(b => /Repair site|Hide an element|Block site/.test(b)), layout);
+    check('Advanced Options (closed) hold Shield on all sites, its mode and the four pages', layout.title === 'Advanced Options' && !layout.open && layout.inside && layout.label
+        && layout.links.join() === 'Statistics,Sites,Filter lists,Open Marquis Shield', layout);
+    const set = async (fn) => { await ev(fn); await sleep(1000); return config(); };
+    const mode = await set((w) => { const s = w.document.getElementById('shieldMode'); s.value = 'aggressive'; s.dispatchEvent(new w.Event('change', { bubbles: true })); });
+    const allOff = await set((w) => w.document.getElementById('shieldOn').click());
+    const offState = await ev((w) => w.document.querySelector('#shieldPopup .shd-state').textContent);
+    const allOn = await set((w) => w.document.getElementById('shieldOn').click());
+    check('Mode and switch there are global: no setting for the open site', mode.mode === 'aggressive' && allOff.enabled === false && /off on every site/.test(offState) && allOn.enabled === true && !(allOn.sites || {})['news.test'],
+        { mode: mode.mode, off: allOff.enabled, offState, on: allOn.enabled, sites: allOn.sites });
+    await set((w) => { const s = w.document.getElementById('shieldMode'); s.value = 'standard'; s.dispatchEvent(new w.Event('change', { bubbles: true })); });
 
     await ev((w) => w.document.getElementById('shieldSite').click());
     await sleep(1000);
@@ -83,6 +134,23 @@ try {
         check('Options row writes this site\'s setting', prof && prof.cosmetic === false, prof);
         await shot('popup_real_options');
     }
+    const opened = [];
+    for (const name of ['Statistics', 'Sites', 'Filter lists', 'Open Marquis Shield']) {
+        await ev((w) => w.close()).catch(() => {});
+        await sleep(500);
+        await site.bringToFront();
+        await call(() => chrome.storage.session.set({ marquisOpenSection: 'shieldSection' }));
+        await openPopup();
+        await sleep(1000);
+        const before = await call(async () => (await chrome.tabs.query({})).map(x => x.id));
+        await (ff ? call(`[...browser.extension.getViews({ type: 'popup' })[0].document.querySelectorAll('.shd-link')].find(b => b.textContent.trim() === '${name}').click()`)
+            : popup.evaluate((n) => [...document.querySelectorAll('.shd-link')].find(b => b.textContent.trim() === n).click(), name).catch(() => {}));
+        await sleep(1500);
+        const tab = await call(async (ids) => (await chrome.tabs.query({})).find(x => !ids.includes(x.id)), before);
+        opened.push(tab && tab.url.split('/').pop());
+        if (tab) await call((id) => chrome.tabs.remove(id), tab.id);
+    }
+    check('The four actions open their pages', opened.join() === 'shield.html#statistics,shield.html#sites,shield.html#lists,shield.html#overview', opened);
 } catch (e) {
     check('harness', false, String(e && e.stack || e));
 }

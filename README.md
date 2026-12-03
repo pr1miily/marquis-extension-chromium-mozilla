@@ -9,7 +9,7 @@ dock that sits on any web page. Both browsers run the same code from this one re
 ## Features
 
 **Home dashboard**: favorites, recently used and most-used tools, tool search, and two navigation
-modes (inline picker or a tools window), chosen in Settings.
+modes (inline picker or a tools window), chosen in Settings. Marquis Shield and My Downloads open from the header.
 
 **Productivity**
 
@@ -58,7 +58,7 @@ shared by the popup, the full-screen pages and the dock.
 What works differently in Firefox:
 
 - **Keep Awake**: Firefox gives extensions no way to keep the computer awake, so "Screen On" and
-  "System Running" are unavailable (the panel says so). The countdown timer works.
+  "System Running" are unavailable (Settings > Preferences says so). The countdown timer works.
 - **Color picker**: Firefox has no EyeDropper. Marquis picks the color from a snapshot of the current tab
   instead, so it cannot pick outside the browser window.
 - **Screen Recorder**: WebM only (Firefox cannot record MP4). The camera pop-out needs Firefox 153 or newer.

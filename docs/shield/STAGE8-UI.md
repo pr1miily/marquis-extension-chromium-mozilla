@@ -4,13 +4,13 @@ Status: done 2026-12-02; committed in 4a3eb2e (2026-12-02).
 
 ## Where Shield lives
 
-- **Main Marquis menu:** a new "Protection" group with **Marquis Shield** (`shieldSection`, icon `bi-shield-check`). It is not inside Settings and not combined with Focus. The popup section (`tmpl_shieldSection` + `scripts/shield_popup.js`, loaded on first open through `SECTION_SCRIPTS`) is laid out as a shield panel, top to bottom:
+- **Popup header:** a **Marquis Shield** button beside Notifications opens `shieldSection` (until 2026-12-03 it was in the tool list, in a "Protection" group). It is not inside Settings and not combined with Focus. The popup section (`tmpl_shieldSection` + `scripts/shield_popup.js`, loaded on first open through `SECTION_SCRIPTS`) is laid out as a shield panel, top to bottom:
   - **This site:** a state tile, the host, the state ("up for this site", "down", "off on every site", "on your Website Blocklist") and a large switch (the Allowlist). A temporary Allowlist entry shows its end time.
   - **Blocked on this page:** a large count from the tab's Inspector log (shown as "200+" once the log is full), the number of hosts, and the top three categories. It refreshes while the popup is open.
   - **Repair changes pending** (when there are any), with Keep and Undo.
-  - **Options for this site** (collapsible; open when the site has its own settings): hide ad spaces, anti-adblock fixes, video ad protection, hiding strength, third-party requests.
-  - **Actions:** Repair site (opens the full page for this tab), Hide an element (starts the picker and closes the popup), Block site (asks once more).
-  - **Shield on all sites:** mode and the global switch, with today's count; links to Statistics, Sites, Filter lists and Open Marquis Shield.
+  - **Manage blocked sites**, only for a site on the Website Blocklist.
+  - **Advanced Options** (collapsible, closed by default): **Shield on all sites** with the mode, the global switch and today's count; links to Statistics, Sites, Filter lists and Open Marquis Shield; then the options for this site only: hide ad spaces, anti-adblock fixes, video ad protection, JavaScript, forget on close, hiding strength, third-party requests.
+  - Repair, the element picker and the Website Blocklist are on the full page (Repair, Site Management), no longer in the popup.
 - **Full page** `shield.html` + `scripts/shield_page.js`, with the eight areas from the spec. A sidebar holds the state, the global switch and the navigation (a top bar on narrow windows); each area has a title, a one-line purpose, and panels with setting rows, stat tiles, a daily column chart, ranked bars and tables. Hash navigation (`#overview` … `#advanced`).
 - **Styles:** the `.shd-*` block at the end of `styles/main.css`, built only from the `--mq-*` tokens. The state colour (`--shd-tone`) colours the state tile, the state text and a light tint of the hero; borders stay neutral.
 - **Redesign (2026-12-02):** the first version stacked plain controls in cards; the user found it unusable next to Brave Shields. The popup and page were rebuilt as above. `tools/shield-poc/shots.mjs` takes screenshots (popup at 600 × 600 with a test page as the active tab, page at 1280 wide) per theme; earlier days of statistics are seeded with made-up numbers in its throwaway profile so the charts have data.

@@ -1,5 +1,6 @@
 // Screenshots of every popup tool and every full page, for comparing themes before and after a change.
 // One contact sheet per theme and kind (popup, pages), plus a file per view.
+// Themes: default, light, oled, cyber, dracula, neon, aqua, glass, custom-alpha (Ghost).
 // node ui_shots.mjs <outName> [theme,theme,...] [popup|pages]     (after `node tools/build.js`; Chrome; into shots/<outName>)
 // The download list, Shield's charts and the media view have their own scripts with real data: dl_shots.mjs, shots.mjs.
 import fs from 'node:fs';
@@ -44,6 +45,10 @@ try {
                 const f = path.join(out, `popup_${tool}_${theme}.png`);
                 await p.screenshot({ path: f }); list.push([tool, f]);
             }
+            await p.evaluate(() => { bootstrap.Tab.getOrCreateInstance(document.querySelector('[data-bs-target="#setGeneralTab"]')).show(); document.getElementById('settingsToggleBtn').click(); });
+            await sleep(900);
+            const settings = path.join(out, `popup_settings_${theme}.png`);
+            await p.screenshot({ path: settings }); list.push(['settings', settings]);
             await p.close();
             await sheet(`popup_${theme}`, list, 420, 5);
         }
