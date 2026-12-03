@@ -69,15 +69,15 @@ try {
     cookies.length = 0;
 
     let g = await openGrabber(`?url=${encodeURIComponent('https://site.test:8766/')}`);
-    check('Start address comes from ?url=', (await g.evaluate(() => document.querySelector('[aria-label="Start address"]').value)) === 'https://site.test:8766/');
+    check('Start address comes from ?url=', (await g.evaluate(() => document.querySelector('[aria-label="Website address"]').value)) === 'https://site.test:8766/');
     await setField(g, 'Depth', '1');
-    await click(g, 'Start crawling');
+    await click(g, 'Scan website');
     check('Crawl finishes', await until(async () => /Finished/.test(await state(g))), await state(g));
     const P = await g.evaluate(() => document.getElementById('sgLive')?.innerText || '');
     check('Depth 1: start page and its links read, deeper page not', hit('/gallery.html') === 1 && hit('/docs/') === 1 && hit('/deep1.html') === 0, { gallery: hit('/gallery.html'), deep1: hit('/deep1.html') });
-    check('robots.txt respected: disallowed page never requested', hit('/blocked/secret.html') === 0 && /Blocked by robots\.txt\s*1/.test(P), P);
+    check('robots.txt respected: disallowed page never requested', hit('/blocked/secret.html') === 0 && /Not allowed\s*1/.test(P), P);
     check('Other host and subdomain pages not crawled (host scope)', hit('/page.html') === 0 && hit('/sub.html') === 0);
-    check('Restricted: 403 page and sign-in redirect listed, requested once', hit('/private.html') === 1 && /Restricted\s*2/.test(P), P);
+    check('Restricted: 403 page and sign-in redirect listed, requested once', hit('/private.html') === 1 && /Sign-in needed\s*2/.test(P), P);
     // /favicon.ico is the browser's own request for the cookie page's icon, not the crawler's.
     check('No cookies sent with any crawl request', cookies.filter(p => p !== '/favicon.ico').length === 0, cookies);
 
@@ -123,18 +123,18 @@ try {
 
     // Subdomains + deeper crawl, page cap, pause/resume, large result set.
     await g.evaluate(() => { location.hash = 'site-crawl'; }); await sleep(600);
-    await click(g, 'New crawl'); await sleep(500);
-    await setField(g, 'Start address', 'https://site.test:8766/'); await setField(g, 'Depth', '3'); await setField(g, 'Scope', 'subdomains');
-    await click(g, 'Start crawling');
+    await click(g, 'Scan another website'); await sleep(500);
+    await setField(g, 'Website address', 'https://site.test:8766/'); await setField(g, 'Depth', '3'); await setField(g, 'Scope', 'subdomains');
+    await click(g, 'Scan website');
     await until(async () => /Finished/.test(await state(g)));
     check('Depth 3 reaches deeper pages; subdomain pages included', hit('/deep2.html') === 1 && hit('/sub.html') === 1, { deep2: hit('/deep2.html'), sub: hit('/sub.html') });
-    await click(g, 'New crawl'); await sleep(500);
-    await setField(g, 'Start address', 'https://site.test:8766/list.html'); await setField(g, 'Depth', '1'); await setField(g, 'Most pages', '5');
-    await click(g, 'Start crawling');
+    await click(g, 'Scan another website'); await sleep(500);
+    await setField(g, 'Website address', 'https://site.test:8766/list.html'); await setField(g, 'Depth', '1'); await setField(g, 'Most pages', '5');
+    await click(g, 'Scan website');
     check('Page cap: stops at 5 pages read', await until(async () => /Page limit reached/.test(await state(g))) && /5 pages/.test(await state(g)), await state(g));
-    await click(g, 'New crawl'); await sleep(500);
-    await setField(g, 'Start address', 'https://site.test:8766/list.html'); await setField(g, 'Depth', '1'); await setField(g, 'Most pages', '50');
-    await click(g, 'Start crawling'); await sleep(1500);
+    await click(g, 'Scan another website'); await sleep(500);
+    await setField(g, 'Website address', 'https://site.test:8766/list.html'); await setField(g, 'Depth', '1'); await setField(g, 'Most pages', '50');
+    await click(g, 'Scan website'); await sleep(1500);
     await click(g, 'Pause');
     const pausedAt = await until(async () => /Paused/.test(await state(g)) && await state(g));
     const readAtPause = Number((pausedAt.match(/(\d+) pages/) || [])[1]);
@@ -142,10 +142,10 @@ try {
     check('Pause: nothing more is read while paused', /Paused/.test(await state(g)) && Number(((await state(g)).match(/(\d+) pages/) || [])[1]) === readAtPause && readAtPause < 13, await state(g));
     await click(g, 'Resume');
     check('Resume: the crawl finishes all 13 pages', await until(async () => /Finished · 13 pages/.test(await state(g)), 30000), await state(g));
-    await click(g, 'New crawl'); await sleep(500);
-    await setField(g, 'Start address', 'https://site.test:8766/many.html'); await setField(g, 'Depth', '0');
+    await click(g, 'Scan another website'); await sleep(500);
+    await setField(g, 'Website address', 'https://site.test:8766/many.html'); await setField(g, 'Depth', '0');
     const t0 = Date.now();
-    await click(g, 'Start crawling');
+    await click(g, 'Scan website');
     await until(async () => /Finished/.test(await state(g)));
     await g.evaluate(() => { location.hash = 'site-files'; }); await sleep(1000);
     const many = await g.evaluate(() => ({ rows: document.querySelectorAll('.mdl-table tbody tr').length, text: document.getElementById('dmMain').innerText.match(/(\d[\d,]*) shown of (\d[\d,]*)/)?.[0] }));
@@ -153,9 +153,9 @@ try {
     // robots.txt classes: 4xx allows crawling, 5xx and network failure allow nothing.
     for (const [host, allowed] of [['r404.test', true], ['r500.test', false], ['rdown.test', false]]) {
         await g.evaluate(() => { location.hash = 'site-crawl'; }); await sleep(500);
-        await click(g, 'New crawl'); await sleep(400);
-        await setField(g, 'Start address', `https://${host}:8766/`); await setField(g, 'Depth', '1');
-        await click(g, 'Start crawling');
+        await click(g, 'Scan another website'); await sleep(400);
+        await setField(g, 'Website address', `https://${host}:8766/`); await setField(g, 'Depth', '1');
+        await click(g, 'Scan website');
         await until(async () => /Finished|Page limit/.test(await state(g)), 30000);
         const pages = t.hits.filter(h => h.startsWith(host) && h !== `${host}/robots.txt`).length;
         const note = await g.evaluate(() => document.getElementById('dmMain').innerText);

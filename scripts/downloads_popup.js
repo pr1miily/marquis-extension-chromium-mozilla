@@ -1,4 +1,4 @@
-// Download Manager section of the toolbar popup (tmpl_downloadsSection in Marquis.html): what is downloading now,
+// My Downloads section of the toolbar popup (tmpl_downloadsSection in Marquis.html): what is downloading now,
 // a quick "add an address" field and the ways into the Download Manager (download_manager.html).
 // Everything goes through the worker's DownloadService; live progress over the "downloads" port.
 (() => {
@@ -12,7 +12,7 @@
     const S = { jobs: new Map(), permissions: {} };
     let note = '';
 
-    const input = h('input', { class: 'form-control form-control-sm', type: 'url', placeholder: 'Paste a file address', 'aria-label': 'File address to download',
+    const input = h('input', { class: 'form-control form-control-sm', type: 'url', placeholder: 'Paste a link to a file', 'aria-label': 'Link to a file',
         onkeydown: (e) => { if (e.key === 'Enter') addNow(); } });
     async function addNow() {
         const url = input.value.trim();
@@ -31,7 +31,7 @@
         const recent = [...act, ...all.filter(j => j.status !== 'active').sort((a, b) => (b.completedAt || b.createdAt) - (a.completedAt || a.createdAt))].slice(0, 4);
         const item = (j) => {
             const p = j.size ? Math.min(100, Math.floor((j.received / j.size) * 100)) : null;
-            const status = { active: [C.fmtSpeed(j.speed), p != null ? `${p}%` : C.fmtBytes(j.received)].filter(Boolean).join(' · '), queued: 'Queued', paused: 'Paused', completed: 'Done',
+            const status = { active: [C.fmtSpeed(j.speed), p != null ? `${p}%` : C.fmtBytes(j.received)].filter(Boolean).join(' · '), queued: 'Waiting', paused: 'Paused', completed: 'Done',
                 failed: j.error ? `Failed: ${j.error.message}` : 'Failed', canceled: 'Cancelled', scheduled: 'Scheduled' }[j.status];
             return h('li', null, h('span', { class: 'mdl-file-icon' }, icon(j.status === 'completed' ? 'bi-check2' : j.status === 'failed' ? 'bi-exclamation-triangle' : 'bi-download')),
                 h('span', { class: 'mdl-name-text' }, h('span', { class: 'mdl-file', title: j.filename, text: j.filename }), h('span', { class: 'mdl-sub', text: status }),
@@ -41,27 +41,27 @@
             h('div', { class: 'shd-count' },
                 h('div', { class: 'shd-count-value', text: String(act.length) }),
                 h('div', { class: 'shd-count-text' }, h('div', { class: 'shd-count-label', text: act.length === 1 ? 'download running' : 'downloads running' }),
-                    h('div', { class: 'shd-count-meta', text: S.permissions.downloads ? 'Through the browser\'s own downloads' : 'Not allowed yet: open the Download Manager to allow' })),
-                h('ul', { class: 'shd-split' }, h('li', null, h('b', { text: String(queued) }), h('span', { text: 'queued' })), h('li', null, h('b', { text: String(today) }), h('span', { text: 'done today' })))),
-            S.permissions.downloads && h('div', { class: 'shd-form' }, input, btn('Add', addNow, 'btn-primary', 'bi-plus-lg')),
+                    h('div', { class: 'shd-count-meta', text: S.permissions.downloads ? 'Saved by your browser' : 'Not allowed yet. Open My Downloads to allow it' })),
+                h('ul', { class: 'shd-split' }, h('li', null, h('b', { text: String(queued) }), h('span', { text: 'waiting' })), h('li', null, h('b', { text: String(today) }), h('span', { text: 'done today' })))),
+            S.permissions.downloads && h('div', { class: 'shd-form' }, input, btn('Download', addNow, 'btn-primary', 'bi-download')),
             note && h('div', { class: 'shd-hint', role: 'status', text: note }),
             recent.length ? h('ul', { class: 'mdl-pop-list' }, recent.map(item)) : null,
             h('div', { class: 'shd-links' },
-                h('button', { type: 'button', class: 'shd-link', onclick: () => open('downloads') }, icon('bi-box-arrow-up-right'), 'Open Download Manager'),
+                h('button', { type: 'button', class: 'shd-link', onclick: () => open('downloads') }, icon('bi-box-arrow-up-right'), 'Open My Downloads'),
                 h('button', { type: 'button', class: 'shd-link', onclick: async () => {
                     const t = await activeTab();
                     if (!t || !/^https?:/.test(t.url || '')) { note = 'Open a web page first.'; return render(); }
                     const r = await send('menu', { tabId: t.id, info: { menuItemId: 'mqdl-page', pageUrl: t.url } });
                     if (r && r.ok === false) { note = r.error; render(); }
-                } }, icon('bi-list-check'), 'Choose links on this page'),
+                } }, icon('bi-list-check'), 'Page links'),
                 h('button', { type: 'button', class: 'shd-link', onclick: async () => {
                     const t = await activeTab();
                     open(`site-crawl${t && /^https?:/.test(t.url || '') ? `=${encodeURIComponent(t.url)}` : ''}`);
-                } }, icon('bi-diagram-3'), 'Grab files from this site'),
+                } }, icon('bi-diagram-3'), 'Website files'),
                 h('button', { type: 'button', class: 'shd-link', onclick: async () => {
                     const t = await activeTab();
                     open(`media${t && /^https?:/.test(t.url || '') ? `=${t.id}` : ''}`);
-                } }, icon('bi-film'), 'Media on this page'))].filter(Boolean));
+                } }, icon('bi-film'), 'Videos & audio'))].filter(Boolean));
     }
 
     let renderTimer = 0;

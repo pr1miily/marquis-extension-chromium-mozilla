@@ -63,11 +63,12 @@ try {
     await page.type('#dmAddText', `${F}/a1.bin?size=3000\nnot a link\n${F}/a2.pdf?size=4000`);
     await sleep(200);
     const info = await page.evaluate(() => document.querySelector('#dmAddText').nextElementSibling.textContent);
-    check('Add form counts valid addresses and skipped lines', /2 addresses ready, 1 line skipped/.test(info), info);
-    await clickText(page, 'Add');
+    check('Add form counts valid addresses and skipped lines', /2 links ready, 1 line skipped/.test(info), info);
+    await clickText(page, 'Download');
     const two = await until(async () => { const js = await jobs(); return js.length === 2 && js.every(j => j.status === 'completed') && js; });
     check('Add: both downloads complete', two && two.length === 2, (await jobs()).map(j => j.status));
     await sleep(800);
+    check('No stray text under the list', await page.evaluate(() => !/(false|null|undefined)s*$/.test(document.getElementById('dmMain').innerText)));
     check('List shows the files as Completed', await until(async () => { const s = await text(page); return /a1\.bin/.test(s) && /a2\.pdf/.test(s) && /Completed/.test(s); }));
 
     // Single address with a name, then the same address again -> duplicate choice -> Keep both.
@@ -75,10 +76,10 @@ try {
     await sleep(400);
     await page.type('#dmAddText', `${F}/named.bin?size=2000`);
     await page.evaluate(() => { const i = document.querySelector('input[aria-label="File name"]'); i.value = 'My file.bin'; });
-    await clickText(page, 'Add');
+    await clickText(page, 'Download');
     check('Single address: saved under the chosen name', await until(() => fs.existsSync(path.join(DIR, 'My file.bin'))));
     await page.type('#dmAddText', `${F}/named.bin?size=2000`);
-    await clickText(page, 'Add');
+    await clickText(page, 'Download');
     await sleep(800);
     check('Same address again: Skip / Keep both / Rename / Replace offered', /already downloaded/.test(await text(page)) && await page.evaluate(() => ['Skip', 'Keep both', 'Rename…', 'Replace the existing file'].every(l => [...document.querySelectorAll('#dmAddResult button')].some(b => b.textContent.trim() === l))));
     await clickText(page, 'Keep both', '#dmAddResult');
@@ -113,7 +114,7 @@ try {
     await page.evaluate(() => { const b = [...document.querySelectorAll('.mdl-name')].find(x => x.innerText.includes('a1.bin')); b.click(); });
     await sleep(600);
     const det = await page.evaluate(() => document.querySelector('.mdl-details')?.innerText || '');
-    check('Details: address, saved path, source, backend shown', /Address/.test(det) && /Saved as/.test(det) && /Added by address/.test(det) && /Browser download/.test(det), det.slice(0, 300));
+    check('Details: address, saved path, source, backend shown', /Link/.test(det) && /Saved as/.test(det) && /Added by you/.test(det) && /Your browser/.test(det), det.slice(0, 300));
     const want = crypto.createHash('sha256').update(bytes(3000)).digest('hex');
     await page.evaluate((w) => { const i = document.querySelector('.mdl-details input[aria-label="Expected SHA-256"]'); i.value = w; i.dispatchEvent(new Event('change')); }, want);
     await sleep(800);
@@ -175,7 +176,7 @@ try {
         check('Picker shows files only by default (no About page)', items.length === 3 && !items.some(x => /about\.html/.test(x)), items);
         await picker.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Choose all shown').click());
         await sleep(300);
-        await picker.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Add chosen').click());
+        await picker.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Download chosen').click());
         check('Picker adds the chosen links (source: page links)', await until(async () => (await jobs()).filter(j => j.source === 'links').length === 3));
     }
 
@@ -194,17 +195,17 @@ try {
     await page.evaluate(() => { location.hash = 'settings'; });
     await sleep(900);
     const st = await text(page);
-    check('Settings: permissions, capture, notifications, engine, data', ['Permissions', 'Capture from web pages', 'Notifications', 'Native engine', 'Data'].every(s => st.includes(s)));
-    await page.evaluate(() => { const l = [...document.querySelectorAll('.shd-row')].find(r => r.innerText.startsWith('Floating')); l.querySelector('input').click(); });
+    check('Settings: common settings first, the rest closed under Advanced settings', ['Downloading', 'On web pages', 'Notifications', 'Permissions', 'Your list', 'Advanced settings'].every(s => st.includes(s)) && await page.evaluate(() => !document.getElementById('opt-advanced').open));
+    await page.evaluate(() => { const l = [...document.querySelectorAll('.shd-row')].find(r => r.innerText.startsWith('Button on videos')); l.querySelector('input').click(); });
     const pageScript = () => t.call(async () => (await chrome.scripting.getRegisteredContentScripts()).map(s => s.id).includes('marquis-download-capture'));
     check('Settings: the video control is on from the start; switching it off removes the page script', await until(async () => !(await pageScript())));
     await sleep(800);
-    await page.evaluate(() => { const l = [...document.querySelectorAll('.shd-row')].find(r => r.innerText.startsWith('Floating')); l.querySelector('input').click(); });
+    await page.evaluate(() => { const l = [...document.querySelectorAll('.shd-row')].find(r => r.innerText.startsWith('Button on videos')); l.querySelector('input').click(); });
     check('Settings: switching it on registers the page script again', await until(pageScript));
     const before = (await jobs()).length;
     await sleep(800);
-    await clickText(page, 'Clear finished and cancelled downloads from the list');
-    await clickText(page, 'Click again: Clear finished and cancelled downloads from the list');
+    await clickText(page, 'Clear finished downloads from the list');
+    await clickText(page, 'Click again: Clear finished downloads from the list');
     check('Clear history (two-step) removes finished records', await until(async () => (await jobs()).length < before));
 
     // Popup section.
@@ -212,7 +213,7 @@ try {
     await popup.evaluate(() => { const s = document.getElementById('menuSelector'); s.value = 'downloadsSection'; s.dispatchEvent(new Event('change', { bubbles: true })); });
     await sleep(1500);
     const pop = await popup.evaluate(() => document.getElementById('downloadsPopup')?.innerText || '');
-    check('Popup: section shows the count, the add field and the links', /downloads? running/.test(pop) && /Open Download Manager/.test(pop) && /Grab files from this site/.test(pop), pop.slice(0, 200));
+    check('Popup: section shows the count, the add field and the links', /downloads? running/.test(pop) && /Open My Downloads/.test(pop) && /Website files/.test(pop), pop.slice(0, 200));
     check('No script errors on the pages', errors.length === 0, errors);
 } catch (e) {
     check('harness', false, String(e && e.stack || e));

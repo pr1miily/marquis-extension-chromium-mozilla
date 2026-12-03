@@ -5,11 +5,35 @@ is the comparison with IDM). No new audit is needed.
 
 ## Repository
 
-- On `main`: 1.0 is `ac96f09`, 2.0 is `2971133`, 2.1 is the commit after it (player recognition, video control, right-click
-  menus without the Downloads permission, Site Grabber inside the Download Manager).
+- On `main`: 1.0 is `ac96f09`, 2.0 is `2971133`, 2.1 is `aeb2eba` (player recognition, video control, right-click
+  menus without the Downloads permission, Site Grabber inside the Download Manager). The commit after it is the interface
+  refinement: layered light theme, plain wording, Advanced settings groups. It changed no download behaviour.
 - `Marquis Store Images/` stays untracked.
 - New files: `native/engine/EngineMore.cs`, `scripts/timer_worker.js`, `docs/downloads/V2-PARITY-AUDIT.md`, this file, and
-  in `tools/shield-poc/`: `e2e_v2.mjs`, `e2e_v2_native.mjs`, `e2e_v2_grabber.mjs`, `e2e_join.mjs` (2.0); `e2e_players.mjs`, `live_players.mjs` and `scripts/site_grabber_redirect.js` (2.1).
+  in `tools/shield-poc/`: `e2e_v2.mjs`, `e2e_v2_native.mjs`, `e2e_v2_grabber.mjs`, `e2e_join.mjs` (2.0); `e2e_players.mjs`, `live_players.mjs` and `scripts/site_grabber_redirect.js` (2.1);
+  `ui_shots.mjs` (screenshots of every page and popup tool in each theme).
+
+## Names in the interface
+
+Labels are written for people who are not technical; file names, message names, storage keys and ids in the code kept their
+old names. Old name in the code and in these documents → name people see:
+
+| Code and documents | Interface |
+|---|---|
+| Download Manager, downloads | My Downloads |
+| Media Grabber, media panel | Videos & Audio |
+| Site Grabber (Crawl, Files, Projects) | Find Website Files (Scan Website, Found Files, Saved Projects) |
+| Queues, queued | Download Queues, Waiting |
+| Insights | Statistics |
+| File Information | Download this file |
+| Quota | Download limit |
+| Native engine | Download engine |
+
+Light theme layers are the tokens `--mq-canvas` (page), `--mq-card` (cards) and `--mq-card-head` (card headers) in
+`styles/main.css`; in every other theme they equal the older colours.
+
+Specialist options sit in closed "Advanced settings" groups (`MarquisUI.advanced`): in Settings, in a new scan, in Found Files,
+in Properties and in "Download this file". Nothing was removed.
 
 ## Done and tested
 
@@ -36,7 +60,6 @@ including stream addresses and tokens in paths), and robots.txt errors follow RF
 
 ## Test results
 
-
 All suites pass: the table is in FINAL-REPORT.md section 17. Commands, from `tools/shield-poc`, after
 `node tools/build.js` and `dotnet build native/engine -c Release -o dist/native/engine`:
 `node e2e_v2.mjs chrome` (or `firefox`, `brave`), same for the other `e2e_*.mjs`; `node e2e_join.mjs`;
@@ -52,6 +75,8 @@ All suites pass: the table is in FINAL-REPORT.md section 17. Commands, from `too
 - **"Show the last file" when a queue is empty** is written but not tested (it opens a folder window).
 - **Site Grabber in a background tab** uses worker timers so the browser does not slow it down; the tests cannot show that,
   because automated browsers switch the slowing off.
+- **Stale quota note:** `CheckQuotas` in `native/engine/EngineMore.cs` can hold a download that has just finished, so a complete
+  file keeps the note "download limit reached" (rare; seen once in a test run).
 
 ## Limits that stay
 

@@ -53,24 +53,26 @@ const click = (p, label, scope = '#dmMain') => p.evaluate((label, scope) => { co
 const visibleStep = (p) => p.evaluate(() => { const i = [...document.querySelectorAll('.sg-sections > *')].findIndex(s => !s.hidden); return { i, current: document.querySelector('.sg-steps li.active')?.innerText.trim() }; });
 const fileNames = (p) => p.evaluate(() => [...document.querySelectorAll('.mdl-table tbody tr')].map(r => r.querySelector('.mdl-sub').title));
 const START = 'https://site.test:8766/';
-const newCrawl = async (g) => { await g.evaluate(() => { location.hash = 'site-crawl'; }); await sleep(500); await click(g, 'New crawl'); await sleep(400); };
+const newCrawl = async (g) => { await g.evaluate(() => { location.hash = 'site-crawl'; }); await sleep(500); await click(g, 'Scan another website'); await sleep(400); };
 
 try {
     let g = await openGrabber(`?url=${encodeURIComponent(START)}`);
     // Wizard
-    check('Wizard: five steps, starting at Start', (await g.evaluate(() => [...document.querySelectorAll('.sg-steps li')].map(l => l.innerText.replace(/\s+/g, ' ').trim()))).join('|') === '1 Start|2 Pages|3 Files|4 Limits|5 Review' && (await visibleStep(g)).i === 0);
-    await setField(g, 'Template', 'mirror'); await sleep(500);
-    const tpl = await g.evaluate(() => ({ depth: document.querySelector('[aria-label="Depth"]').value, assets: document.querySelector('[aria-label="Page assets (styles, scripts, fonts)"]').checked, mirror: document.querySelector('[aria-label="Offline copy"]').checked,
+    const closed = await g.evaluate(() => !document.querySelector('#dmMain details').open);
+    await g.evaluate(() => { document.querySelector('#dmMain details').open = true; }); await sleep(300);
+    check('Advanced settings: closed at first, four steps, starting at Pages', closed && (await g.evaluate(() => [...document.querySelectorAll('.sg-steps li')].map(l => l.innerText.replace(/\s+/g, ' ').trim()))).join('|') === '1 Pages|2 Files|3 Limits|4 Summary' && (await visibleStep(g)).i === 0);
+    await setField(g, 'What to find', 'mirror'); await sleep(500);
+    const tpl = await g.evaluate(() => ({ depth: document.querySelector('[aria-label="Depth"]').value, assets: document.querySelector('[aria-label="Page design files (styles, scripts, fonts)"]').checked, mirror: document.querySelector('[aria-label="Offline copy"]').checked,
         images: document.querySelector('.sg-types input[value="images"]').checked, docs: document.querySelector('.sg-types input[value="documents"]').checked }));
     check('Template "Offline copy" fills in depth 2, page assets, offline copy, images only', tpl.depth === '2' && tpl.assets && tpl.mirror && tpl.images && !tpl.docs, tpl);
     await click(g, 'Next'); await sleep(300);
-    check('Next shows step 2 (Pages)', (await visibleStep(g)).i === 1 && /Pages/.test((await visibleStep(g)).current));
-    await click(g, 'Next'); await click(g, 'Next'); await click(g, 'Next'); await sleep(300);
+    check('Next shows step 2 (Files)', (await visibleStep(g)).i === 1 && /Files/.test((await visibleStep(g)).current));
+    await click(g, 'Next'); await click(g, 'Next'); await sleep(300);
     const review = await g.evaluate(() => document.querySelector('.sg-sections > :not([hidden])').innerText);
-    check('Review lists the settings', /Offline copy/.test(review) && /2 deep/.test(review) && /Images/.test(review) && /Collected/.test(review), review);
+    check('Summary lists the settings', /Offline copy\s+Yes/.test(review) && /Up to 2 away/.test(review) && /Images/.test(review) && /Page design files\s+Yes/.test(review), review);
     await click(g, 'Back'); await sleep(300);
-    check('Back returns to step 4', (await visibleStep(g)).i === 3);
-    await click(g, 'Start crawling');
+    check('Back returns to step 3', (await visibleStep(g)).i === 2);
+    await click(g, 'Scan website');
     check('Crawl finishes', await until(async () => /Finished/.test(await state(g))), await state(g));
     await g.evaluate(() => { location.hash = 'site-files'; }); await sleep(800);
     const all = await fileNames(g);
@@ -80,7 +82,7 @@ try {
     check('Type limit: documents not collected (images-only template)', !has(/report\.pdf/), all);
     // site.css, base.css, app.js, f.woff2 (the PNG icon is listed under Images)
     const tabs = await g.evaluate(() => [...document.querySelectorAll('.mdl-filters .btn-group button')].map(b => b.innerText.replace(/\s+/g, ' ')));
-    check('Page assets have their own type tab', tabs.some(x => /^Page assets 4/.test(x)) && tabs.some(x => /^Images 5/.test(x)), tabs);
+    check('Page assets have their own type tab', tabs.some(x => /^Page design files 4/.test(x)) && tabs.some(x => /^Images 5/.test(x)), tabs);
 
     // Offline copy: a ZIP that opens offline
     const before = new Set(fs.readdirSync(DIR));
@@ -104,15 +106,15 @@ try {
 
     // Types and file count limits
     await newCrawl(g);
-    await setField(g, 'Start address', START); await setField(g, 'Template', 'docs'); await sleep(400);
-    await click(g, 'Start crawling');
+    await setField(g, 'Website address', START); await setField(g, 'What to find', 'docs'); await sleep(400);
+    await click(g, 'Scan website');
     await until(async () => /Finished/.test(await state(g)));
     await g.evaluate(() => { location.hash = 'site-files'; }); await sleep(800);
     const docs = await fileNames(g);
     check('Template "Documents in a section": only documents and archives listed', docs.length === 1 && /report\.pdf/.test(docs[0]), docs);
     await newCrawl(g);
-    await setField(g, 'Start address', START); await setField(g, 'Most files', '2');
-    await click(g, 'Start crawling');
+    await setField(g, 'Website address', START); await setField(g, 'Most files', '2');
+    await click(g, 'Scan website');
     await until(async () => /Finished|limit/.test(await state(g)));
     check('Most files: stops listing at the limit', /· 2 files/.test(await state(g)), await state(g));
 
@@ -123,7 +125,7 @@ try {
     await g.evaluate(() => document.querySelector('#dmMain .shd-table tbody tr button[aria-label^="Duplicate"]').click()); await sleep(800);
     check('Duplicate adds a copy of the project (settings, no results)', (await projCount()) === n0 + 1 && /\(copy\)/.test(await g.evaluate(() => document.getElementById('dmMain').innerText)));
     const beforeExp = new Set(fs.readdirSync(DIR));
-    await g.evaluate(() => document.querySelector('#dmMain .shd-table tbody tr button[aria-label^="Export"]').click());
+    await g.evaluate(() => document.querySelector('#dmMain .shd-table tbody tr button[aria-label$="as a file"]').click());
     const exp = await until(() => fs.readdirSync(DIR).find(f => /^site-grabber-project-.*\.json$/.test(f) && !beforeExp.has(f)), 10000);
     const expJson = exp && JSON.parse(fs.readFileSync(path.join(DIR, exp), 'utf8'));
     check('Export writes the project as JSON (settings and results)', expJson && expJson.marquisSiteGrabber === 1 && expJson.config.start === START && Array.isArray(expJson.resources), exp);
@@ -145,7 +147,7 @@ try {
     const bad = await t.call(() => new Promise(r => { const q = indexedDB.open('marquis-downloads'); q.onsuccess = () => { const s = q.result.transaction('projects').objectStore('projects').getAll(); s.onsuccess = () => r(s.result.find(p => p.name === '<img src=x>')); }; }));
     check('Import: limits restored and unusable addresses dropped', bad && bad.config.delayMs >= 250 && bad.config.workers === 4 && bad.config.maxPages === 2000 && bad.config.types.length === 0 && bad.pages.length === 0 && bad.resources.length === 2 && bad.resources[0].type === 'other', bad && { config: bad.config, resources: bad.resources });
     await importText('{"config":{}}'); await sleep(700);
-    check('Import: another file is refused with the reason', /not a Site Grabber project file/.test(await g.evaluate(() => document.getElementById('dmMain').innerText)));
+    check('Import: another file is refused with the reason', /not a project file saved by Marquis/.test(await g.evaluate(() => document.getElementById('dmMain').innerText)));
 
     // Schedule the documents crawl (the project with 1 file) daily, with new files downloaded
     const docsRow = `#dmMain .shd-table tbody tr:nth-child(${await g.evaluate(() => [...document.querySelectorAll('#dmMain .shd-table tbody tr')].findIndex(r => r.children[2].textContent === '1') + 1)})`;

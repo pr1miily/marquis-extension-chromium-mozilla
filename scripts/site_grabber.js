@@ -7,14 +7,14 @@
 // (two by default) with a pause between them, no cookies or sign-ins (credentials: 'omit'), pages that need a sign-in
 // are listed as restricted and never retried with credentials, and JavaScript-built content is not executed or seen.
 const SiteGrabber = (() => {
-    const { h, icon, btn, iconBtn, sel, ctl, panel, body, empty, table, tile, twoStep, n, when } = MarquisUI;
+    const { h, icon, btn, iconBtn, sel, ctl, panel, body, advanced, empty, table, tile, twoStep, n, when } = MarquisUI;
     const C = DownloadCore, X = MarquisSeoCrawler;
     const $ = (id) => document.getElementById(id);
     const send = (op, extra = {}) => chrome.runtime.sendMessage({ action: 'dl', op, ...extra }).catch(e => ({ ok: false, error: e.message }));
     const MAX_RESOURCES = 20000, MAX_PAGES = 2000;
     const PAGE_EXT = /^(html?|xhtml|php\d?|aspx?|jsp|cfm|shtml|cgi)$/;
     const ASSET_EXT = /^(css|js|mjs|woff2?|ttf|otf|eot)$/;
-    const TYPE_NAMES = { images: 'Images', videos: 'Videos', audio: 'Audio', documents: 'Documents', archives: 'Archives', programs: 'Programs', assets: 'Page assets', other: 'Other files' };
+    const TYPE_NAMES = { images: 'Images', videos: 'Videos', audio: 'Audio', documents: 'Documents', archives: 'Archives', programs: 'Programs', assets: 'Page design files', other: 'Other files' };
     const EMBED = new Set(['img', 'source', 'video', 'audio', 'track', 'embed', 'object', 'stylesheet', 'script', 'icon', 'font', 'css-url']);
     const naps = new Map();
     let nap = 0, clock; // undefined: not started, null: no workers here (the page's own timers)
@@ -24,12 +24,12 @@ const SiteGrabber = (() => {
     const sleep = (ms) => new Promise(r => { if (clock === undefined) startClock(); if (!clock) return void setTimeout(r, ms); const id = ++nap; naps.set(id, r); clock.postMessage({ id, ms }); });
     // Starting points for the wizard: each only fills in the settings, which stay editable.
     const TEMPLATES = {
-        custom: ['Custom', 'Your own settings.', {}],
-        page: ['Files on one page', 'Every file the start page links to or shows. No other pages are read.', { depth: 0, types: [], assets: false, mirror: false }],
-        docs: ['Documents in a section', 'PDFs, office files and archives on the pages under the start address, two links deep.', { depth: 2, types: ['documents', 'archives'], assets: false, mirror: false }],
-        images: ['Image gallery', 'Images on the start page and the pages it links to.', { depth: 1, types: ['images'], assets: false, mirror: false }],
-        media: ['Video and audio', 'Video and audio files linked or embedded, two links deep.', { depth: 2, types: ['videos', 'audio'], assets: false, mirror: false }],
-        mirror: ['Offline copy', 'The pages with their styles, scripts, fonts and images, saved as a ZIP you can open without a connection.', { depth: 2, types: ['images'], assets: true, mirror: true }],
+        custom: ['All files', 'Every kind of file on the page you enter and on the pages it links to.', { depth: 1, types: [], assets: false, mirror: false }],
+        page: ['Only this page', 'Every file on the page you enter. No other pages are read.', { depth: 0, types: [], assets: false, mirror: false }],
+        docs: ['Documents', 'PDFs, office files and archives, up to two links away.', { depth: 2, types: ['documents', 'archives'], assets: false, mirror: false }],
+        images: ['Images', 'Images on the page you enter and on the pages it links to.', { depth: 1, types: ['images'], assets: false, mirror: false }],
+        media: ['Videos and audio', 'Video and audio files, up to two links away.', { depth: 2, types: ['videos', 'audio'], assets: false, mirror: false }],
+        mirror: ['Whole pages to read offline', 'The pages with their pictures and design, saved as one ZIP file you can open without internet.', { depth: 2, types: ['images'], assets: true, mirror: true }],
     };
 
     let P = null; // the open project
@@ -39,7 +39,7 @@ const SiteGrabber = (() => {
     const view = { type: '', ext: '', host: '', pattern: '', minKB: '', maxKB: '', chosen: new Set(), limit: 300, folders: 'site', queue: 'main', checking: false, message: '', mirrorLinked: false, mirrorBusy: false };
     const defaults = () => ({ start: '', template: 'custom', depth: 1, maxPages: 100, scope: 'host', include: [], exclude: [], delayMs: 500,
         types: [], assets: false, mirror: false, maxFiles: MAX_RESOURCES, workers: 2 });
-    const wiz = { step: 0, draft: defaults() };
+    const wiz = { step: 0, draft: defaults(), more: false, filters: false }; // more, filters: the Advanced settings the user opened
 
     // ---------- project ----------
     function newProject(config) {
@@ -56,7 +56,7 @@ const SiteGrabber = (() => {
     // Start address, scope and limits, checked before anything is fetched.
     function readConfig(f) {
         const start = C.checkUrl(f.start.value);
-        if (start.error) return { error: `Start address: ${start.error}` };
+        if (start.error) return { error: `Website address: ${start.error}` };
         return { config: cleanConfig({ start: start.url, template: f.template.value, depth: f.depth.value, maxPages: f.maxPages.value, scope: f.scope.value, include: f.include.value, exclude: f.exclude.value, delayMs: f.delay.value,
             types: f.types.filter(x => x.checked).map(x => x.value), assets: f.assets.checked, mirror: f.mirror.checked, maxFiles: f.maxFiles.value, workers: f.workers.value }) };
     }
@@ -72,7 +72,7 @@ const SiteGrabber = (() => {
     // A project file someone exported: only known fields, with every address checked and every value rebuilt here.
     function fromFile(j) {
         const start = C.checkUrl(j && j.config && j.config.start);
-        if (!j || j.marquisSiteGrabber !== 1 || start.error) throw new Error('This is not a Site Grabber project file');
+        if (!j || j.marquisSiteGrabber !== 1 || start.error) throw new Error('This is not a project file saved by Marquis');
         const url = (u) => { const r = C.checkUrl(u); return r.error ? '' : r.url; }, arr = (v, max) => (Array.isArray(v) ? v.slice(0, max) : []), text = (v) => String(v ?? '').slice(0, 300);
         const p = { ...newProject(cleanConfig({ ...j.config, start: start.url })), name: text(j.name).slice(0, 100) || C.hostOf(start.url), capped: !!j.capped };
         arr(j.pages, MAX_PAGES * 2).forEach(x => { const u = url(x && x.url); if (u) p.pages.set(u, { url: u, status: typeof x.status === 'number' ? x.status : text(x.status), depth: Number(x.depth) || 0, html: !!x.html, ...(url(x.to) ? { to: url(x.to) } : {}) }); });
@@ -199,19 +199,19 @@ const SiteGrabber = (() => {
             res = await fetch(url, { credentials: 'omit', redirect: 'follow', cache: 'no-store', signal: AbortSignal.any([run.abort.signal, AbortSignal.timeout(15000)]) });
         } catch (e) {
             if (run.abort.signal.aborted) { P.queue.unshift(item); return; } // stopped: try it again on resume
-            P.pages.set(url, { url, status: 'error', depth }); P.errors.push({ url, error: e.message }); return;
+            P.pages.set(url, { url, status: 'error', depth }); P.errors.push({ url, error: e.name === 'TimeoutError' ? 'The page took too long to answer' : 'The page could not be opened' }); return;
         }
-        if ([401, 403, 407].includes(res.status)) { P.pages.set(url, { url, status: res.status, depth }); P.restricted.push({ url, why: `Needs a sign-in or is refused (${res.status})` }); return; }
+        if ([401, 403, 407].includes(res.status)) { P.pages.set(url, { url, status: res.status, depth }); P.restricted.push({ url, why: 'You must sign in, or the website refused' }); return; }
         if (res.status === 429 || res.status === 503) { // the site asks for less: slow down and try once more later
             run.delay = Math.min(10000, run.delay * 2);
             if (!item.retried) P.queue.push({ ...item, retried: true }); else P.pages.set(url, { url, status: res.status, depth });
             return;
         }
-        if (!res.ok) { P.pages.set(url, { url, status: res.status, depth }); P.errors.push({ url, error: `HTTP ${res.status}` }); return; }
+        if (!res.ok) { P.pages.set(url, { url, status: res.status, depth }); P.errors.push({ url, error: res.status === 404 || res.status === 410 ? 'The page does not exist any more' : `The website answered with an error (${res.status})` }); return; }
         const finalUrl = X.normalizeUrl(res.url, res.url) || url;
         P.pages.set(url, { url, status: res.status, depth });
         if (finalUrl !== url) {
-            if (/\/(log-?in|sign-?in|auth|account\/login)\b/i.test(new URL(finalUrl).pathname)) { P.restricted.push({ url, why: 'Redirected to a sign-in page' }); return; }
+            if (/\/(log-?in|sign-?in|auth|account\/login)\b/i.test(new URL(finalUrl).pathname)) { P.restricted.push({ url, why: 'You must sign in' }); return; }
             if (!inScope(finalUrl)) { P.pages.set(url, { url, status: 'left', depth }); return; }
             P.pages.get(url).to = finalUrl;
             P.pages.set(finalUrl, { url: finalUrl, status: res.status, depth });
@@ -280,10 +280,10 @@ const SiteGrabber = (() => {
         if (!scheduled || !P || scheduled.id !== P.id) return;
         const fresh = [...P.resources.values()].filter(r => r.found === scheduled.run);
         scheduled = null;
-        view.message = `Scheduled run finished: ${fresh.length} new file${fresh.length === 1 ? '' : 's'}.`;
+        view.message = `Scheduled scan finished: ${fresh.length} new file${fresh.length === 1 ? '' : 's'}.`;
         if (P.schedule && P.schedule.autoDownload && fresh.length) {
             const r = await send('addMany', { reqs: fresh.map(x => ({ url: x.url, referrer: x.from[0] || P.config.start, subdir: subdirFor(x), size: x.size, mime: x.mime })), common: { queueId: P.schedule.queue || 'main', source: 'grabber', duplicate: 'skip', noProbe: true } });
-            view.message += r.ok ? ` Added ${r.added} to the Download Manager.` : ` ${r.error}`;
+            view.message += r.ok ? ` Added ${r.added} to My Downloads.` : ` ${r.error}`;
         }
         render();
     }
@@ -318,7 +318,7 @@ const SiteGrabber = (() => {
     async function buildMirror() {
         if (view.mirrorBusy) return;
         const pages = [...P.pages.values()].filter(p => p.html && typeof p.status === 'number' && p.status < 400);
-        if (!pages.length) { view.message = 'No pages were read yet: crawl first.'; return render(); }
+        if (!pages.length) { view.message = 'No pages were read yet. Scan the website first.'; return render(); }
         const files = [...P.resources.values()].filter(r => r.embedded || (view.mirrorLinked && r.size != null && r.size <= 50 * 1024 * 1024)).slice(0, 5000);
         // One path per address. Names that differ only in case, or a file named like another's folder, would clash on disk.
         const local = new Map(), used = new Set(), dirs = new Set();
@@ -391,7 +391,7 @@ const SiteGrabber = (() => {
         const startPath = local.get(P.config.start) || local.get(pages[0].url);
         const list = pages.filter(p => entries.some(e => e.name === local.get(p.url))).map(p => `<li><a href="${relPath('index.html', local.get(p.url))}">${p.url.replace(/[<>&"]/g, '')}</a></li>`).join('');
         entries.unshift({ name: 'index.html', data: new TextEncoder().encode(`<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=${relPath('index.html', startPath)}"><title>Offline copy of ${P.name.replace(/[<>&"]/g, '')}</title>`
-            + `<p>Offline copy of ${P.config.start.replace(/[<>&"]/g, '')}, saved ${new Date().toLocaleString()} by Marquis Site Grabber.</p><ul>${list}</ul>`) });
+            + `<p>Offline copy of ${P.config.start.replace(/[<>&"]/g, '')}, saved ${new Date().toLocaleString()} by Marquis.</p><ul>${list}</ul>`) });
         if (skipped.length) entries.push({ name: 'not-saved.txt', data: new TextEncoder().encode(skipped.join('\n')) });
         const blob = new Blob(C.zipStore(entries), { type: 'application/zip' });
         const a = h('a', { href: URL.createObjectURL(blob), download: `${SAFE(P.name)}-offline.zip` });
@@ -405,7 +405,11 @@ const SiteGrabber = (() => {
     let paintTimer = 0;
     function paint() { // progress numbers, at most 4 times a second
         if (paintTimer) return;
-        paintTimer = setTimeout(() => { paintTimer = 0; app.status(); const live = $('sgLive'); if (live) live.replaceChildren(...progress()); }, 250);
+        paintTimer = setTimeout(() => { paintTimer = 0; app.status(); const live = $('sgLive'); if (live) live.replaceChildren(...progress().filter(Boolean)); foundLabel(); }, 250);
+    }
+    function foundLabel() { // the way to the files, as soon as the scan finds some
+        const b = $('sgFound'), k = P ? P.resources.size : 0;
+        if (b) { b.hidden = !k; b.lastChild.textContent = `See ${n(k)} found file${k === 1 ? '' : 's'}`; }
     }
     function counts() {
         const pages = [...(P ? P.pages.values() : [])];
@@ -414,13 +418,13 @@ const SiteGrabber = (() => {
     }
     function status() {
         const c = counts();
-        const label = { idle: P ? 'Project open' : 'Ready', running: 'Crawling…', paused: 'Paused', stopped: 'Stopped', done: 'Finished', capped: 'Page limit reached' }[run.state] || '';
+        const label = { idle: P ? 'Saved project' : 'Ready', running: 'Scanning…', paused: 'Paused', stopped: 'Stopped', done: 'Finished', capped: 'Page limit reached' }[run.state] || '';
         return P ? `${label} · ${n(c.visited)} pages · ${n(c.files)} files` : label;
     }
     function progress() {
         const c = counts();
         return [h('div', { class: 'shd-tiles' }, tile('bi-file-earmark-text', 'Pages read', n(c.visited), `${n(c.queued)} waiting`), tile('bi-collection', 'Files found', n(c.files), P && P.capped ? 'limit reached' : ''),
-            tile('bi-lock', 'Restricted', n(c.restricted), 'need a sign-in: skipped'), tile('bi-sign-stop', 'Blocked by robots.txt', n(c.robots), c.errors ? `${n(c.errors)} errors` : '')),
+            tile('bi-lock', 'Sign-in needed', n(c.restricted), 'pages skipped'), tile('bi-sign-stop', 'Not allowed', n(c.robots), c.errors ? `${n(c.errors)} pages did not open` : 'the website asks not to read them')),
             run.state === 'running' && run.current ? h('div', { class: 'mdl-sub mb-3', text: `Reading ${run.current}` }) : null];
     }
 
@@ -428,33 +432,33 @@ const SiteGrabber = (() => {
     function fields(c, onDraft) {
         const set = (k, v) => { if (onDraft) onDraft(k, v); };
         const f = {
-            start: h('input', { class: 'form-control', type: 'url', value: c.start, placeholder: 'https://example.com/downloads/', 'aria-label': 'Start address', disabled: !!P, onchange: (e) => set('start', e.target.value) }),
-            template: sel(Object.entries(TEMPLATES).map(([k, v]) => [k, v[0]]), c.template || 'custom', (v) => { set('template', v); if (onDraft) { Object.assign(wiz.draft, TEMPLATES[v][2]); render(); } }, 'Template', { disabled: !!P || null }),
-            depth: sel([[0, 'Only this page'], [1, '1 link deep'], [2, '2 links deep'], [3, '3 links deep'], [4, '4 links deep'], [5, '5 links deep']], c.depth, (v) => set('depth', Number(v)), 'Depth'),
+            start: h('input', { class: 'form-control', type: 'url', value: c.start, placeholder: 'https://example.com/downloads/', 'aria-label': 'Website address', disabled: !!P, onchange: (e) => set('start', e.target.value) }),
+            template: sel(Object.entries(TEMPLATES).map(([k, v]) => [k, v[0]]), c.template || 'custom', (v) => { set('template', v); if (onDraft) { Object.assign(wiz.draft, TEMPLATES[v][2]); render(); } }, 'What to find', { disabled: !!P || null }),
+            depth: sel([[0, 'Only this page'], [1, '1 link away'], [2, '2 links away'], [3, '3 links away'], [4, '4 links away'], [5, '5 links away']], c.depth, (v) => set('depth', Number(v)), 'Depth'),
             maxPages: h('input', { class: 'form-control form-control-sm', type: 'number', min: '1', max: String(MAX_PAGES), value: String(c.maxPages), 'aria-label': 'Most pages', onchange: (e) => set('maxPages', Number(e.target.value)) }),
             maxFiles: h('input', { class: 'form-control form-control-sm', type: 'number', min: '1', max: String(MAX_RESOURCES), value: String(c.maxFiles || MAX_RESOURCES), 'aria-label': 'Most files', onchange: (e) => set('maxFiles', Number(e.target.value)) }),
-            scope: sel([['host', 'This host only'], ['subdomains', 'Include subdomains']], c.scope, (v) => set('scope', v), 'Scope'),
-            delay: h('input', { class: 'form-control form-control-sm', type: 'number', min: '250', max: '10000', step: '250', value: String(c.delayMs), 'aria-label': 'Pause between requests (ms)', onchange: (e) => set('delayMs', Number(e.target.value)) }),
-            workers: sel([[1, 'One at a time'], [2, 'Two at a time'], [3, 'Three at a time'], [4, 'Four at a time']], c.workers || 2, (v) => set('workers', Number(v)), 'Requests at a time'),
+            scope: sel([['host', 'This website only'], ['subdomains', 'Also its subdomains (like files.example.com)']], c.scope, (v) => set('scope', v), 'Scope'),
+            delay: h('input', { class: 'form-control form-control-sm', type: 'number', min: '250', max: '10000', step: '250', value: String(c.delayMs), 'aria-label': 'Pause between pages (ms)', onchange: (e) => set('delayMs', Number(e.target.value)) }),
+            workers: sel([[1, 'One at a time'], [2, 'Two at a time'], [3, 'Three at a time'], [4, 'Four at a time']], c.workers || 2, (v) => set('workers', Number(v)), 'Pages at the same time'),
             include: h('textarea', { class: 'form-control form-control-sm font-monospace', rows: '2', placeholder: '/downloads/', value: c.include.join('\n'), 'aria-label': 'Only pages containing', onchange: (e) => set('include', e.target.value.split('\n')) }),
             exclude: h('textarea', { class: 'form-control form-control-sm font-monospace', rows: '2', placeholder: '*/logout*', value: c.exclude.join('\n'), 'aria-label': 'Skip pages containing', onchange: (e) => set('exclude', e.target.value.split('\n')) }),
             types: Object.keys(TYPE_NAMES).filter(t => t !== 'assets').map(t => h('input', { class: 'form-check-input', type: 'checkbox', value: t, checked: !c.types.length || c.types.includes(t), 'aria-label': TYPE_NAMES[t],
                 onchange: () => set('types', f.types.filter(x => x.checked).map(x => x.value)) })),
-            assets: h('input', { class: 'form-check-input', type: 'checkbox', role: 'switch', checked: !!c.assets, 'aria-label': 'Page assets (styles, scripts, fonts)', onchange: (e) => set('assets', e.target.checked) }),
+            assets: h('input', { class: 'form-check-input', type: 'checkbox', role: 'switch', checked: !!c.assets, 'aria-label': 'Page design files (styles, scripts, fonts)', onchange: (e) => set('assets', e.target.checked) }),
             mirror: h('input', { class: 'form-check-input', type: 'checkbox', role: 'switch', checked: !!c.mirror, 'aria-label': 'Offline copy', onchange: (e) => set('mirror', e.target.checked) }),
         };
         const lab = (text, el) => h('div', null, h('label', { class: 'form-label small', text }), el);
         const sections = [
-            h('div', { class: 'sg-form' }, h('label', { class: 'form-label small', text: 'Start address' }), f.start,
-                h('div', { class: 'sg-grid sg-grid-2 mt-2' }, lab('Template', f.template), h('div', { class: 'small text-body-secondary align-self-end', text: TEMPLATES[c.template || 'custom'][1] }))),
-            h('div', { class: 'sg-form' }, h('div', { class: 'sg-grid sg-grid-2' }, lab('Follow links', f.depth), lab('Pages', f.scope)),
-                h('div', { class: 'sg-grid sg-grid-2' }, lab('Only pages containing (one per line, * wildcards)', f.include), lab('Skip pages containing', f.exclude))),
-            h('div', { class: 'sg-form' }, h('div', { class: 'small fw-semibold mb-1', text: 'Files to collect' }),
+            h('div', { class: 'sg-form' }, h('div', { class: 'sg-grid sg-grid-2 mt-0' }, lab('Website address', f.start), lab('What to find', f.template)),
+                h('div', { class: 'small text-body-secondary mt-2', text: TEMPLATES[c.template || 'custom'][1] })),
+            h('div', { class: 'sg-form' }, h('div', { class: 'sg-grid sg-grid-2 mt-0' }, lab('How far to follow links', f.depth), lab('Pages to read', f.scope)),
+                h('div', { class: 'sg-grid sg-grid-2' }, lab('Only pages with this in the address (one per line, * stands for anything)', f.include), lab('Skip pages with this in the address', f.exclude))),
+            h('div', { class: 'sg-form' }, h('div', { class: 'small fw-semibold mb-1', text: 'Kinds of files to list' }),
                 h('div', { class: 'sg-types' }, f.types.map(x => h('label', { class: 'form-check' }, x, ' ', TYPE_NAMES[x.value]))),
-                h('label', { class: 'form-check form-switch mt-2' }, f.assets, ' Page assets: styles, scripts, fonts and icons the pages use'),
-                h('label', { class: 'form-check form-switch' }, f.mirror, ' Offline copy: keep what is needed to save the pages as a ZIP that opens without a connection')),
-            h('div', { class: 'sg-form' }, h('div', { class: 'sg-grid' }, lab('Most pages to read', f.maxPages), lab('Most files to list', f.maxFiles), lab('Pause between requests (ms)', f.delay), lab('Requests at a time', f.workers)),
-                h('div', { class: 'small text-body-secondary mt-2', text: 'robots.txt is always followed, including its Crawl-delay (up to 10 s). Pages are read without your cookies or sign-ins.' })),
+                h('label', { class: 'form-check form-switch mt-2' }, f.assets, ' Page design files: the styles, scripts, fonts and icons the pages use'),
+                h('label', { class: 'form-check form-switch' }, f.mirror, ' Prepare an offline copy: pages you can open later without internet')),
+            h('div', { class: 'sg-form' }, h('div', { class: 'sg-grid mt-0' }, lab('Most pages to read', f.maxPages), lab('Most files to list', f.maxFiles), lab('Pause between pages (ms)', f.delay), lab('Pages at the same time', f.workers)),
+                h('div', { class: 'small text-body-secondary mt-2', text: 'Marquis follows the website\'s rules for automatic visitors (robots.txt) and never uses your sign-ins or cookies.' })),
         ];
         return { f, sections };
     }
@@ -463,27 +467,31 @@ const SiteGrabber = (() => {
         const err = h('div', { class: 'shd-form-error', text: run.note });
         if (!P) return wizard(err);
         const { f, sections } = fields(P.config);
-        const actions = run.state === 'running' ? h('div', { class: 'd-flex gap-2' }, btn('Pause', () => pause('paused'), 'btn-outline-secondary', 'bi-pause-fill'), btn('Stop', () => pause('stopped'), 'btn-outline-secondary', 'bi-stop-fill'))
-            : h('div', { class: 'd-flex gap-2' }, P.queue.length ? btn('Resume', () => { const r = readConfig(f); P.config = { ...P.config, ...(r.config || {}), start: P.config.start }; crawl(); render(); }, 'btn-primary', 'bi-play-fill') : null,
-                btn('New crawl', () => { P = null; run.state = 'idle'; view.chosen.clear(); wiz.step = 0; wiz.draft = defaults(); render(); }, 'btn-outline-secondary', 'bi-plus-lg'));
+        const c = counts(), found = btn(`See ${n(c.files)} found file${c.files === 1 ? '' : 's'}`, () => app.go('site-files'), run.state === 'running' || P.queue.length ? 'btn-outline-secondary' : 'btn-primary', 'bi-collection', { id: 'sgFound', hidden: !c.files });
+        const actions = run.state === 'running' ? h('div', { class: 'd-flex flex-wrap gap-2' }, found, btn('Pause', () => pause('paused'), 'btn-outline-secondary', 'bi-pause-fill'), btn('Stop', () => pause('stopped'), 'btn-outline-secondary', 'bi-stop-fill'))
+            : h('div', { class: 'd-flex flex-wrap gap-2' }, P.queue.length ? btn('Resume', () => { const r = readConfig(f); P.config = { ...P.config, ...(r.config || {}), start: P.config.start }; crawl(); render(); }, 'btn-primary', 'bi-play-fill') : null, found,
+                btn('Scan another website', () => { P = null; run.state = 'idle'; view.chosen.clear(); wiz.step = 0; wiz.draft = defaults(); render(); }, 'btn-outline-secondary', 'bi-plus-lg'));
+        const say = { running: 'Looking for files. Keep this page open until the scan is finished.', paused: 'Paused. Choose Resume to continue.', stopped: 'Stopped. Choose Resume to continue.',
+            done: c.files ? 'Finished. Choose the files you want to download.' : 'Finished, but no files were found. Choose Scan another website and enter a page closer to the files.',
+            capped: `Stopped after ${n(P.config.maxPages)} pages, the most it may read. To go on, raise that number in Advanced settings and choose Resume.` }[run.state] || 'Opened from Saved Projects.';
         const rowsR = [...P.restricted.map(r => [h('span', { class: 'shd-cell-url', title: r.url, text: r.url }), r.why]), ...P.errors.slice(0, 50).map(e => [h('span', { class: 'shd-cell-url', title: e.url, text: e.url }), e.error])];
         return [
-            panel(`Crawl of ${P.name}`, 'Pages are read the way a visitor without an account sees them. Change settings here, then Resume.', actions, h('div', { class: 'sg-sections' }, sections), err),
-            panel('Progress', P.robots ? ({ rules: 'robots.txt found and followed.', allow: `No robots.txt (${P.robots.status}): no rules, every page is allowed.`,
-                deny: `robots.txt could not be read (${P.robots.status || 'no answer'}): the site counts as closed to crawling until it answers.` }[P.robots.policy] || '') : null, null,
-            h('div', { class: 'shd-panel-body', id: 'sgLive' }, ...progress()), view.message && h('div', { class: 'shd-panel-body small', role: 'status', text: view.message })),
-            rowsR.length ? panel('Skipped pages', 'Pages that need a sign-in are never retried with your cookies; errors are listed as the site answered.', null, table(['Address', 'Why'], rowsR, '')) : null
+            panel(`Scan of ${P.name}`, P.robots && P.robots.policy === 'deny' ? 'This website\'s rules for automatic visitors (robots.txt) could not be read, so Marquis does not scan it. Try again later.' : say, actions,
+                h('div', { class: 'shd-panel-body', id: 'sgLive' }, ...progress()), view.message && h('div', { class: 'shd-panel-body small', role: 'status', text: view.message }), err,
+                advanced(P.queue.length ? 'Change these, then choose Resume.' : 'What this scan used.', { open: wiz.more, ontoggle: (e) => { wiz.more = e.target.open; } }, h('div', { class: 'sg-sections' }, sections))),
+            rowsR.length ? panel('Pages that were skipped', 'Marquis never signs in for you.', null, table(['Page', 'Why'], rowsR, '')) : null
         ];
     }
 
-    // New crawl: five steps (start, pages, files, limits, review). "Start crawling" works from any step.
+    // A new scan: the address, what to find and the button. The rest, in steps, under Advanced settings.
     function wizard(err) {
-        const STEPS = ['Start', 'Pages', 'Files', 'Limits', 'Review'];
+        const STEPS = ['Pages', 'Files', 'Limits', 'Summary'];
         const d = wiz.draft;
         const { f, sections } = fields(d, (k, v) => { d[k] = v; });
         const startNew = async () => {
             const r = readConfig(f);
-            if (r.error) { err.textContent = r.error; wiz.step = 0; return render(); }
+            d.start = f.start.value; // Enter submits before the field's change event
+            if (r.error) { run.note = r.error; return render(); }
             P = newProject(r.config);
             view.chosen.clear(); view.message = '';
             crawl();
@@ -492,21 +500,24 @@ const SiteGrabber = (() => {
         const review = () => {
             const r = readConfig(f), c = r.config;
             if (r.error) return h('div', { class: 'shd-form-error', text: r.error });
-            return h('dl', { class: 'mdl-dl' }, ...[['Start', c.start], ['Template', TEMPLATES[c.template][0]], ['Follow links', c.depth ? `${c.depth} deep` : 'Only this page'], ['Pages', c.scope === 'subdomains' ? 'This host and its subdomains' : 'This host only'],
-                ['Only / skip', [c.include.join(', '), c.exclude.join(', ')].filter(Boolean).join(' / ') || 'No filters'], ['Files', c.types.length ? c.types.map(t => TYPE_NAMES[t]).join(', ') : 'Every type'],
-                ['Page assets', c.assets ? 'Collected' : 'No'], ['Offline copy', c.mirror ? 'Prepared (save it from Files when the crawl ends)' : 'No'],
-                ['Limits', `${c.maxPages} pages, ${n(c.maxFiles)} files, ${c.workers} at a time, ${c.delayMs} ms between requests`]].flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })]));
+            return h('dl', { class: 'mdl-dl' }, ...[['Website address', c.start], ['What to find', TEMPLATES[c.template][0]], ['Follow links', c.depth ? `Up to ${c.depth} away` : 'Only this page'], ['Pages', c.scope === 'subdomains' ? 'This website and its subdomains' : 'This website only'],
+                ['Only / skip', [c.include.join(', '), c.exclude.join(', ')].filter(Boolean).join(' / ') || 'Every page'], ['Files', c.types.length ? c.types.map(t => TYPE_NAMES[t]).join(', ') : 'Every type'],
+                ['Page design files', c.assets ? 'Yes' : 'No'], ['Offline copy', c.mirror ? 'Yes (save it from Found Files when the scan is finished)' : 'No'],
+                ['Limits', `${c.maxPages} pages, ${n(c.maxFiles)} files, ${c.workers} at the same time, ${c.delayMs} ms between pages`]].flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })]));
         };
+        const main = sections.shift();
         sections.push(h('div', { class: 'sg-form' }, review()));
         sections.forEach((s, i) => { s.hidden = i !== wiz.step; });
         const go = (k) => { wiz.step = Math.min(STEPS.length - 1, Math.max(0, k)); render(); };
-        return panel('New crawl', 'Find the files a site offers. Every step has sensible defaults: you can start at any step.', null,
-            h('ol', { class: 'sg-steps', 'aria-label': 'Steps' }, STEPS.map((s, i) => h('li', { class: i === wiz.step ? 'active' : i < wiz.step ? 'done' : null, 'aria-current': i === wiz.step ? 'step' : null },
-                h('button', { type: 'button', onclick: () => go(i) }, h('span', { class: 'sg-step-n', text: String(i + 1) }), s)))),
-            h('div', { class: 'sg-sections' }, sections), err,
-            h('div', { class: 'shd-actions sg-wizard-foot' }, btn('Back', () => go(wiz.step - 1), 'btn-outline-secondary', 'bi-arrow-left', { disabled: wiz.step === 0 || null }),
-                wiz.step < STEPS.length - 1 && btn('Next', () => go(wiz.step + 1), 'btn-outline-secondary', 'bi-arrow-right'),
-                h('span', { class: 'mdl-toolbar-gap' }), btn('Start crawling', startNew, 'btn-primary', 'bi-play-fill')));
+        f.start.addEventListener('keydown', (e) => { if (e.key === 'Enter') startNew(); });
+        return panel('Scan a website', 'Enter the page where the files are, or a page that links to them.', null, main, err,
+            h('div', { class: 'shd-actions' }, btn('Scan website', startNew, 'btn-primary', 'bi-search')),
+            advanced('How many pages to read, which pages to skip, kinds of files, speed.', { open: wiz.more, ontoggle: (e) => { wiz.more = e.target.open; } },
+                h('ol', { class: 'sg-steps', 'aria-label': 'Advanced settings' }, STEPS.map((s, i) => h('li', { class: i === wiz.step ? 'active' : i < wiz.step ? 'done' : null, 'aria-current': i === wiz.step ? 'step' : null },
+                    h('button', { type: 'button', onclick: () => go(i) }, h('span', { class: 'sg-step-n', text: String(i + 1) }), s)))),
+                h('div', { class: 'sg-sections' }, sections),
+                h('div', { class: 'shd-actions sg-wizard-foot' }, btn('Back', () => go(wiz.step - 1), 'btn-outline-secondary', 'bi-arrow-left', { disabled: wiz.step === 0 || null }),
+                    wiz.step < STEPS.length - 1 && btn('Next', () => go(wiz.step + 1), 'btn-outline-secondary', 'bi-arrow-right'))));
     }
 
     // ---------- explorer ----------
@@ -540,7 +551,7 @@ const SiteGrabber = (() => {
     function subdirFor(r) {
         let path = [];
         try { path = decodeURIComponent(new URL(r.url).pathname).split('/').filter(Boolean).slice(0, -1); } catch { /* keep flat */ }
-        const parts = view.folders === 'site' ? [r.host, ...path] : view.folders === 'type' ? [P.name, TYPE_NAMES[r.type] || 'Other files'] : [P.name];
+        const parts = view.folders === 'site' ? [r.host, ...path] : view.folders === 'type' ? [P.name, r.type === 'assets' ? 'Page assets' : TYPE_NAMES[r.type] || 'Other files'] : [P.name];
         return C.safeSubdir(['Site Grabber', ...parts].join('/'));
     }
     async function downloadChosen() {
@@ -549,7 +560,7 @@ const SiteGrabber = (() => {
         if (!list.length) { view.message = 'Choose at least one file.'; return render(); }
         view.message = `Adding ${list.length}…`; render();
         const r = await send('addMany', { reqs: list.map(x => ({ url: x.url, referrer: x.from[0] || P.config.start, subdir: subdirFor(x), size: x.size, mime: x.mime })), common: { queueId: view.queue, source: 'grabber', duplicate: 'skip', noProbe: true } });
-        view.message = r.ok ? `Added ${r.added} to the Download Manager${r.skipped.length ? `; skipped ${r.skipped.length} (already in the list or not downloadable)` : ''}.` : r.error;
+        view.message = r.ok ? `Added ${r.added} to My Downloads${r.skipped.length ? `; skipped ${r.skipped.length} (already in the list or not downloadable)` : ''}.` : r.error;
         render();
     }
     const saveText = (text, type, name) => { const a = h('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
@@ -562,22 +573,23 @@ const SiteGrabber = (() => {
     }
 
     function filesArea() {
-        if (!P || !P.resources.size) return panel('No files yet', 'Start a crawl, or open a saved project.', null, body(empty('Nothing found yet.', 'bi-collection')));
+        if (!P || !P.resources.size) return panel('No files yet', run.state === 'running' ? 'Files appear here as soon as the scan finds them.' : 'Scan a website first, or open a saved project.', btn('Scan Website', () => app.go('site-crawl'), 'btn-primary', 'bi-search'), body(empty('Nothing found yet.', 'bi-collection')));
         const all = [...P.resources.values()];
         const byType = new Map(), exts = new Set(), hosts = new Set();
         all.forEach(r => { byType.set(r.type, (byType.get(r.type) || 0) + 1); if (r.ext) exts.add(r.ext); hosts.add(r.host); });
         const list = filtered();
         const shown = list.slice(0, view.limit);
         const chosenCount = h('strong', { class: 'small', text: `${n(view.chosen.size)} chosen` });
-        const dlBtn = btn(`Download ${n(view.chosen.size)} chosen`, downloadChosen, 'btn-primary', 'bi-download');
-        const recount = () => { chosenCount.textContent = `${n(view.chosen.size)} chosen`; dlBtn.lastChild.textContent = `Download ${n(view.chosen.size)} chosen`; };
+        const dlLabel = () => (view.chosen.size ? `Download ${n(view.chosen.size)} chosen` : 'Download chosen files');
+        const dlBtn = btn(dlLabel(), downloadChosen, 'btn-primary', 'bi-download');
+        const recount = () => { chosenCount.textContent = `${n(view.chosen.size)} chosen`; dlBtn.lastChild.textContent = dlLabel(); };
         const allBox = h('input', { class: 'form-check-input', type: 'checkbox', 'aria-label': 'Choose all shown', checked: shown.length > 0 && shown.every(r => view.chosen.has(r.key)),
             onchange: (e) => { list.forEach(r => (e.target.checked ? view.chosen.add(r.key) : view.chosen.delete(r.key))); render(); } });
         const trs = shown.map(r => h('tr', null,
             h('td', { class: 'mdl-check' }, h('input', { class: 'form-check-input', type: 'checkbox', 'aria-label': `Choose ${r.filename}`, checked: view.chosen.has(r.key),
                 onchange: (e) => { e.target.checked ? view.chosen.add(r.key) : view.chosen.delete(r.key); recount(); } })),
             h('td', { class: 'mdl-name-cell' }, h('div', { class: 'mdl-name-text' }, h('span', { class: 'mdl-file', title: r.url, text: r.filename }), h('span', { class: 'mdl-sub', title: r.url, text: r.url }))),
-            h('td', null, h('span', { class: 'shd-tag', text: r.ext || TYPE_NAMES[r.type] })), h('td', { class: 'mdl-size', text: r.size != null ? C.fmtBytes(r.size) : (r.status === 0 || r.status >= 400 ? 'unavailable' : '') }),
+            h('td', null, h('span', { class: 'shd-tag', text: r.ext || TYPE_NAMES[r.type] })), h('td', { class: 'mdl-size', text: r.size != null ? C.fmtBytes(r.size) : (r.status === 0 || r.status >= 400 ? 'Not available' : '') }),
             h('td', null, h('span', { class: 'mdl-sub', title: r.from.join('\n'), text: r.seen > 1 ? `${r.seen} places` : 'one page' }))));
         const filter = (k) => (v) => { view[k] = v; view.limit = 300; render(); };
         const htmlPages = [...P.pages.values()].filter(p => p.html).length;
@@ -587,31 +599,32 @@ const SiteGrabber = (() => {
                     h('button', { type: 'button', class: `btn btn-outline-secondary${view.type === t ? ' active' : ''}`, 'aria-pressed': String(view.type === t), onclick: () => filter('type')(t) }, label, h('span', { class: 'mdl-count', text: n(c) }))))),
             h('section', { class: 'card bg-body-tertiary border shd-panel' },
                 h('div', { class: 'mdl-filters' },
-                    ctl(sel([['', 'Any extension'], ...[...exts].sort().map(e => [e, `.${e}`])], view.ext, filter('ext'), 'Extension'), '9rem'),
-                    ctl(sel([['', 'Any host'], ...[...hosts].sort().map(x => [x, x])], view.host, filter('host'), 'Host'), '12rem'),
-                    h('input', { class: 'form-control form-control-sm mdl-search', type: 'search', placeholder: 'Address or name contains (* ok)', 'aria-label': 'Address pattern', value: view.pattern, onchange: (e) => filter('pattern')(e.target.value.trim()) }),
-                    h('input', { class: 'form-control form-control-sm sg-kb', type: 'number', min: '0', placeholder: 'Min KB', 'aria-label': 'Smallest size in KB', value: view.minKB, onchange: (e) => filter('minKB')(e.target.value) }),
-                    h('input', { class: 'form-control form-control-sm sg-kb', type: 'number', min: '0', placeholder: 'Max KB', 'aria-label': 'Largest size in KB', value: view.maxKB, onchange: (e) => filter('maxKB')(e.target.value) })),
-                (view.minKB || view.maxKB) && !all.some(r => r.size != null) ? h('div', { class: 'shd-note' }, h('span', { text: 'Sizes are unknown until checked: use Check sizes, then filter by size.' })) : null,
-                h('div', { class: 'shd-actions' }, chosenCount, h('span', { class: 'small text-body-secondary', text: `${n(list.length)} shown of ${n(all.length)}` }),
-                    view.checking ? btn('Stop checking', () => { view.checking = false; }, 'btn-outline-secondary', 'bi-stop-fill')
-                        : btn('Check sizes', () => checkSizes(list), 'btn-outline-secondary', 'bi-rulers', { title: 'Asks the server for each shown file\'s size and type (no download)' }),
-                    btn('Export CSV', () => exportList('csv', list), 'btn-outline-secondary', 'bi-filetype-csv'), btn('Export JSON', () => exportList('json', list), 'btn-outline-secondary', 'bi-filetype-json')),
-                trs.length ? h('div', { class: 'shd-table-wrap' }, h('table', { class: 'table shd-table mdl-table' },
+                    h('input', { class: 'form-control form-control-sm mdl-search', type: 'search', placeholder: 'Search by name', title: 'Part of the name or address (* stands for anything)', 'aria-label': 'Address pattern', value: view.pattern, onchange: (e) => filter('pattern')(e.target.value.trim()) }),
+                    h('span', { class: 'small text-body-secondary', text: `${n(list.length)} shown of ${n(all.length)}` }), h('span', { class: 'mdl-toolbar-gap' }), chosenCount, dlBtn),
+                view.message && h('div', { class: 'shd-note' }, h('span', { role: 'status', text: view.message })),
+                advanced('Filter by size or website, choose folders, save the list.', { open: wiz.filters, ontoggle: (e) => { wiz.filters = e.target.open; } },
+                    h('div', { class: 'mdl-filters' },
+                        ctl(sel([['', 'Any file ending'], ...[...exts].sort().map(e => [e, `.${e}`])], view.ext, filter('ext'), 'Extension'), '9rem'),
+                        ctl(sel([['', 'Any website'], ...[...hosts].sort().map(x => [x, x])], view.host, filter('host'), 'Host'), '12rem'),
+                        h('input', { class: 'form-control form-control-sm sg-kb', type: 'number', min: '0', placeholder: 'Min KB', 'aria-label': 'Smallest size in KB', value: view.minKB, onchange: (e) => filter('minKB')(e.target.value) }),
+                        h('input', { class: 'form-control form-control-sm sg-kb', type: 'number', min: '0', placeholder: 'Max KB', 'aria-label': 'Largest size in KB', value: view.maxKB, onchange: (e) => filter('maxKB')(e.target.value) }),
+                        view.checking ? btn('Stop checking', () => { view.checking = false; }, 'btn-outline-secondary', 'bi-stop-fill')
+                            : btn('Check sizes', () => checkSizes(list), 'btn-outline-secondary', 'bi-rulers', { title: 'Asks the website how large each shown file is. Nothing is downloaded.' })),
+                    (view.minKB || view.maxKB) && !all.some(r => r.size != null) ? h('div', { class: 'shd-note' }, h('span', { text: 'File sizes are not known yet. Choose Check sizes first.' })) : null,
+                    h('div', { class: 'shd-actions' },
+                        ctl(sel([['site', 'Folders like the website'], ['type', 'One folder per kind of file'], ['flat', 'One folder']], view.folders, (v) => { view.folders = v; }, 'Folders'), '14rem'),
+                        ctl(sel(app.queues().map(q => [q.id, `${q.name} queue`]), view.queue, (v) => { view.queue = v; }, 'Queue'), '11rem'),
+                        btn('Save list as spreadsheet (CSV)', () => exportList('csv', list), 'btn-outline-secondary', 'bi-filetype-csv'), btn('Save list as JSON', () => exportList('json', list), 'btn-outline-secondary', 'bi-filetype-json'))),
+                trs.length ? h('div', { class: 'shd-table-wrap' }, h('table', { class: 'table shd-table mdl-table sg-files' },
                     h('thead', null, h('tr', null, h('th', { scope: 'col', class: 'mdl-check' }, allBox), ...['File', 'Type', 'Size', 'Found on'].map(t => h('th', { scope: 'col', text: t })))),
-                    h('tbody', null, trs))) : body(empty('No file matches these filters.')),
-                list.length > shown.length && h('div', { class: 'shd-actions' }, btn('Show more', () => { view.limit += 300; render(); })),
-                h('div', { class: 'shd-actions' },
-                    ctl(sel([['site', 'Folders like the site'], ['type', 'One folder per type'], ['flat', 'One folder']], view.folders, (v) => { view.folders = v; }, 'Folders'), '12rem'),
-                    ctl(sel(app.queues().map(q => [q.id, `${q.name} queue`]), view.queue, (v) => { view.queue = v; }, 'Queue'), '11rem'),
-                    dlBtn,
-                    view.message && h('span', { class: 'small', role: 'status', text: view.message }))),
-            panel('Offline copy', `Saves the ${n(htmlPages)} page${htmlPages === 1 ? '' : 's'} read, with their links rewritten to the copies, as one ZIP. Open index.html in it. Pages are fetched again without your cookies.`,
+                    h('tbody', null, trs))) : body(empty('No file matches. Choose All, or clear the search and filters.')),
+                list.length > shown.length && h('div', { class: 'shd-actions' }, btn('Show more', () => { view.limit += 300; render(); }))),
+            panel('Offline copy', `Save the ${n(htmlPages)} page${htmlPages === 1 ? '' : 's'} Marquis read as one ZIP file. Open index.html in it to read them without internet.`,
                 view.mirrorBusy ? h('span', { class: 'small', id: 'sgMirrorMsg', role: 'status', text: view.message }) : btn('Save offline copy (ZIP)', buildMirror, P.config.mirror ? 'btn-primary' : 'btn-outline-secondary', 'bi-file-zip', { disabled: !htmlPages || run.state === 'running' || null }),
                 h('div', { class: 'shd-panel-body' },
                     h('label', { class: 'form-check mb-1' }, h('input', { class: 'form-check-input', type: 'checkbox', checked: view.mirrorLinked, onchange: (e) => { view.mirrorLinked = e.target.checked; } }),
-                        ' Also include linked files whose size was checked (up to 50 MB each)'),
-                    h('div', { class: 'small text-body-secondary', text: P.config.assets ? 'Styles, scripts, fonts and images the pages use are included.' : 'Page assets were not collected in this crawl: the copy has images but no styles or scripts. Turn on "Page assets" and crawl again for a complete copy.' })))
+                        ' Also include the files the pages link to (choose Check sizes first; up to 50 MB each)'),
+                    h('div', { class: 'small text-body-secondary', text: P.config.assets ? 'Pictures and page design are included.' : 'This copy will have pictures but plain text pages. For the full design, scan again and choose "Whole pages to read offline".' })))
         ];
     }
 
@@ -626,15 +639,15 @@ const SiteGrabber = (() => {
                 sc.mode !== 'off' && h('label', { class: 'form-check small mb-0' }, h('input', { class: 'form-check-input', type: 'checkbox', checked: !!sc.autoDownload, 'aria-label': `Download new files of ${p.name}`,
                     onchange: (e) => saveSchedule(p, { ...sc, autoDownload: e.target.checked }) }), ' download new files'));
         };
-        return [panel('Saved projects', 'A project keeps its settings, the pages read, the pages still waiting and the files found. Saved on this device. A scheduled project opens the Download Manager at its time (the browser must be running) and crawls again; new files can be added to the Download Manager.',
+        return [panel('Saved projects', 'Open a project to see its files or continue the scan. A project can also scan again by itself while your browser is open.',
             P ? btn('Save this project', async () => { await saveProject(); render(); }, 'btn-primary', 'bi-save') : null,
             table(['Project', 'Pages', 'Files', 'Saved', 'Run again', ''], list.map(p => [h('div', { class: 'mdl-name-text' }, h('span', { class: 'mdl-file', text: p.name }), h('span', { class: 'mdl-sub', text: p.config.start })),
                 n((p.pages || []).length), n((p.resources || []).length), when(p.updatedAt), scheduleCell(p),
                 h('div', { class: 'mdl-actions' }, btn('Open', () => { if (run.state === 'running') pause('paused'); P = revive(p); run.state = 'idle'; view.chosen.clear(); app.go('site-files'); }, 'btn-outline-secondary', 'bi-folder2-open'),
                     iconBtn(`Duplicate ${p.name}`, 'bi-copy', async () => { const copy = { ...newProject(p.config), name: `${p.name} (copy)` }; await DownloadStore.put('projects', serialize(copy)); render(); }),
-                    iconBtn(`Export ${p.name}`, 'bi-box-arrow-down', () => saveText(JSON.stringify({ marquisSiteGrabber: 1, ...p, schedule: undefined }, null, 1), 'application/json', `site-grabber-project-${SAFE(p.name)}.json`)),
-                    twoStep('Delete', async () => { await saveSchedule(p, null); await DownloadStore.del('projects', p.id); if (P && P.id === p.id) P = null; render(); }))]), 'No saved projects.')),
-        panel('Import a project', 'A project file exported here (settings and results). Imported projects are not scheduled.', null,
+                    iconBtn(`Save ${p.name} as a file`, 'bi-box-arrow-down', () => saveText(JSON.stringify({ marquisSiteGrabber: 1, ...p, schedule: undefined }, null, 1), 'application/json', `site-grabber-project-${SAFE(p.name)}.json`)),
+                    twoStep('Delete', async () => { await saveSchedule(p, null); await DownloadStore.del('projects', p.id); if (P && P.id === p.id) P = null; render(); }))]), 'No saved projects yet. Every scan is saved here by itself.')),
+        panel('Open a project file', 'A project someone saved from Marquis as a file.', null,
             h('div', { class: 'shd-panel-body' }, h('input', { type: 'file', accept: '.json,application/json', class: 'form-control form-control-sm', 'aria-label': 'Project file', onchange: async (e) => {
                 const file = e.target.files[0];
                 if (!file || file.size > 50 * 1024 * 1024) return;
@@ -647,7 +660,7 @@ const SiteGrabber = (() => {
 
     // A new crawl of this address ("Grab files from this site"). Returns why not, or ''.
     function begin(url) {
-        if (run.state === 'running') return 'A crawl is running: stop or pause it before starting another.';
+        if (run.state === 'running') return 'A scan is running. Pause or stop it before starting another.';
         saveProject();
         P = null; run.state = 'idle'; view.chosen.clear(); view.message = '';
         wiz.step = 0; wiz.draft = { ...defaults(), start: C.checkUrl(url).url || '' };

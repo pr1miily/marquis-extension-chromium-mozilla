@@ -71,11 +71,24 @@ try {
             const f = path.join(out, `sg_${theme}.png`);
             await p.screenshot({ path: f });
             (shots.grabber ||= []).push([theme, f]);
+            await p.evaluate(() => { document.querySelector('#dmMain details').open = true; }); await sleep(200);
             await p.evaluate(() => { for (let i = 0; i < 2; i++) [...document.querySelectorAll('#dmMain button')].find(b => b.textContent.trim() === 'Next').click(); });
             await sleep(500);
             const w = path.join(out, `sg_wizard_${theme}.png`);
             await p.screenshot({ path: w });
             (shots.grabber_wizard ||= []).push([theme, w]);
+            await p.evaluate(() => { document.querySelector('#dmMain details').open = false; document.querySelector('[aria-label="Website address"]').value = 'https://site.test:8766/site.html'; [...document.querySelectorAll('#dmMain button')].find(b => b.textContent.trim() === 'Scan website').click(); });
+            await sleep(4500);
+            const s = path.join(out, `sg_done_${theme}.png`), l = path.join(out, `sg_files_${theme}.png`);
+            await p.screenshot({ path: s }); (shots.grabber_done ||= []).push([theme, s]);
+            await p.evaluate(() => document.getElementById('sgFound').click()); await sleep(800);
+            await p.screenshot({ path: l }); (shots.grabber_files ||= []).push([theme, l]);
+        }
+        await p.goto(`${t.base}/download_manager.html#settings`, { waitUntil: 'load' }).catch(() => {}); await sleep(900);
+        if (await p.evaluate(() => { const d = document.getElementById('opt-advanced'); if (d) { d.open = true; d.scrollIntoView(); } return !!d; })) {
+            await sleep(500);
+            const a = path.join(out, `dm_settings_advanced_${theme}.png`);
+            await p.screenshot({ path: a }); (shots.settings_advanced ||= []).push([theme, a]);
         }
         const pop = await t.browser.newPage();
         await pop.setViewport({ width: 600, height: 600 });

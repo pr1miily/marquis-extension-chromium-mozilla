@@ -60,11 +60,11 @@ const DownloadService = (() => {
     // commit: state changes go to IndexedDB at once; progress (touch) at most every 2 s.
     // Every change of state is written to the job's own history (shown in its properties), at most 30 entries.
     const lastStatus = new Map();
-    const STATE_WORDS = { queued: 'Queued', scheduled: 'Scheduled', active: 'Started', paused: 'Paused', completed: 'Completed', failed: 'Failed', canceled: 'Cancelled' };
+    const STATE_WORDS = { queued: 'Waiting', scheduled: 'Scheduled', active: 'Started', paused: 'Paused', completed: 'Completed', failed: 'Failed', canceled: 'Cancelled' };
     function log(job, what) { job.history = [...(job.history || []), { t: Date.now(), what: String(what).slice(0, 200) }].slice(-30); }
     async function commit(job) {
         if (lastStatus.get(job.id) !== job.status) {
-            log(job, `${STATE_WORDS[job.status] || job.status}${job.status === 'failed' && job.error ? `: ${job.error.message}` : ''}${job.status === 'active' ? ` (${job.backend === 'native' ? 'native engine' : 'browser'})` : ''}${job.pausedBy === 'quota' && job.status === 'paused' ? ' by the download quota' : ''}`);
+            log(job, `${STATE_WORDS[job.status] || job.status}${job.status === 'failed' && job.error ? `: ${job.error.message}` : ''}${job.status === 'active' ? ` (${job.backend === 'native' ? 'download engine' : 'browser'})` : ''}${job.pausedBy === 'quota' && job.status === 'paused' ? ' by your download limit' : ''}`);
             lastStatus.set(job.id, job.status);
         }
         S.jobs.set(job.id, job); dirty.add(job.id); schedulePush(); await DownloadStore.put('jobs', job);
@@ -121,7 +121,7 @@ const DownloadService = (() => {
         if (job.backend === 'native' && typeof NativeBridge !== 'undefined' && S.settings.native.enabled && !NativeBridge.ready()) await NativeBridge.connect();
         if (job.backend === 'native' && !(typeof NativeBridge !== 'undefined' && NativeBridge.ready())) job.backend = 'browser';
         if (job.backend === 'native' && Number(req.startAt) > Date.now()) job.scheduledAt = Number(req.startAt); // native scheduler: runs with the browser closed
-        if (job.backend === 'browser' && !dl()) return { ok: false, needsPermission: true, error: 'Marquis needs permission to manage downloads. Open the Download Manager and choose Allow.' };
+        if (job.backend === 'browser' && !dl()) return { ok: false, needsPermission: true, error: 'Marquis needs permission to manage downloads. Open My Downloads and choose Allow downloads.' };
         if (!S.queues.some(q => q.id === job.queueId)) job.queueId = 'main';
         const dup = [...S.jobs.values()].find(j => j.dedupeKey === job.dedupeKey && (live(j) || j.status === 'completed'));
         const policy = req.duplicate || S.settings.duplicate;
@@ -278,7 +278,7 @@ const DownloadService = (() => {
         SERVER_CONTENT_LENGTH_MISMATCH: 'The file arrived incomplete', SERVER_NO_RANGE: 'The server cannot continue a partial download', SERVER_CROSS_ORIGIN_REDIRECT: 'The server redirected to another site',
         FILE_ACCESS_DENIED: 'The download folder is not writable', FILE_NO_SPACE: 'The disk is full', FILE_NAME_TOO_LONG: 'The file name is too long', FILE_TOO_LARGE: 'The file is too large for the disk',
         FILE_VIRUS_INFECTED: 'Blocked by the antivirus', FILE_BLOCKED: 'Blocked by the browser', FILE_SECURITY_CHECK_FAILED: 'The security check failed', FILE_TRANSIENT_ERROR: 'A temporary disk error',
-        FILE_HASH_MISMATCH: 'The file did not match its expected hash', FILE_SAME_AS_SOURCE: 'The file would overwrite its source', FILE_FAILED: 'Saving the file failed',
+        FILE_HASH_MISMATCH: 'The file is not the one that was expected (its check code differs)', FILE_SAME_AS_SOURCE: 'The file would overwrite its source', FILE_FAILED: 'Saving the file failed',
         CRASH: 'The browser closed during the download', USER_SHUTDOWN: 'The browser closed during the download', USER_CANCELED: 'Cancelled'
     };
 
@@ -454,7 +454,7 @@ const DownloadService = (() => {
         if (taken) {
             await dl()?.cancel(id).catch(() => {});
             await dl()?.erase({ id }).catch(() => {});
-            log(job, 'Taken over by the native engine');
+            log(job, 'Taken over by the download engine');
             return commit(job);
         }
         await NativeBridge.control(job, 'remove');
@@ -497,7 +497,7 @@ const DownloadService = (() => {
                 return { ok: true };
             }
             if (cmd === 'resume' || cmd === 'retry') {
-                if (quotaNow() && job.pausedBy === 'quota') return { ok: false, error: 'The download quota is used up: this download continues by itself when it allows more.' };
+                if (quotaNow() && job.pausedBy === 'quota') return { ok: false, error: 'You reached your download limit. This download continues by itself when the limit allows it.' };
                 if (job.status === 'paused' && job.browserId == null) { job.status = 'queued'; await commit(job); pump(); return { ok: true }; }
                 const [item] = job.browserId != null && d ? await d.search({ id: job.browserId }) : [];
                 // Resume continues the partial file; Retry always starts over (a server without Range support
@@ -508,7 +508,7 @@ const DownloadService = (() => {
                     await commit(job); ensurePoll();
                     return { ok: true, resumed: true };
                 }
-                if (cmd === 'resume' && job.status === 'paused' && item && item.state === 'in_progress') return { ok: false, error: 'The browser cannot continue this download. Use Retry to start it again.' };
+                if (cmd === 'resume' && job.status === 'paused' && item && item.state === 'in_progress') return { ok: false, error: 'The browser cannot continue this download. Use Try again to start over.' };
                 if (!live(job) || job.status === 'paused' || job.status === 'failed') {
                     // Drop the old attempt first: Firefox keeps a placeholder and a .part file for a failed download
                     // until it is cancelled, and the new attempt would otherwise be saved as "name(1).ext".
@@ -574,8 +574,8 @@ const DownloadService = (() => {
         // already has data starts over (the page asks first and sends reset: true).
         const transfer = ['url', 'filename', 'subdir', 'referrer'].filter(k => patch[k] !== undefined);
         if (transfer.length) {
-            if (job.status === 'active') return { ok: false, error: 'Pause or stop the download before changing its address, name or folder' };
-            if (job.status === 'completed') return { ok: false, error: 'A finished download keeps its address, name and folder' };
+            if (job.status === 'active') return { ok: false, error: 'Pause or stop the download before changing its link, name or folder' };
+            if (job.status === 'completed') return { ok: false, error: 'A finished download keeps its link, name and folder' };
             if ((job.received > 0 || job.browserId != null) && !patch.reset) return { ok: false, confirm: true, error: 'This download has data already: changing it starts it over.' };
             if (patch.url !== undefined) {
                 const u = C.checkUrl(patch.url);
@@ -674,7 +674,7 @@ const DownloadService = (() => {
         await load();
         const existing = S.queues.find(x => x.id === q.id);
         const name = String(q.name || existing?.name || '').trim().slice(0, 40);
-        if (!name) return { ok: false, error: 'Give the queue a name' };
+        if (!name) return { ok: false, error: 'Give the download queue a name' };
         const next = { ...(existing || { id: `q_${Date.now().toString(36)}`, kind: 'custom', running: true, order: 5 + S.queues.length }), name, concurrency: clampInt(q.concurrency ?? existing?.concurrency, 1, 10, 2) };
         if (q.schedule || next.kind === 'scheduled' || existing?.schedule) {
             const sc = { ...(existing?.schedule || {}), ...(q.schedule || {}) };
@@ -829,11 +829,11 @@ const DownloadService = (() => {
     const MENUS = [
         { id: 'mqdl-link', title: 'Download link with Marquis', contexts: ['link'], targetUrlPatterns: HTTP },
         { id: 'mqdl-image', title: 'Download image with Marquis', contexts: ['image'], targetUrlPatterns: HTTP },
-        { id: 'mqdl-media', title: 'Download media file with Marquis', contexts: ['video', 'audio'], targetUrlPatterns: HTTP },
-        { id: 'mqdl-selection', title: 'Download links in the selection with Marquis', contexts: ['selection'] },
-        { id: 'mqdl-inspect', title: 'Inspect media on this page with Marquis', contexts: ['page', 'frame', 'video', 'audio', 'action'] }, // any player, whatever its source
+        { id: 'mqdl-media', title: 'Download this video or audio with Marquis', contexts: ['video', 'audio'], targetUrlPatterns: HTTP },
+        { id: 'mqdl-selection', title: 'Download selected links with Marquis', contexts: ['selection'] },
+        { id: 'mqdl-inspect', title: 'Find videos and audio on this page with Marquis', contexts: ['page', 'frame', 'video', 'audio', 'action'] }, // any player, whatever its source
         { id: 'mqdl-page', title: 'Choose links on this page to download…', contexts: ['page'] },
-        { id: 'mqdl-grab', title: 'Grab files from this site with Marquis…', contexts: ['page'] }
+        { id: 'mqdl-grab', title: 'Find files on this website with Marquis…', contexts: ['page'] }
     ];
     let menuChain = Promise.resolve();
     function syncMenus() {
@@ -959,7 +959,7 @@ const DownloadService = (() => {
                 if (d.protected) return { ok: true, blocked: 'This stream is protected (DRM). Marquis does not download protected media.' };
                 if (d.live) return { ok: true, blocked: 'This is a live stream. Only finished recordings can be downloaded.' };
                 if (d.periods > 1) return { ok: true, blocked: 'This stream is made of several parts (often with advertisements between them) that do not join into one file.' };
-                if (!d.video.length) return { ok: true, blocked: 'No video in this manifest could be read in full.' };
+                if (!d.video.length) return { ok: true, blocked: 'No video in this stream could be read in full.' };
                 return { ok: true, kind: 'dash', manifest: u.url, duration: d.duration, containers: ['mp4'],
                     video: d.video.sort((a, b) => b.bandwidth - a.bandwidth).map(r => ({ value: r.id, label: [r.height ? `${r.width}x${r.height}` : '', kb(r.bandwidth), r.codecs].filter(Boolean).join(' · '), parts: r.urls.length })),
                     audio: d.audio.sort((a, b) => b.bandwidth - a.bandwidth).map(r => ({ value: r.id, label: [r.lang, kb(r.bandwidth), r.codecs].filter(Boolean).join(' · ') || r.id })) };
@@ -967,7 +967,7 @@ const DownloadService = (() => {
             const p = C.parseHls(await get(u.url), u.url);
             if (p.error) return { ok: false, error: p.error };
             let fmp4 = false;
-            const check = async (x) => { const m = x === u.url ? p : C.parseHls(await get(x), x); fmp4 = !!m.map; return m.error ? `The stream could not be read (${m.error}).` : m.encrypted ? 'This stream is encrypted. Marquis does not download it.' : !m.endlist ? 'This is a live stream. Only finished recordings can be downloaded.' : m.type !== 'media' ? 'Not a media playlist.' : m.maps > 1 ? 'This stream changes its format on the way: its parts do not join into one file.' : ''; };
+            const check = async (x) => { const m = x === u.url ? p : C.parseHls(await get(x), x); fmp4 = !!m.map; return m.error ? `The stream could not be read (${m.error}).` : m.encrypted ? 'This stream is encrypted. Marquis does not download it.' : !m.endlist ? 'This is a live stream. Only finished recordings can be downloaded.' : m.type !== 'media' ? 'This is not a video stream.' : m.maps > 1 ? 'This stream changes its format on the way: its parts do not join into one file.' : ''; };
             // fMP4 parts join into an MP4; MPEG-TS parts stay .ts unless FFmpeg copies them into an MP4.
             const containers = () => (fmp4 ? ['mp4'] : (typeof NativeBridge !== 'undefined' && (NativeBridge.state().capabilities || {}).ffmpeg) ? ['mp4', 'ts'] : ['ts']);
             if (p.type === 'media') {
@@ -983,10 +983,10 @@ const DownloadService = (() => {
     }
     async function addStream(req) {
         await load();
-        if (!(typeof NativeBridge !== 'undefined' && (NativeBridge.ready() || (S.settings.native.enabled && (await NativeBridge.connect()).status === 'connected')))) return { ok: false, error: 'Stream downloads need the Marquis Download Engine (Settings > Native engine).' };
+        if (!(typeof NativeBridge !== 'undefined' && (NativeBridge.ready() || (S.settings.native.enabled && (await NativeBridge.connect()).status === 'connected')))) return { ok: false, error: 'Streaming videos need the Marquis Download Engine (Settings > Advanced settings).' };
         const stream = { kind: req.kind === 'dash' ? 'dash' : 'hls', manifest: String(req.manifest || ''), video: String(req.video || ''), audio: String(req.audio || ''), container: req.container === 'ts' ? 'ts' : 'mp4' };
         // HLS names playlists by address; DASH names representations by id inside the manifest.
-        for (const u of (stream.kind === 'hls' ? [stream.manifest, stream.video, stream.audio].filter(Boolean) : [stream.manifest])) if (C.checkUrl(u).error) return { ok: false, error: 'The stream address cannot be used' };
+        for (const u of (stream.kind === 'hls' ? [stream.manifest, stream.video, stream.audio].filter(Boolean) : [stream.manifest])) if (C.checkUrl(u).error) return { ok: false, error: 'The link to this stream cannot be used' };
         let tracks;
         try { tracks = await streamTracks(stream); } catch (e) { return { ok: false, error: e.message }; } // checked now, rebuilt when it starts
         // MPEG-TS parts joined without FFmpeg are a .ts file: never name them .mp4.
@@ -1055,7 +1055,7 @@ const DownloadService = (() => {
         await load();
         const tab = await chrome.tabs.get(tabId).catch(() => null);
         if (!tab || !/^https?:/i.test(tab.url || '')) return { ok: false, error: 'Choose a tab that shows a web page.' };
-        if (C.hostMatches(C.hostOf(tab.url), S.settings.floatingExclude)) return { ok: false, error: 'Media and file offers are off for this site (Settings > Capture from web pages).' };
+        if (C.hostMatches(C.hostOf(tab.url), S.settings.floatingExclude)) return { ok: false, error: 'You turned Marquis off for this website (Settings > On web pages).' };
         const frames = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: readPlayers, args: [MEDIA_EXT.source] }).catch(e => ({ error: e.message }));
         if (frames.error) return { ok: false, error: `This page cannot be read (${frames.error}).` };
         const states = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world: 'MAIN', func: readPageState }).catch(() => []);
@@ -1076,17 +1076,17 @@ const DownloadService = (() => {
             own.sources.forEach(({ url, via }) => { if ((MEDIA_EXT.test(new URL(url).pathname) || playlistKind(url)) && !viaPlayer.has(url)) { viaPlayer.set(url, via); if (!f.loaded.includes(url)) f.loaded.push(url); } });
             for (const m of f.media) {
                 const direct = [m.src, ...m.sources].find(u => /^https?:/i.test(u));
-                if (m.drm) push({ ...base(m), type: 'protected', label: 'Protected by DRM: cannot be downloaded' });
-                else if (m.camera) push({ ...base(m), type: 'unsupported', label: 'Camera, call or screen share: not a file' });
+                if (m.drm) push({ ...base(m), type: 'protected', label: 'Protected against copying (DRM): cannot be downloaded' });
+                else if (m.camera) push({ ...base(m), type: 'unsupported', label: 'A camera, call or screen share, not a file' });
                 else if (direct && C.isYouTube(direct)) push({ ...base(m), type: 'youtube', label: `YouTube video. Download unavailable: ${NO_YOUTUBE}` });
-                else if (direct && playlistKind(direct)) push({ ...base(m), ...((await playlist(direct, f.title)) || { type: 'file', url: direct, label: 'Downloadable file' }) });
-                else if (direct) push({ ...base(m), type: 'file', url: direct, label: 'Downloadable file' });
-                else if (/^blob:/i.test(m.src) || m.object) push({ ...base(m), type: 'stream', label: `Streamed in pieces (Media Source): not a single file${f.loaded.some(playlistKind) ? '. Its playlist is listed here too: choose a quality there' : ''}` });
-                else if (m.state === 'error') push({ ...base(m), type: 'unsupported', label: 'No source the browser can play' });
+                else if (direct && playlistKind(direct)) push({ ...base(m), ...((await playlist(direct, f.title)) || { type: 'file', url: direct, label: 'This file can be downloaded' }) });
+                else if (direct) push({ ...base(m), type: 'file', url: direct, label: 'This file can be downloaded' });
+                else if (/^blob:/i.test(m.src) || m.object) push({ ...base(m), type: 'stream', label: `Streamed in small pieces, so there is no single file to download${f.loaded.some(playlistKind) ? '. The stream is also in this list: choose a quality there' : ''}` });
+                else if (m.state === 'error') push({ ...base(m), type: 'unsupported', label: 'Your browser cannot play this one' });
             }
             for (const url of f.loaded.filter(u => !C.isYouTube(u))) {
                 const ext = C.extOf(new URL(url).pathname);
-                push(playlistKind(url) ? await playlist(url, f.title) : { type: 'file', kind: /^(mp3|m4a|aac|ogg|oga|opus|flac|wav)$/.test(ext) ? 'audio' : 'video', url, title: f.title, label: 'Downloadable file (loaded by the page)' });
+                push(playlistKind(url) ? await playlist(url, f.title) : { type: 'file', kind: /^(mp3|m4a|aac|ogg|oga|opus|flac|wav)$/.test(ext) ? 'audio' : 'video', url, title: f.title, label: 'This file can be downloaded (the page loaded it)' });
             }
         }
         items.sort((a, b) => Number(!!b.picked) - Number(!!a.picked)); // the chosen player first
@@ -1097,21 +1097,21 @@ const DownloadService = (() => {
         }
         items.forEach(it => {
             if (it.url && viaPlayer.has(it.url)) it.player = viaPlayer.get(it.url);
-            if (it.type === 'file' && !it.confirmed) it.label = 'Direct file: the server did not confirm it, so it may need your sign-in';
+            if (it.type === 'file' && !it.confirmed) it.label = 'The website did not confirm this file. You may need to sign in there first';
         });
         return { ok: true, page: { url: page.url, title: page.title, site: C.hostOf(page.url) }, items };
     }
-    const playlist = (url, title) => (playlistKind(url) === 'mpd' ? { type: 'dash', kind: 'video', url, title, label: 'Stream (DASH): choose a quality to check whether it can be downloaded' } : hlsInfo(url, title));
+    const playlist = (url, title) => (playlistKind(url) === 'mpd' ? { type: 'dash', kind: 'video', url, title, label: 'Streaming video: choose a quality to see if it can be downloaded' } : hlsInfo(url, title));
     async function hlsInfo(url, title) {
         const base = { type: 'hls', kind: 'video', url, title };
         try {
             const res = await fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(6000) });
             const text = (await res.text()).slice(0, 200000);
-            if (!res.ok || !text.startsWith('#EXTM3U')) return C.extOf(new URL(url).pathname) === 'm3u8' ? { ...base, label: 'Stream (HLS) that could not be read' } : null; // only its query looked like a playlist
-            if (/#EXT-X-(SESSION-)?KEY:[^\n]*METHOD=(?!NONE)/i.test(text)) return { ...base, type: 'protected', label: 'Encrypted stream: cannot be downloaded' };
+            if (!res.ok || !text.startsWith('#EXTM3U')) return C.extOf(new URL(url).pathname) === 'm3u8' ? { ...base, label: 'Streaming video that could not be read' } : null; // only its query looked like a playlist
+            if (/#EXT-X-(SESSION-)?KEY:[^\n]*METHOD=(?!NONE)/i.test(text)) return { ...base, type: 'protected', label: 'Protected stream (encrypted): cannot be downloaded' };
             const variants = [...text.matchAll(/#EXT-X-STREAM-INF:([^\n]*)/g)].map(m => (/RESOLUTION=(\d+x\d+)/i.exec(m[1]) || [])[1]).filter(Boolean);
-            return { ...base, variants, label: `Stream (HLS${variants.length ? `, ${variants.length} qualities` : ''}): choose a quality to check whether it can be downloaded` };
-        } catch { return { ...base, label: 'Stream (HLS) that could not be read' }; }
+            return { ...base, variants, label: `Streaming video${variants.length ? ` in ${variants.length} qualities` : ''}: choose a quality to see if it can be downloaded` };
+        } catch { return { ...base, label: 'Streaming video that could not be read' }; }
     }
 
     // ---------- capture: the page script (video control, file links, modifier clicks) ----------
@@ -1168,7 +1168,7 @@ const DownloadService = (() => {
             case 'streamInfo': return streamInfo(req.url, req.kind);
             case 'open': await openPage(`download_manager.html#${String(req.hash || 'downloads').replace(/[^\w%.~=!'()*-]/g, '')}`); return { ok: true };
             case 'grabberSchedule': return grabberSchedule(req.id);
-            case 'engineSettings': return typeof NativeBridge !== 'undefined' && NativeBridge.ready() ? NativeBridge.pushSettings(S.settings, req.secret || {}).then(() => ({ ok: true }), e => ({ ok: false, error: e.message })) : { ok: false, error: 'The native engine is not connected' };
+            case 'engineSettings': return typeof NativeBridge !== 'undefined' && NativeBridge.ready() ? NativeBridge.pushSettings(S.settings, req.secret || {}).then(() => ({ ok: true }), e => ({ ok: false, error: e.message })) : { ok: false, error: 'The download engine is not connected' };
             case 'setSettings': return setSettings(req.patch);
             case 'saveQueue': return saveQueue(req.queue);
             case 'deleteQueue': return deleteQueue(req.id);
@@ -1181,7 +1181,7 @@ const DownloadService = (() => {
             case 'menu': return (await onMenu({ ...req.info, menuItemId: String(req.info && req.info.menuItemId || '') }, await chrome.tabs.get(Number(req.tabId)))) || { ok: true };
             case 'mediaScan': return mediaScan(Number(req.tabId));
             case 'pageLinks': { const tab = await chrome.tabs.get(Number(req.tabId)); return { ok: true, links: await pageLinks(tab, 0, false), pageUrl: tab.url }; }
-            case 'native': return typeof NativeBridge !== 'undefined' ? NativeBridge.command(req) : { ok: false, error: 'The native engine bridge is not available' };
+            case 'native': return typeof NativeBridge !== 'undefined' ? NativeBridge.command(req) : { ok: false, error: 'The download engine is not available in this browser' };
         }
         return { ok: false, error: `Unknown operation ${req.op}` };
     }

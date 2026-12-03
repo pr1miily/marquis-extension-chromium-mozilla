@@ -12,7 +12,7 @@
 </head>
 <body class="d-flex flex-column min-vh-100 bg-body-tertiary">
     <!-- Site crawl: scripts/seo_crawler.js crawls, scripts/seo_spider.js shows it. Opened from the popup's
-         SEO Spider & Audit section ("Crawl site"), which audits a single page. -->
+         SEO Spider & Audit section ("Scan website"), which audits a single page. -->
     <nav class="navbar mq-page-header flex-shrink-0">
         <div class="container-fluid px-0 d-flex align-items-center gap-2">
             <img src="img/46087a1c-4b4d-4a36-a268-1b57cb06908c.png" alt="" width="24" class="rounded">
@@ -22,7 +22,7 @@
                 <ul class="dropdown-menu dropdown-menu-end">
                     <li><button type="button" class="dropdown-item" id="exportPagesCsv">Pages (.csv)</button></li>
                     <li><button type="button" class="dropdown-item" id="exportIssuesCsv">Issues (.csv)</button></li>
-                    <li><button type="button" class="dropdown-item" id="exportJson">Full crawl (.json)</button></li>
+                    <li><button type="button" class="dropdown-item" id="exportJson">Full scan (.json)</button></li>
                 </ul>
             </div>
             <button type="button" id="closePageBtn" class="btn btn-sm btn-outline-secondary fw-bold">Close</button>
@@ -33,7 +33,7 @@
         <form id="crawlForm" class="seo-start" autocomplete="off">
             <label for="startUrl" class="visually-hidden">Site address</label>
             <input type="text" id="startUrl" class="form-control" placeholder="example.com or https://example.com/blog/" spellcheck="false" required>
-            <button type="submit" id="startBtn" class="btn btn-primary fw-bold text-nowrap"><i class="bi bi-play-fill me-1" aria-hidden="true"></i>Start crawl</button>
+            <button type="submit" id="startBtn" class="btn btn-primary fw-bold text-nowrap"><i class="bi bi-play-fill me-1" aria-hidden="true"></i>Start scan</button>
             <button type="button" id="stopBtn" class="btn btn-outline-danger fw-bold text-nowrap d-none"><i class="bi bi-stop-circle me-1" aria-hidden="true"></i>Stop</button>
             <button type="button" class="btn btn-outline-secondary text-nowrap" data-bs-toggle="collapse" data-bs-target="#crawlOptions" aria-expanded="false" aria-controls="crawlOptions"><i class="bi bi-sliders me-1" aria-hidden="true"></i>Options</button>
         </form>
@@ -78,16 +78,16 @@
                 <span id="statusText" class="small"></span>
                 <span id="statusElapsed" class="small text-muted ms-auto"></span>
             </div>
-            <div class="progress my-1" style="height: 6px;" role="progressbar" aria-label="Crawl progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="progress-bar" id="statusBar" style="width: 0%;"></div></div>
+            <div class="progress my-1" style="height: 6px;" role="progressbar" aria-label="Scan progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="progress-bar" id="statusBar" style="width: 0%;"></div></div>
             <div id="statusCurrent" class="small text-muted text-truncate font-monospace"></div>
             <ul id="statusNotes" class="small text-warning mb-0 ps-3"></ul>
         </section>
 
         <div id="emptyState" class="mq-home-empty py-4">
-            <i class="bi bi-diagram-3" aria-hidden="true"></i>Enter a site address and start a crawl. The last crawl stays here to review later.
+            <i class="bi bi-diagram-3" aria-hidden="true"></i>Enter a website address and start a scan. The last scan stays here to review later.
         </div>
 
-        <section id="results" class="d-none d-flex flex-column gap-2" aria-label="Crawl results">
+        <section id="results" class="d-none d-flex flex-column gap-2" aria-label="Scan results">
             <div class="seo-tiles" id="summaryTiles"></div>
             <ul class="nav nav-tabs small fw-bold" role="tablist">
                 <li class="nav-item" role="presentation"><button type="button" class="nav-link active" data-bs-toggle="tab" data-bs-target="#tabIssues" role="tab">Issues</button></li>

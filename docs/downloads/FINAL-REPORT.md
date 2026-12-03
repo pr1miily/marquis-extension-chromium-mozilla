@@ -1,7 +1,8 @@
 # Marquis Download Manager: final report
 
-Version 1.0 is commit `ac96f09`, 2.0 is `2971133`; 2.1, the commit after it, brought player recognition, the video control
-and the Site Grabber into one application. All of it is described here. What is left to do:
+Version 1.0 is commit `ac96f09`, 2.0 is `2971133`; 2.1, `aeb2eba`, brought player recognition, the video control
+and the Site Grabber into one application. The commit after it renamed what people see (Site Grabber is "Find Website Files",
+and so on: see the table in the continuation state); this report keeps the names used in the code. What is left to do:
 [CONTINUATION-STATE.md](CONTINUATION-STATE.md). Baseline comparison: [V2-PARITY-AUDIT.md](V2-PARITY-AUDIT.md). First
 design: [STAGE1-AUDIT-ARCHITECTURE.md](STAGE1-AUDIT-ARCHITECTURE.md). Engine: [native/README.md](../../native/README.md).
 
@@ -262,13 +263,13 @@ files beside the target.
 
 ## 17. Browser compatibility
 
-2026-12-03, version 2.1 (puppeteer-core; Chrome, Firefox and Brave as installed), passed/total:
+2026-12-03, after the interface refinement (puppeteer-core; Chrome, Firefox and Brave as installed), passed/total:
 
 | Suite | Chrome | Firefox | Brave |
 |---|---|---|---|
 | Players, video control, right-click, one application (`e2e_players`) | 46/46 | 45/45 | 46/46 |
 | Real YouTube (`live_players`) | 3/3 | 3/3 | 3/3 |
-| Page (`e2e_v2`, `e2e_downloads_ui`, without permission) | 42, 33, 5 | 42, 33, 5 | 42, 33, 5 |
+| Page (`e2e_v2`, `e2e_downloads_ui`, without permission) | 43, 34, 5 | 43, 34, 5 | 43, 34, 5 |
 | Engine (`e2e_v2_native`, `e2e_native`) | 22, 12 | 22, 12 | 22, 12 |
 | Site Grabber (`e2e_v2_grabber`, `e2e_grabber`) | 28, 27 | 28, 27 | 28, 27 |
 | Media (`e2e_media`) | 23/23 | 23/23 | 23/23 |
@@ -278,8 +279,9 @@ files beside the target.
 | Shield (`e2e_shield2`, `e2e_hardening`, `e2e_video`) | 28, 15, 36 | 27, 10, 36 | 28, 15, 36 |
 
 All complete. Also: Shield stages 2 to 8 in Chrome (18, 25, 18, 16, 10, 15, 7), the engine alone 43/43, joining real video and
-audio 6/6, and the Node self-tests. The Shield rows, stages and the engine ran once before the last two small Download Manager
-changes; everything above them ran on the final build. Three older checks were changed because the behaviour they asserted was
+audio 6/6, and the Node self-tests, all on the final build. One engine check ("Quota lifted: it continues and completes") failed
+in the first Chrome run and passed when the suite ran again: the engine can mark a download as held by a quota just after its last
+byte arrives, so a complete file keeps the note "download limit reached". In 2.1, three older checks were changed because the behaviour they asserted was
 the defect: no control on `blob:` players, no menus without the Downloads permission, and no page script by default.
 
 Automated browsers cannot open the right-click menu or answer permission prompts: the entries, their actions and the page that

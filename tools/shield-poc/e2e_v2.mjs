@@ -88,10 +88,10 @@ try {
     const page = await openManager();
 
     // Toolbar
-    const tb = await page.evaluate(() => [...document.querySelectorAll('.mdl-toolbar button, .mdl-toolbar a')].map(b => b.textContent.trim()));
-    check('Toolbar: Add URL, Resume, Stop, Stop all, Delete, Delete completed, queue, Scheduler, Options, Media and Site Grabber',
-        ['Add URL', 'Resume', 'Stop', 'Stop all', 'Delete', 'Delete completed', 'Scheduler', 'Options', 'Media Grabber', 'Site Grabber'].every(x => tb.includes(x)) && tb.some(x => /queue/.test(x)), tb);
-    check('Toolbar: Resume and Stop are disabled with nothing selected', await page.evaluate(() => ['Resume', 'Stop'].every(l => [...document.querySelectorAll('.mdl-toolbar button')].find(b => b.textContent.trim() === l).disabled)));
+    const tb = await page.evaluate(() => [...document.querySelectorAll('.mdl-toolbar button, .mdl-toolbar a')].map(b => b.getAttribute('aria-label') || b.textContent.trim()));
+    check('Toolbar: Add download, Resume, Pause, Pause all, Remove, Clear finished, queue, Download Queues, Settings, Videos & Audio, Find Website Files',
+        ['Add download', 'Resume', 'Pause', 'Pause all', 'Remove', 'Clear finished', 'Download Queues', 'Settings', 'Videos & Audio', 'Find Website Files'].every(x => tb.includes(x)) && tb.some(x => /queue/.test(x)), tb);
+    check('Toolbar: Resume and Pause are disabled with nothing selected', await page.evaluate(() => ['Resume', 'Pause'].every(l => [...document.querySelectorAll('.mdl-toolbar button')].find(b => b.textContent.trim() === l).disabled)));
 
     // Sorting by a column header (saved in settings), both directions
     await page.evaluate(() => [...document.querySelectorAll('.mdl-sort')].find(b => b.textContent.trim().startsWith('Name')).click());
@@ -110,7 +110,7 @@ try {
     check('Column chooser opens with every column', await page.evaluate(() => document.querySelectorAll('.mdl-columns .mdl-col-row').length) >= 20);
     await page.evaluate(() => [...document.querySelectorAll('.mdl-columns label')].find(x => x.textContent.trim() === 'Site').querySelector('input').click());
     await until(async () => (await snap()).settings.ui.columns.includes('site'));
-    await page.evaluate(() => [...document.querySelectorAll('.mdl-columns label')].find(x => x.textContent.trim() === 'SHA-256').querySelector('input').click());
+    await page.evaluate(() => [...document.querySelectorAll('.mdl-columns label')].find(x => x.textContent.trim() === 'File check').querySelector('input').click());
     await until(async () => (await snap()).settings.ui.columns.includes('checksum'));
     await sleep(400);
     await click(page, 'Move Site left');
@@ -120,7 +120,7 @@ try {
     await page.keyboard.press('Escape');
     await page.evaluate(() => location.reload()).catch(() => {}); await sleep(2500); // (Firefox automation cannot reload extension pages itself)
     const hs = await headers(page);
-    check('Columns kept after reload (table header)', hs.includes('Site') && hs.includes('SHA-256') && hs.indexOf('Site') < hs.indexOf('Status'), hs);
+    check('Columns kept after reload (table header)', hs.includes('Site') && hs.includes('File check') && hs.indexOf('Site') < hs.indexOf('Status'), hs);
 
     // Category tree
     await page.evaluate(() => [...document.querySelectorAll('.mdl-tree-item')].find(b => b.textContent.startsWith('Documents')).click());
@@ -139,16 +139,16 @@ try {
     await openMenu(page, 'bravo.bin');
     await sleep(300);
     const menu = await page.evaluate(() => [...document.querySelectorAll('.mdl-menu [role="menuitem"]')].map(b => b.textContent.trim()));
-    check('Row menu: Show in folder, Progress, Properties, Copy address, Remove', ['Show in folder', 'Progress…', 'Properties…', 'Copy address', 'Remove from list'].every(x => menu.includes(x)), menu);
+    check('Row menu: Show in folder, Progress, Properties, Copy link, Remove', ['Show in folder', 'Progress…', 'Properties…', 'Copy link', 'Remove from list'].every(x => menu.includes(x)), menu);
     check('Row menu: keyboard focus starts on the first item', await page.evaluate(() => document.activeElement && document.activeElement.getAttribute('role') === 'menuitem'));
     await page.keyboard.press('Escape');
     check('Row menu: Escape closes it', await page.evaluate(() => !document.querySelector('.mdl-menu')));
     await openMenu(page, 'bravo.bin'); await sleep(200);
     await click(page, 'Properties…', '.mdl-menu');
     await sleep(500);
-    const props = await page.evaluate(() => { const d = document.querySelector('dialog.mdl-dialog'); return d && { text: d.innerText, addrDisabled: d.querySelector('input[aria-label="Address"]').disabled, nameDisabled: d.querySelector('input[aria-label="File name"]').disabled }; });
+    const props = await page.evaluate(() => { const d = document.querySelector('dialog.mdl-dialog'); return d && { text: d.innerText, addrDisabled: d.querySelector('input[aria-label="Link"]').disabled, nameDisabled: d.querySelector('input[aria-label="File name"]').disabled }; });
     check('Properties: finished download keeps address and name (read-only), shows history', props && props.addrDisabled && props.nameDisabled && /History/.test(props.text) && /Completed/.test(props.text), props && props.text.slice(0, 300));
-    await page.evaluate(() => { const i = document.querySelector('dialog input[aria-label="Description"]'); i.value = 'kept note'; });
+    await page.evaluate(() => { const i = document.querySelector('dialog input[aria-label="Note"]'); i.value = 'kept note'; });
     await click(page, 'Save', 'dialog');
     check('Properties: description saved', await until(async () => (await jobs()).find(j => j.filename === 'bravo.bin').description === 'kept note'));
 
@@ -160,7 +160,7 @@ try {
     await sleep(800);
     await openMenu(page, 'slowv2.bin'); await sleep(200);
     await click(page, 'Properties…', '.mdl-menu'); await sleep(500);
-    await page.evaluate((u) => { const i = document.querySelector('dialog input[aria-label="Address"]'); i.value = u; }, `${F}/slowv2b.bin?size=4000`);
+    await page.evaluate((u) => { const i = document.querySelector('dialog input[aria-label="Link"]'); i.value = u; }, `${F}/slowv2b.bin?size=4000`);
     await click(page, 'Save', 'dialog'); await sleep(600);
     check('Properties: address change on a download with data asks to start over', await page.evaluate(() => /has data already/.test(document.querySelector('dialog').innerText) && [...document.querySelectorAll('dialog button')].some(b => b.textContent.trim() === 'Start over with these changes')));
     await click(page, 'Start over with these changes', 'dialog'); await sleep(200);
@@ -177,26 +177,26 @@ try {
     const pr1 = await page.evaluate(() => document.querySelector('dialog').innerText);
     await sleep(1500);
     const pr2 = await page.evaluate(() => document.querySelector('dialog').innerText);
-    check('Progress: live numbers update while open (downloaded, speed, connections)', /Downloaded/.test(pr1) && /One \(browser download\)/.test(pr1) && pr1 !== pr2, [pr1.slice(0, 160), pr2.slice(0, 160)]);
+    check('Progress: live numbers update while open (downloaded, speed); no engine details for a browser download', /Downloaded/.test(pr1) && /Speed/.test(pr1) && !/Connections|Parts/.test(pr1) && pr1 !== pr2, [pr1.slice(0, 160), pr2.slice(0, 160)]);
     await click(page, 'Close', 'dialog .mdl-dialog-foot');
     await until(async () => (await jobs()).find(j => j.id === slow2.job.id).status === 'completed', 20000);
     await sleep(600);
 
-    // Toolbar bulk: select two finished rows, Delete (two-step) removes them from the list
+    // Toolbar bulk: select two finished rows, Remove (two-step) takes them from the list
     await page.evaluate(() => { for (const n of ['alpha.pdf', 'charlie.zip']) [...document.querySelectorAll('.mdl-table tbody tr')].find(r => r.innerText.includes(n)).querySelector('input[type=checkbox]').click(); });
     await sleep(300);
-    await click(page, 'Delete', '.mdl-toolbar'); await sleep(200);
-    await click(page, 'Click again: Delete', '.mdl-toolbar');
-    check('Toolbar Delete removes the selected records', await until(async () => { const js = await jobs(); return !js.some(j => /alpha\.pdf|charlie\.zip/.test(j.filename)); }));
+    await click(page, 'Remove', '.mdl-toolbar'); await sleep(200);
+    await click(page, 'Click again: Remove', '.mdl-toolbar');
+    check('Toolbar Remove removes the selected records', await until(async () => { const js = await jobs(); return !js.some(j => /alpha\.pdf|charlie\.zip/.test(j.filename)); }));
 
     // File Information for a typed address: real size and resume facts, ZIP preview, new category, Download later
-    await click(page, 'Add URL', '.mdl-toolbar'); await sleep(500);
+    await click(page, 'Add download', '.mdl-toolbar'); await sleep(500);
     await page.type('#dmAddText', 'https://files.test:8766/pack/archive.zip');
     await sleep(200);
     await click(page, 'More options…'); await sleep(1500);
     const info = await page.evaluate(() => document.querySelector('dialog') && document.querySelector('dialog').innerText);
-    check('File Information: size, type and resume support from the server', info && /29\d(\.\d)? KB/.test(info) && /application\/zip/.test(info) && /supports it/.test(info), info && info.slice(0, 300));
-    await click(page, 'Preview archive contents', 'dialog');
+    check('File Information: size, type and resume support from the server', info && /29\d(\.\d)? KB/.test(info) && /application\/zip/.test(info) && /Can continue where it stopped/.test(info), info && info.slice(0, 300));
+    await click(page, 'See what is inside', 'dialog');
     await until(() => page.evaluate(() => document.querySelectorAll('dialog .mdl-zip li').length === 3), 8000);
     const zipList = await page.evaluate(() => [...document.querySelectorAll('dialog .mdl-zip li')].map(l => l.textContent));
     const read = zipRanges.reduce((a, [s, e]) => a + e - s + 1, 0);
@@ -210,9 +210,11 @@ try {
     // Options: section navigation; keys, content types, largest size and File Information switches are saved and validated
     await page.evaluate(() => { location.hash = 'settings'; }); await sleep(1200);
     const nav = await page.evaluate(() => [...document.querySelectorAll('.mdl-optnav button')].map(b => b.textContent));
-    check('Options: section navigation', ['Permissions', 'Downloading', 'Capture', 'Notifications', 'Engine', 'Data'].every(s => nav.includes(s)), nav);
-    await page.evaluate(() => [...document.querySelectorAll('.shd-row')].find(r => r.innerText.startsWith('Show file information for links')).querySelector('input').click());
-    await page.evaluate(() => [...document.querySelectorAll('.shd-row')].find(r => r.innerText.startsWith('Capture downloads the browser starts')).querySelector('input').click());
+    check('Options: section navigation', ['Downloading', 'On web pages', 'Notifications', 'Permissions', 'Your list', 'Advanced settings', 'What works now', 'Limits', 'Download engine'].every(s => nav.includes(s)), nav);
+    await click(page, 'Automatic and shortcuts'); await sleep(300);
+    check('Options: a section button opens Advanced settings', await page.evaluate(() => document.getElementById('opt-advanced').open));
+    await page.evaluate(() => [...document.querySelectorAll('.shd-row')].find(r => r.innerText.startsWith('Show details for downloads from web pages')).querySelector('input').click());
+    await page.evaluate(() => [...document.querySelectorAll('.shd-row')].find(r => r.innerText.startsWith('Add the browser\'s own downloads')).querySelector('input').click());
     await until(async () => (await snap()).settings.intercept.enabled);
     await sleep(1000);
     await page.evaluate(() => { const ta = document.querySelector('textarea[aria-label="Captured content types"]'); ta.value = 'application/zip\nnot a type\nvideo/'; ta.nextElementSibling.click(); });
@@ -299,7 +301,7 @@ try {
     await sleep(1500);
     const waits = (await jobs()).find(x => x.id === qb.job.id).status;
     const no = await dl({ op: 'control', id: qa.job.id, cmd: 'resume' });
-    check('Quota (browser downloads): running one pauses, a new one waits, Resume explains why', heldJob && heldJob.received < 3000000 && waits === 'queued' && !no.ok && /quota/.test(no.error), { held: heldJob && heldJob.received, waits, no });
+    check('Quota (browser downloads): running one pauses, a new one waits, Resume explains why', heldJob && heldJob.received < 3000000 && waits === 'queued' && !no.ok && /download limit/.test(no.error), { held: heldJob && heldJob.received, waits, no });
     await dl({ op: 'setSettings', patch: { quotas: [] } });
     check('Quota lifted: both continue and complete', await until(async () => (await jobs()).filter(j => [qa.job.id, qb.job.id].includes(j.id) && j.status === 'completed').length === 2, 20000), (await jobs()).filter(j => /quota\d/.test(j.filename)).map(j => [j.filename, j.status, j.pausedBy]));
 
@@ -314,7 +316,7 @@ try {
             this.files = d.files; this.dispatchEvent(new Event('change'));
         };
     }, `# my list\n${F}/i1.bin?size=10\nnot a url\n${F}/i2.bin?size=10\n`);
-    await click(page, 'Import addresses…');
+    await click(page, 'Add links from a file…');
     await sleep(1500);
     const added = await page.evaluate(() => document.getElementById('dmAddText')?.value || '');
     check('Import: addresses from a text file land in the Add form', /i1\.bin/.test(added) && /i2\.bin/.test(added) && !/not a url/.test(added), added);

@@ -16,9 +16,9 @@ const DownloadCore = (() => {
     const SCHEMA = 1;
     const STATUS = ['queued', 'scheduled', 'active', 'paused', 'completed', 'failed', 'canceled'];
     const SOURCES = {
-        context: 'Right-click menu', floating: 'Floating button', intercept: 'Captured browser download', manual: 'Added by address',
-        clipboard: 'Clipboard', drop: 'Drag and drop', links: 'Page links', selection: 'Selected links', grabber: 'Site Grabber',
-        media: 'Media panel', modifier: 'Modifier click', tool: 'Marquis tool'
+        context: 'Right-click menu', floating: 'Button on a page', intercept: 'Your browser', manual: 'Added by you',
+        clipboard: 'Clipboard', drop: 'Drag and drop', links: 'Links on a page', selection: 'Selected links', grabber: 'Website scan',
+        media: 'Videos & Audio', modifier: 'Click with a key held', tool: 'Marquis tool'
     };
 
     const DEFAULT_CATEGORIES = [
@@ -81,13 +81,13 @@ const DownloadCore = (() => {
 
     function checkUrl(raw) {
         const s = String(raw == null ? '' : raw).trim();
-        if (!s) return { error: 'No address' };
-        if (s.length > 8192) return { error: 'Address is too long' };
+        if (!s) return { error: 'No link' };
+        if (s.length > 8192) return { error: 'This link is too long' };
         const parsed = (typeof MarquisUrlList !== 'undefined') ? MarquisUrlList.normalize(s) : (() => { try { return { url: new URL(s).href }; } catch { return { error: 'Not a valid URL' }; } })();
-        if (parsed.error) return { error: /^blob:|^data:/i.test(s) ? 'Page-generated data (blob:/data:) cannot be downloaded by address' : parsed.error };
+        if (parsed.error) return { error: /^blob:|^data:/i.test(s) ? 'This link only works inside its own page, so it cannot be downloaded from here' : parsed.error };
         const u = new URL(parsed.url);
-        if (!/^https?:$/.test(u.protocol)) return { error: 'Only http and https addresses can be downloaded' };
-        if (u.username || u.password) return { error: 'Remove the user name and password from the address (they would be stored)' };
+        if (!/^https?:$/.test(u.protocol)) return { error: 'Only web links (http or https) can be downloaded' };
+        if (u.username || u.password) return { error: 'Remove the user name and password from the link (they would be stored)' };
         u.hash = '';
         return { url: u.href };
     }

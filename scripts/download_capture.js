@@ -80,9 +80,9 @@
     }
 
     // ---------- the button ----------
-    const TEXT = { link: 'Download with Marquis', file: 'Download', stream: 'Inspect video', youtube: 'YouTube video', protected: 'Protected video' };
-    const HINT = { link: 'Download this file with Marquis', file: 'Download this file with Marquis', stream: 'Open the Media Grabber to see what this player offers',
-        youtube: 'YouTube player detected. Marquis does not download from YouTube. Open the details', protected: 'This player is protected (DRM) and cannot be downloaded. Open the details' };
+    const TEXT = { link: 'Download with Marquis', file: 'Download', stream: 'Check this video', youtube: 'YouTube video', protected: 'Protected video' };
+    const HINT = { link: 'Download this file with Marquis', file: 'Download this file with Marquis', stream: 'See if this video can be downloaded',
+        youtube: 'Marquis cannot download YouTube videos. Click to see why', protected: 'This video is protected against copying and cannot be downloaded. Click to see details' };
     const ARROW = 'M8 1a.75.75 0 0 1 .75.75v6.69l2.22-2.22a.75.75 0 1 1 1.06 1.06l-3.5 3.5a.75.75 0 0 1-1.06 0l-3.5-3.5a.75.75 0 0 1 1.06-1.06l2.22 2.22V1.75A.75.75 0 0 1 8 1zM2.75 12a.75.75 0 0 1 .75.75v.5c0 .14.11.25.25.25h8.5a.25.25 0 0 0 .25-.25v-.5a.75.75 0 0 1 1.5 0v.5A1.75 1.75 0 0 1 12.25 15h-8.5A1.75 1.75 0 0 1 2 13.25v-.5a.75.75 0 0 1 .75-.75z';
     const INFO = 'M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14m0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16m.93-9.412-1 4.705c-.07.34.029.533.304.533.194 0 .487-.07.686-.246l-.088.416c-.287.346-.92.598-1.465.598-.703 0-1.002-.422-.808-1.319l.738-3.468c.064-.293.006-.399-.287-.47l-.451-.081.082-.381 2.29-.287zM8 5.5a1 1 0 1 1 0-2 1 1 0 0 1 0 2';
     const svg = (tag, attrs, ...kids) => { const el = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); el.append(...kids); return el; };

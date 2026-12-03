@@ -65,7 +65,7 @@ try {
     check('Direct audio: downloadable', by(/song\.mp3/)?.type === 'file');
     check('Video in an iframe found', by(/inframe\.webm/)?.type === 'file');
     check('Media loaded by script (resource timing) found', by(/loaded\.m4a/)?.type === 'file');
-    check('Media Source stream labelled, not offered as a file', r.items.some(i => i.type === 'stream' && /Media Source/.test(i.label)));
+    check('Media Source stream labelled, not offered as a file', r.items.some(i => i.type === 'stream' && /no single file to download/.test(i.label)));
     if (drm === true) check('DRM-protected video (EME) labelled Protected', r.items.some(i => i.type === 'protected' && /DRM/.test(i.label)));
     else check('DRM case skipped: ClearKey not available in this browser build', true, drm);
     const hls = by(/master\.m3u8/);
@@ -80,7 +80,7 @@ try {
     await p.evaluate((u) => { location.href = u; }, `${t.base}/blocked.html`); await sleep(1200);
     await p.evaluate((u) => { location.href = u; }, `${t.base}/download_manager.html#media=${tabId}`); await sleep(3500);
     const rows = await p.evaluate(() => [...document.querySelectorAll('#dmMain .shd-table tbody tr')].map(r => r.innerText.replace(/\s+/g, ' ')));
-    check('Media area lists every item with its status', rows.length === r.items.length && rows.some(x => /Downloadable/.test(x)) && rows.some(x => /Protected/.test(x)) && rows.some(x => /Stream/.test(x)), rows);
+    check('Media area lists every item with its status', rows.length === r.items.length && rows.some(x => /Can be downloaded/.test(x)) && rows.some(x => /Protected/.test(x)) && rows.some(x => /Stream/.test(x)), rows);
     await p.evaluate(() => { const tr = [...document.querySelectorAll('#dmMain .shd-table tbody tr')].find(r => r.innerText.includes('movie.mp4')); [...tr.querySelectorAll('button')].find(b => b.textContent.trim() === 'Download').click(); });
     await p.evaluate(() => { const tr = [...document.querySelectorAll('#dmMain .shd-table tbody tr')].find(r => r.innerText.includes('movie.mp4')); [...tr.querySelectorAll('button')].find(b => /Subtitles/.test(b.textContent)).click(); });
     const got = await until(async () => { const js = (await dl({ op: 'snapshot' })).jobs.filter(j => j.source === 'media'); return js.length === 2 && js.every(j => j.status === 'completed') && js; });
@@ -103,12 +103,12 @@ try {
     await p.evaluate(() => { const tr = [...document.querySelectorAll('#dmMain .shd-table tbody tr')].find(r => r.innerText.includes('vod.m3u8')); [...tr.querySelectorAll('button')].find(b => b.textContent.trim() === 'Choose quality…').click(); });
     await until(() => p.evaluate(() => /can be downloaded/.test(document.querySelector('dialog')?.innerText || '')), 8000);
     const dlg = await p.evaluate(() => { const d = document.querySelector('dialog'); return { text: d.innerText, q: d.querySelector('select[aria-label="Quality"]').options.length, a: d.querySelector('select[aria-label="Audio"]').selectedOptions[0].text, download: [...d.querySelectorAll('button')].some(b => b.textContent.trim() === 'Download') }; });
-    check('Quality dialog: verified first, qualities and default audio chosen; no Download button without the engine', dlg.q === 2 && dlg.a === 'English · en' && !dlg.download && /need the Marquis Download Engine/.test(dlg.text), dlg);
+    check('Quality dialog: verified first, qualities and default audio chosen; no Download button without the engine', dlg.q === 2 && dlg.a === 'English · en' && !dlg.download && /needs the Marquis Download Engine/.test(dlg.text), dlg);
     await p.keyboard.press('Escape');
 
     await dl({ op: 'setSettings', patch: { floatingExclude: ['show.test'] } });
     const off = await dl({ op: 'mediaScan', tabId });
-    check('Per-site setting: excluded site is not scanned', !off.ok && /off for this site/.test(off.error), off);
+    check('Per-site setting: excluded site is not scanned', !off.ok && /off for this website/.test(off.error), off);
 } catch (e) {
     check('harness', false, String(e && e.stack || e));
 }

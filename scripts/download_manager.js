@@ -4,13 +4,13 @@
 // drag and drop. It shows what the worker's DownloadService reports and sends every change back to it; it never
 // starts a download itself. Strings from pages and servers are set as text (MarquisUI.h).
 (() => {
-    const { h, icon, btn, iconBtn, sw, sel, ctl, row, panel, body, empty, table, tile, rank, chart, twoStep, n, when } = MarquisUI;
+    const { h, icon, btn, iconBtn, sw, sel, ctl, row, panel, body, advanced, empty, table, tile, rank, chart, twoStep, n, when } = MarquisUI;
     const C = DownloadCore;
     const $ = (id) => document.getElementById(id);
     const send = (op, extra = {}) => chrome.runtime.sendMessage({ action: 'dl', op, ...extra }).catch(e => ({ ok: false, error: e.message }));
     const S = { jobs: new Map(), queues: [], categories: [], settings: C.DEFAULT_SETTINGS, permissions: {}, native: { status: 'absent' }, ready: false, stats: [] };
     const view = { status: 'all', q: '', category: '', queue: '', selected: new Set(), open: null, limit: 200, addOpen: false, addText: '', addSource: 'manual', addResult: null, pick: null, notice: null };
-    const STATUS = { active: 'Downloading', queued: 'Queued', scheduled: 'Scheduled', paused: 'Paused', completed: 'Completed', failed: 'Failed', canceled: 'Cancelled' };
+    const STATUS = { active: 'Downloading', queued: 'Waiting', scheduled: 'Scheduled', paused: 'Paused', completed: 'Completed', failed: 'Failed', canceled: 'Cancelled' };
     const TONE = { active: 'info', queued: 'muted', scheduled: 'muted', paused: 'warning', completed: 'success', failed: 'danger', canceled: 'muted' };
     const live = (j) => ['queued', 'scheduled', 'active', 'paused'].includes(j.status);
     const cat = (id) => S.categories.find(c => c.id === id) || { name: 'Other', icon: 'bi-file-earmark' };
@@ -63,15 +63,15 @@
         renderTimer = setTimeout(() => { if (typing()) return scheduleRender(); render(); }, 300);
     }
     const AREAS = [
-        ['downloads', 'Downloads', 'bi-download', downloads, 'Everything Marquis downloaded or is downloading, with its progress and actions.'],
-        ['media', 'Media Grabber', 'bi-film', media, 'Video and audio on an open tab: what can be downloaded, and what cannot.'],
-        ['site-crawl', 'Crawl', 'bi-signpost-split', () => SiteGrabber.crawl(), 'Find the files a site offers: pick where to start, how deep to follow links and what to skip.', 'Site Grabber'],
-        ['site-files', 'Files', 'bi-collection', () => SiteGrabber.files(), 'Everything found, by type. Filter, check sizes, choose, then download, export the list or save an offline copy.', 'Site Grabber'],
-        ['site-projects', 'Projects', 'bi-folder2', () => SiteGrabber.projects(), 'Crawls saved on this device: open, duplicate, export, schedule or delete them.', 'Site Grabber'],
-        ['queues', 'Queues', 'bi-list-ol', queues, 'The order and number of downloads that run at once, and when scheduled queues start and stop.'],
-        ['categories', 'Categories', 'bi-folder2', categories, 'How files are sorted by type, site or name, and the folder each type is saved in.'],
-        ['insights', 'Insights', 'bi-bar-chart', insights, 'What this browser downloaded through Marquis. Counted on this device only.'],
-        ['settings', 'Settings', 'bi-sliders', settings, 'Permissions, capture from web pages, notifications and the native engine.'],
+        ['downloads', 'My Downloads', 'bi-download', downloads, 'Everything you downloaded, or are downloading, with Marquis.'],
+        ['media', 'Videos & Audio', 'bi-film', media, 'See which videos and audio on an open page can be downloaded.'],
+        ['site-crawl', 'Scan Website', 'bi-search', () => SiteGrabber.crawl(), 'Marquis reads a website\'s public pages and lists the files it finds. Nothing is downloaded until you choose.', 'Find Website Files'],
+        ['site-files', 'Found Files', 'bi-collection', () => SiteGrabber.files(), 'Choose the files you want, then download them.', 'Find Website Files'],
+        ['site-projects', 'Saved Projects', 'bi-folder2', () => SiteGrabber.projects(), 'Website scans saved on this device. Open one to see its files or to continue it.', 'Find Website Files'],
+        ['queues', 'Download Queues', 'bi-list-ol', queues, 'Downloads wait in a queue and start in order. Choose how many run at once, and when.'],
+        ['categories', 'Categories', 'bi-folder2', categories, 'How files are sorted, and the folder each kind is saved in.'],
+        ['insights', 'Statistics', 'bi-bar-chart', insights, 'How much you downloaded with Marquis. Counted on this device only.'],
+        ['settings', 'Settings', 'bi-sliders', settings, 'How Marquis downloads, what it adds to web pages, and when it notifies you.'],
     ];
     const current = () => AREAS.find(a => a[0] === location.hash.slice(1).split('=')[0]) || AREAS[0];
     const inGrabber = () => current()[0].startsWith('site-');
@@ -80,7 +80,7 @@
         const all = [...S.jobs.values()];
         const act = all.filter(j => j.status === 'active').length, queued = all.filter(j => j.status === 'queued').length;
         $('dmBrand').className = `shd-brand shd-tone-${act ? 'on' : 'off'}`;
-        $('dmState').textContent = !S.permissions.downloads ? 'Not allowed yet' : act ? `${act} downloading${queued ? ` · ${queued} queued` : ''}` : queued ? `${queued} queued` : 'Idle';
+        $('dmState').textContent = !S.permissions.downloads ? 'Not allowed yet' : act ? `${act} downloading${queued ? ` · ${queued} waiting` : ''}` : queued ? `${queued} waiting` : 'Nothing downloading';
         const [id] = current();
         const tags = { downloads: act, 'site-files': SiteGrabber.count() };
         $('dmNav').replaceChildren(...AREAS.flatMap(([aid, label, ic, , , group], i) => [
@@ -90,15 +90,15 @@
         const crawl = $('sgState');
         if (crawl) crawl.textContent = SiteGrabber.status();
         const native = S.native.status === 'connected';
-        $('dmFoot').replaceChildren(icon('bi-lock'), ' Download records stay on this device. ',
-            h('div', { class: 'mt-1' }, icon(native ? 'bi-cpu' : 'bi-globe2'), native ? ' Native engine connected' : ' Downloads run in the browser'));
+        $('dmFoot').replaceChildren(icon('bi-lock'), ' Your download list stays on this device. ',
+            h('div', { class: 'mt-1' }, icon(native ? 'bi-cpu' : 'bi-globe2'), native ? ' Download engine connected' : ' Downloads use your browser'));
     }
 
     async function render() {
         if (!S.ready) return;
         try {
             sidebar();
-            const [, label, , fn, desc, group] = current(), title = group ? `${group}: ${label}` : label;
+            const [, title, , fn, desc, group] = current();
             const content = await fn();
             const keepScroll = scrollY;
             $('dmMain').replaceChildren(h('div', { class: `shd-main-inner${current()[0] === 'downloads' ? ' mdl-wide' : ''}` },
@@ -143,9 +143,9 @@
         added: { label: 'Added', sort: j => j.createdAt, cell: j => when(j.createdAt) },
         completed: { label: 'Finished', sort: j => j.completedAt || 0, cell: j => when(j.completedAt), live: true },
         location: { label: 'Saved as', sort: j => j.path, cell: j => h('span', { class: 'mdl-cell-path', title: j.path, text: j.path }), live: true },
-        resume: { label: 'Resume', sort: j => (j.resume.canResume ? 1 : 0), cell: j => (j.status === 'completed' || unknownResume(j) ? '' : j.resume.canResume ? 'Yes' : 'No'), live: true },
-        checksum: { label: 'SHA-256', sort: j => (j.checksum?.verified === true ? 2 : j.checksum?.actual ? 1 : 0), cell: j => (j.checksum?.verified === true ? 'Matches' : j.checksum?.verified === false ? 'Mismatch' : j.checksum?.actual ? 'Computed' : ''), live: true },
-        backend: { label: 'Backend', sort: j => j.backend, cell: j => (j.backend === 'native' ? 'Engine' : 'Browser') },
+        resume: { label: 'Can resume', sort: j => (j.resume.canResume ? 1 : 0), cell: j => (j.status === 'completed' || unknownResume(j) ? '' : j.resume.canResume ? 'Yes' : 'No'), live: true },
+        checksum: { label: 'File check', sort: j => (j.checksum?.verified === true ? 2 : j.checksum?.actual ? 1 : 0), cell: j => (j.checksum?.verified === true ? 'Matches' : j.checksum?.verified === false ? 'Mismatch' : j.checksum?.actual ? 'Computed' : ''), live: true },
+        backend: { label: 'Downloaded by', sort: j => j.backend, cell: j => (j.backend === 'native' ? 'Engine' : 'Browser') },
     };
     const columns = () => (S.settings.ui?.columns || ['name', 'size', 'progress', 'speed', 'eta', 'status']).filter(c => COLS[c]);
     function sorted(list) {
@@ -157,20 +157,20 @@
     const saveUi = (ui) => send('setSettings', { patch: { ui: { ...S.settings.ui, ...ui } } });
 
     function permissionPanel() {
-        return panel('Allow Marquis to manage downloads', 'Marquis downloads through the browser\'s own download system. The browser asks once; you can take the permission back here in Settings at any time.', null,
+        return panel('Allow Marquis to manage downloads', 'Your browser asks once. You can take the permission back in Settings at any time.', null,
             body(h('div', { class: 'd-flex flex-wrap align-items-center gap-2' },
                 btn('Allow downloads', async () => {
                     const ok = await chrome.permissions.request({ permissions: ['downloads'] }).catch(() => false);
                     if (ok) await send('permissionsChanged');
                     await refresh();
                 }, 'btn-primary', 'bi-check2'),
-                h('span', { class: 'small text-body-secondary', text: 'Needed for adding, pausing, resuming and capturing downloads. Nothing is sent anywhere.' }))));
+                h('span', { class: 'small text-body-secondary', text: 'Needed to start, pause and resume downloads. Nothing is sent anywhere.' }))));
     }
 
     function statusBar() {
         const all = [...S.jobs.values()];
         const count = (s) => all.filter(j => s === 'all' || j.status === s || (s === 'queued' && j.status === 'scheduled') || (s === 'failed' && j.status === 'canceled')).length;
-        const tabs = [['all', 'All'], ['active', 'Active'], ['queued', 'Queued'], ['paused', 'Paused'], ['completed', 'Completed'], ['failed', 'Failed']];
+        const tabs = [['all', 'All'], ['active', 'Active'], ['queued', 'Waiting'], ['paused', 'Paused'], ['completed', 'Completed'], ['failed', 'Failed']];
         return h('div', { class: 'mdl-filters' },
             h('div', { class: 'btn-group btn-group-sm flex-wrap', role: 'group', 'aria-label': 'Show downloads' }, tabs.map(([s, label]) =>
                 h('button', { type: 'button', class: `btn btn-outline-secondary${view.status === s ? ' active' : ''}`, 'aria-pressed': String(view.status === s), onclick: () => { view.status = s; view.limit = 200; render(); } },
@@ -186,7 +186,7 @@
         const c = (label, ic, cmd) => iconBtn(label, ic, async () => { const r = await send('control', { id: j.id, cmd }); if (!r.ok) flash(r.error); });
         if (j.status === 'active') a.push(c('Pause', 'bi-pause-fill', 'pause'));
         if (j.status === 'paused' || (j.status === 'failed' && j.resume && j.resume.canResume)) a.push(c('Resume', 'bi-play-fill', 'resume'));
-        if (j.status === 'failed' || j.status === 'canceled') a.push(c(j.backend === 'native' ? 'Retry (the engine continues only what it can verify)' : 'Retry from the start', 'bi-arrow-clockwise', 'retry'));
+        if (j.status === 'failed' || j.status === 'canceled') a.push(c(j.backend === 'native' ? 'Try again (continues where it stopped when that is safe)' : 'Try again from the start', 'bi-arrow-clockwise', 'retry'));
         if (live(j)) a.push(c('Cancel', 'bi-x-lg', 'cancel'));
         if (j.status === 'completed' && j.backend === 'browser' && j.browserId != null) {
             if (j.category !== 'programs') a.push(iconBtn('Open file', 'bi-box-arrow-up-right', () => openFile(j)));
@@ -217,7 +217,7 @@
     const sizeText = (j) => (live(j) && j.received && j.size ? `${C.fmtBytes(j.received)} of ${C.fmtBytes(j.size)}` : C.fmtBytes(j.size) || (j.received ? C.fmtBytes(j.received) : 'Unknown'));
     const statusCell = (j) => h('div', null, h('span', { class: `mdl-status mdl-tone-${TONE[j.status]}`, text: STATUS[j.status] }),
         j.status === 'active' && h('div', { class: 'mdl-sub', text: [!columns().includes('speed') && C.fmtSpeed(j.speed), !columns().includes('eta') && j.eta != null ? `${C.fmtEta(j.eta)} left` : ''].filter(Boolean).join(' · ') }),
-        j.pausedBy === 'quota' && j.status === 'paused' && h('div', { class: 'mdl-sub', text: 'Download quota reached' }),
+        j.pausedBy === 'quota' && j.status === 'paused' && h('div', { class: 'mdl-sub', text: 'Download limit reached' }),
         j.status === 'failed' && j.error && h('div', { class: 'mdl-sub text-danger-emphasis', title: j.error.message, text: j.error.message }));
 
     function nameCell(j) {
@@ -225,7 +225,7 @@
         return h('button', { type: 'button', class: 'mdl-name', 'aria-expanded': String(view.open === j.id), onclick: () => { view.open = view.open === j.id ? null : j.id; renderList(); } },
             h('span', { class: 'mdl-file-icon' }, icon(c.icon || 'bi-file-earmark')),
             h('span', { class: 'mdl-name-text' }, h('span', { class: 'mdl-file', title: j.filename, text: j.filename }),
-                h('span', { class: 'mdl-sub', text: [j.site, j.backend === 'native' ? 'Native engine' : null, j.warning ? 'Check details' : null].filter(Boolean).join(' · ') })));
+                h('span', { class: 'mdl-sub', text: [j.site, j.backend === 'native' ? 'Download engine' : null, j.warning ? 'Check details' : null].filter(Boolean).join(' · ') })));
     }
     function jobRow(j) {
         const check = h('input', { class: 'form-check-input', type: 'checkbox', 'aria-label': `Select ${j.filename}`, checked: view.selected.has(j.id),
@@ -261,15 +261,15 @@
             onchange: (e) => send('edit', { id: j.id, patch: { description: e.target.value } }) });
         const item = (label, value) => value ? [h('dt', { text: label }), h('dd', null, value)] : [];
         const mono = (t) => h('span', { class: 'shd-mono', text: t });
-        const resume = j.backend === 'native' ? (j.resume.canResume ? 'The engine can continue it: the server confirmed the same file (ETag or Last-Modified).' : 'Cannot continue safely: an interruption restarts it from the beginning.')
-            : (j.status === 'completed' ? '' : j.resume.canResume ? 'The browser can continue this download.' : 'The browser cannot continue it: Retry starts from the beginning.');
+        const resume = j.backend === 'native' ? (j.resume.canResume ? 'Can continue where it stopped: the website confirmed the file has not changed.' : 'If it is interrupted, it starts again from the beginning.')
+            : (j.status === 'completed' ? '' : j.resume.canResume ? 'Can continue where it stopped.' : 'Cannot continue where it stopped: it starts again from the beginning.');
         return h('div', { class: 'mdl-details' },
             h('dl', { class: 'mdl-dl' },
-                item('Address', mono(j.url)), item('Final address', j.finalUrl && j.finalUrl !== j.url ? mono(j.finalUrl) : ''),
+                item('Link', mono(j.url)), item('Final link', j.finalUrl && j.finalUrl !== j.url ? mono(j.finalUrl) : ''),
                 item('Saved as', j.path ? mono(j.path) : ''), item('Site', j.site), item('Added from', C.SOURCES[j.source] || j.source),
                 item('Type', j.mime), item('Added', when(j.createdAt)), item('Started', when(j.startedAt)), item('Finished', when(j.completedAt)),
-                item('Backend', j.backend === 'native' ? `Native engine${j.connections ? ` · ${j.connections} connections` : ''}` : 'Browser download (one connection)'),
-                item('Resume', resume), item('Note', j.warning), item('Error', j.error ? `${j.error.message} (${j.error.code})` : '')),
+                item('Downloaded by', j.backend === 'native' ? `Download engine${j.connections ? ` · ${j.connections} connections` : ''}` : 'Your browser'),
+                item('If interrupted', resume), item('Note', j.warning), item('Error', j.error ? `${j.error.message} (${j.error.code})` : '')),
             h('div', { class: 'mdl-detail-controls' },
                 h('label', { class: 'form-label small mb-0', text: 'Queue' }), q, h('label', { class: 'form-label small mb-0', text: 'Priority' }), pr,
                 h('label', { class: 'form-label small mb-0', text: 'Category' }), ca, h('label', { class: 'form-label small mb-0', text: 'Note' }), desc),
@@ -284,7 +284,7 @@
         const say = (cs) => { if (cs && cs.actual) out.textContent = cs.verified === true ? `Matches: ${cs.file || 'file'} has the expected SHA-256.` : cs.verified === false ? `Does not match: ${cs.file || 'file'} has SHA-256 ${cs.actual}.` : `SHA-256 of ${cs.file || 'file'}: ${cs.actual}`; };
         const cs = j.checksum || {};
         say(cs);
-        const expected = h('input', { class: 'form-control form-control-sm shd-mono', value: cs.expected || '', placeholder: 'Expected SHA-256 (64 hex characters)', 'aria-label': 'Expected SHA-256',
+        const expected = h('input', { class: 'form-control form-control-sm shd-mono', value: cs.expected || '', placeholder: 'SHA-256 from the website (64 characters)', 'aria-label': 'Expected SHA-256',
             onchange: async (e) => { const r = await send('edit', { id: j.id, patch: { expected: e.target.value } }); if (!r.ok) flash(r.error); } });
         const file = h('input', { type: 'file', class: 'd-none', onchange: async (e) => {
             const f = e.target.files[0];
@@ -294,7 +294,7 @@
             const r = await send('edit', { id: j.id, patch: { actual: hex, file: f.name, size: f.size } });
             if (!r.ok) out.textContent = r.error; else say(r.job.checksum);
         } });
-        return h('div', { class: 'mdl-checksum' }, h('div', { class: 'small fw-semibold', text: 'Integrity (SHA-256)' }),
+        return h('div', { class: 'mdl-checksum' }, h('div', { class: 'small fw-semibold', title: 'Compares the file\'s SHA-256 with the one the website lists', text: 'Check that the file is complete (SHA-256)' }),
             h('div', { class: 'd-flex flex-wrap gap-2 align-items-center' }, expected, btn('Check a file…', () => file.click(), 'btn-outline-secondary', 'bi-shield-check'), file), out);
     }
     async function hashFile(f, onProgress) {
@@ -323,7 +323,7 @@
         const each = async (cmd) => { for (const id of ids) await send('control', { id, cmd }); };
         bulkHost.replaceChildren(h('div', { class: 'shd-actions' }, h('strong', { class: 'small', text: `${ids.length} selected` }),
             btn('Resume', () => each('resume'), 'btn-outline-secondary', 'bi-play-fill'), btn('Pause', () => each('pause'), 'btn-outline-secondary', 'bi-pause-fill'),
-            btn('Retry', () => each('retry'), 'btn-outline-secondary', 'bi-arrow-clockwise'), btn('Cancel', () => each('cancel'), 'btn-outline-secondary', 'bi-x-lg'),
+            btn('Try again', () => each('retry'), 'btn-outline-secondary', 'bi-arrow-clockwise'), btn('Cancel', () => each('cancel'), 'btn-outline-secondary', 'bi-x-lg'),
             ctl(sel([['', 'Move to queue…'], ...S.queues.map(q => [q.id, q.name])], '', async (v) => { if (!v) return; for (const id of ids) await send('move', { id, queueId: v }); }, 'Move to queue'), '10rem'),
             btn('Remove from list', async () => { for (const id of ids) if (!live(S.jobs.get(id))) await send('control', { id, cmd: 'remove' }); view.selected.clear(); renderBulk(); }, 'btn-outline-secondary', 'bi-x-circle'),
             btn('Clear selection', () => { view.selected.clear(); renderList(); }, 'btn-link btn-sm')));
@@ -334,7 +334,7 @@
         rows.clear();
         const list = sorted([...S.jobs.values()].filter(matches));
         if (!list.length) {
-            listHost.replaceChildren(body(empty(S.jobs.size ? 'Nothing matches these filters.' : 'No downloads yet. Add an address, drop links here, or right-click a link on any page.', 'bi-download')));
+            listHost.replaceChildren(body(empty(S.jobs.size ? 'No download matches. Choose All, or clear the search.' : 'No downloads yet. Choose Add download and paste a link, drop a link here, or right-click a link on any page.', 'bi-download')));
             return renderBulk();
         }
         const shown = list.slice(0, view.limit);
@@ -346,7 +346,7 @@
             if (view.open === j.id) trs.push(h('tr', { class: 'mdl-detail-row' }, h('td', { colspan: String(cols.length + 2) }, details(j))));
         }
         const sort = S.settings.ui?.sort || { key: 'added', dir: 'desc' };
-        const head = cols.map(c => h('th', { scope: 'col', 'aria-sort': sort.key === c ? (sort.dir === 'asc' ? 'ascending' : 'descending') : null },
+        const head = cols.map(c => h('th', { scope: 'col', class: `mdl-col-${c}`, 'aria-sort': sort.key === c ? (sort.dir === 'asc' ? 'ascending' : 'descending') : null },
             h('button', { type: 'button', class: 'mdl-sort', onclick: () => saveUi({ sort: { key: c, dir: sort.key === c && sort.dir === 'desc' ? 'asc' : 'desc' } }) },
                 COLS[c].label, sort.key === c && icon(sort.dir === 'asc' ? 'bi-caret-up-fill' : 'bi-caret-down-fill'))));
         listHost.replaceChildren(h('div', { class: 'shd-table-wrap mdl-table-wrap' }, h('table', { class: 'table shd-table mdl-table' },
@@ -354,7 +354,7 @@
                 h('th', { scope: 'col', class: 'text-end' }, iconBtn('Choose columns', 'bi-layout-three-columns', (e) => columnChooser(e.currentTarget))))),
             h('tbody', null, trs))),
             list.length > shown.length && h('div', { class: 'shd-actions' }, h('span', { class: 'small text-body-secondary', text: `Showing ${shown.length} of ${list.length}.` }),
-                btn('Show more', () => { view.limit += 200; renderList(); })));
+                btn('Show more', () => { view.limit += 200; renderList(); })) || '');
         renderBulk();
     }
 
@@ -364,27 +364,27 @@
         const sel_ = selectedJobs(), any = sel_.length > 0;
         const bulk = async (cmd, jobs) => { const r = await send('bulk', { ids: jobs.map(j => j.id), cmd }); if (r.failed) flash(`${r.failed} could not be changed.`); };
         const queueNow = view.queue || 'main', q = S.queues.find(x => x.id === queueNow);
-        // Delete = cancel what still runs, then take every selected record off the list (files on disk stay).
-        const del = twoStep('Delete', async () => {
+        // Remove = cancel what still runs, then take every selected record off the list (files on disk stay).
+        const del = twoStep('Remove', async () => {
             await send('bulk', { ids: sel_.filter(live).map(j => j.id), cmd: 'cancel' });
             const r = await send('bulk', { ids: sel_.map(j => j.id), cmd: 'remove' });
-            if (r.failed) flash(`${r.failed} still stopping: choose Delete again in a moment.`);
+            if (r.failed) flash(`${r.failed} still stopping: choose Remove again in a moment.`);
             view.selected.clear(); renderList();
         }, 'btn-outline-secondary', 'bi-x-circle');
         del.disabled = !any;
         del.title = 'Cancel the selected downloads and remove them from the list (files on disk stay)';
         const b = (label, ic, fn, disabled, title) => btn(label, fn, 'btn-outline-secondary', ic, { disabled: disabled || null, title });
         return h('div', { class: 'mdl-toolbar', role: 'toolbar', 'aria-label': 'Download controls' },
-            btn('Add URL', () => { view.addOpen = true; render(); setTimeout(() => $('dmAddText')?.focus(), 50); }, 'btn-primary', 'bi-plus-lg'),
-            b('Resume', 'bi-play-fill', () => bulk('resume', sel_), !sel_.some(j => j.status === 'paused' || j.status === 'failed' || j.status === 'canceled'), 'Resume or retry the selected downloads'),
-            b('Stop', 'bi-pause-fill', () => bulk('pause', sel_), !sel_.some(j => j.status === 'active' || j.status === 'queued'), 'Pause the selected downloads'),
-            b('Stop all', 'bi-stop-fill', () => bulk('pause', [...S.jobs.values()].filter(j => j.status === 'active' || j.status === 'queued')), ![...S.jobs.values()].some(j => j.status === 'active' || j.status === 'queued')),
+            btn('Add', () => { view.addOpen = true; render(); setTimeout(() => $('dmAddText')?.focus(), 50); }, 'btn-primary', 'bi-plus-lg', { title: 'Add download', 'aria-label': 'Add download' }),
+            b('Resume', 'bi-play-fill', () => bulk('resume', sel_), !sel_.some(j => j.status === 'paused' || j.status === 'failed' || j.status === 'canceled'), 'Continue the selected downloads, or try them again'),
+            b('Pause', 'bi-pause-fill', () => bulk('pause', sel_), !sel_.some(j => j.status === 'active' || j.status === 'queued'), 'Pause the selected downloads'),
+            b('Pause all', 'bi-stop-fill', () => bulk('pause', [...S.jobs.values()].filter(j => j.status === 'active' || j.status === 'queued')), ![...S.jobs.values()].some(j => j.status === 'active' || j.status === 'queued')),
             del,
-            b('Delete completed', 'bi-check2-all', () => send('clearHistory'), ![...S.jobs.values()].some(j => j.status === 'completed' || j.status === 'canceled'), 'Remove finished downloads from the list (files stay)'),
-            ctl(sel([['', 'To queue…'], ...S.queues.map(x => [x.id, x.name])], '', async (v) => { if (v) await send('bulk', { ids: sel_.map(j => j.id), cmd: 'move', queueId: v }); }, 'Add selected to queue', { disabled: !any || null }), '10rem'),
+            b('Clear finished', 'bi-check2-all', () => send('clearHistory'), ![...S.jobs.values()].some(j => j.status === 'completed' || j.status === 'canceled'), 'Remove finished downloads from the list (files stay)'),
+            ctl(sel([['', 'Move to queue…'], ...S.queues.map(x => [x.id, x.name])], '', async (v) => { if (v) await send('bulk', { ids: sel_.map(j => j.id), cmd: 'move', queueId: v }); }, 'Add selected to queue', { disabled: !any || null }), '10rem'),
             q && (q.running ? b('Stop queue', 'bi-stop-circle', () => send('queueRun', { id: q.id, running: false }), false, `Stop the queue ${q.name}`) : b('Start queue', 'bi-play-circle', () => send('queueRun', { id: q.id, running: true }), false, `Start the queue ${q.name}`)),
             h('span', { class: 'mdl-toolbar-gap' }),
-            ...[['Scheduler', 'bi-calendar-week', '#queues'], ['Options', 'bi-gear', '#settings'], ['Media Grabber', 'bi-film', '#media'], ['Site Grabber', 'bi-diagram-3', '#site-crawl']].map(([label, ic, href]) =>
+            ...[['Download Queues', 'bi-calendar-week', '#queues'], ['Settings', 'bi-gear', '#settings'], ['Videos & Audio', 'bi-film', '#media'], ['Find Website Files', 'bi-diagram-3', '#site-crawl']].map(([label, ic, href]) =>
                 h('a', { class: 'mq-icon-btn', href, title: label }, icon(ic), h('span', { class: 'visually-hidden', text: label }))));
     }
 
@@ -422,12 +422,12 @@
             done && item('Show in folder', 'bi-folder2-open', ctlr('show')),
             (j.status === 'active' || j.pausedBy === 'quota') && item(j.pausedBy === 'quota' ? 'Keep paused' : 'Pause', 'bi-pause-fill', ctlr('pause')),
             (j.status === 'paused' || (j.status === 'failed' && j.resume.canResume)) && item('Resume', 'bi-play-fill', ctlr('resume')),
-            (j.status === 'failed' || j.status === 'canceled') && item('Retry', 'bi-arrow-clockwise', ctlr('retry')),
+            (j.status === 'failed' || j.status === 'canceled') && item('Try again', 'bi-arrow-clockwise', ctlr('retry')),
             live(j) && item('Cancel', 'bi-x-lg', ctlr('cancel')),
             h('hr'),
             item('Progress…', 'bi-activity', () => openProgress(id)),
             item('Properties…', 'bi-sliders', () => openProps(id)),
-            item('Copy address', 'bi-clipboard', () => navigator.clipboard.writeText(j.url).then(() => flash('Address copied.', 'success'))),
+            item('Copy link', 'bi-clipboard', () => navigator.clipboard.writeText(j.url).then(() => flash('Link copied.', 'success'))),
             ...S.queues.filter(q => q.id !== j.queueId).map(q => item(`Move to ${q.name}`, 'bi-list-ol', () => send('move', { id, queueId: q.id }), done)),
             h('hr'),
             !live(j) && item('Remove from list', 'bi-x-circle', ctlr('remove'))), x, y);
@@ -468,7 +468,7 @@
 
     function segmentBar(j) {
         const total = j.size || 0;
-        if (j.items && j.items.total) return h('div', { class: 'mdl-seg-bar', role: 'img', 'aria-label': `${j.items.done} of ${j.items.total} media segments` }, h('span', { class: 'mdl-seg-done', style: `left:0;width:${(j.items.done / j.items.total) * 100}%` }));
+        if (j.items && j.items.total) return h('div', { class: 'mdl-seg-bar', role: 'img', 'aria-label': `${j.items.done} of ${j.items.total} pieces` }, h('span', { class: 'mdl-seg-done', style: `left:0;width:${(j.items.done / j.items.total) * 100}%` }));
         if (!total || !(j.segments || []).length) return h('div', { class: 'mdl-seg-bar', role: 'img', 'aria-label': 'Overall progress' }, h('span', { class: 'mdl-seg-done', style: `left:0;width:${pct(j) || 0}%` }));
         return h('div', { class: 'mdl-seg-bar', role: 'img', 'aria-label': `${j.segments.length} parts` }, j.segments.map(([s, e, p]) => [
             h('span', { class: 'mdl-seg-done', style: `left:${(s / total) * 100}%;width:${(Math.max(0, p - s) / total) * 100}%` }),
@@ -487,13 +487,13 @@
             pauseBtn.disabled = j.status !== 'active' && j.status !== 'queued';
             resumeBtn.disabled = !(j.status === 'paused' || (j.status === 'failed' && j.resume.canResume));
             stats.replaceChildren(...[
-                ['Status', `${STATUS[j.status]}${j.pausedBy === 'quota' ? ' (download quota reached)' : ''}`], ['Downloaded', `${C.fmtBytes(j.received) || '0 B'}${j.size ? ` of ${C.fmtBytes(j.size)} (${p}%)` : ''}`],
+                ['Status', `${STATUS[j.status]}${j.pausedBy === 'quota' ? ' (download limit reached)' : ''}`], ['Downloaded', `${C.fmtBytes(j.received) || '0 B'}${j.size ? ` of ${C.fmtBytes(j.size)} (${p}%)` : ''}`],
                 ['Speed', j.status === 'active' ? C.fmtSpeed(j.speed) || '0 B/s' : ''], ['Average speed', C.fmtSpeed(avgSpeed(j))], ['Time left', j.status === 'active' && j.eta != null ? C.fmtEta(j.eta) : ''],
-                ['Connections', j.backend === 'browser' ? 'One (browser download)' : String(j.connections || 0)], ['Parts', j.items ? `${j.items.done} of ${j.items.total} media segments` : j.backend === 'native' ? String((j.segments || []).length) : ''],
-                ['Retries', j.backend === 'native' ? String(j.retries || 0) : ''], ['Resume', unknownResume(j) ? 'The browser decides when the download stops' : j.resume.canResume ? (j.backend === 'native' ? 'Supported (verified by the server)' : 'The browser can continue it') : 'Not supported: an interruption restarts it'],
+                ['Connections', j.backend === 'browser' ? '' : String(j.connections || 0)], ['Parts', j.items ? `${j.items.done} of ${j.items.total} pieces` : j.backend === 'native' ? String((j.segments || []).length) : ''],
+                ['Tried again', j.backend === 'native' ? String(j.retries || 0) : ''], ['If interrupted', unknownResume(j) ? 'Your browser decides when the download stops' : j.resume.canResume ? 'Continues where it stopped' : 'Starts again from the beginning'],
                 ['Server', j.server], ['Problems', (j.errors || []).join(' | ')], ['Note', j.notes || j.warning], ['Error', j.error ? j.error.message : ''],
             ].filter(([, v]) => v).flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })]));
-            bar.replaceChildren(segmentBar(j), h('div', { class: 'mdl-sub', text: j.backend === 'native' ? 'Filled = written; each mark is where a connection is reading now.' : 'Browser downloads use one connection: no parts to show.' }));
+            bar.replaceChildren(segmentBar(j), h('div', { class: 'mdl-sub', text: j.backend === 'native' ? 'The filled parts are saved. Each mark shows a part being downloaded now.' : '' }));
         };
         fill(j0);
         const d = dialog(`Progress: ${j0.filename}`, [bar, stats], [
@@ -510,14 +510,14 @@
         if (!j) return;
         const running = j.status === 'active', done = j.status === 'completed', engine = j.backend === 'native';
         const f = {
-            url: input(j.url, { 'aria-label': 'Address', disabled: running || done || null }), filename: input(j.filename, { 'aria-label': 'File name', disabled: running || done || null }),
+            url: input(j.url, { 'aria-label': 'Link', disabled: running || done || null }), filename: input(j.filename, { 'aria-label': 'File name', disabled: running || done || null }),
             subdir: input(j.subdir, { 'aria-label': 'Folder', disabled: running || done || null, placeholder: 'inside the download folder' }),
-            description: input(j.description, { 'aria-label': 'Description' }), referrer: input(j.referrer, { 'aria-label': 'Referrer', disabled: running || done || null }),
+            description: input(j.description, { 'aria-label': 'Note' }), referrer: input(j.referrer, { 'aria-label': 'From page', disabled: running || done || null }),
             category: sel(S.categories.map(c => [c.id, c.name]), j.category, () => {}, 'Category'), queue: sel(S.queues.map(q => [q.id, q.name]), j.queueId, () => {}, 'Queue'),
             priority: sel([[2, 'High'], [1, 'Normal'], [0, 'Low']], j.priority, () => {}, 'Priority'), expected: input(j.checksum?.expected || '', { 'aria-label': 'Expected SHA-256', class: 'form-control form-control-sm shd-mono' }),
-            ua: input(j.userAgent, { 'aria-label': 'User agent', disabled: !engine || null, placeholder: engine ? 'browser default' : 'engine only' }),
+            ua: input(j.userAgent, { 'aria-label': 'User agent', disabled: !engine || null, placeholder: engine ? 'same as your browser' : 'download engine only' }),
             profile: sel([['', 'Engine default'], ['balanced', 'Balanced'], ['max', 'Maximum'], ['low', 'Low resource']], j.profile, () => {}, 'Profile', { disabled: !engine || null }),
-            limit: input(j.limitKBps || '', { type: 'number', min: '0', 'aria-label': 'Speed limit (KB/s)', disabled: !engine || null, placeholder: engine ? '0 = none' : 'engine only' }),
+            limit: input(j.limitKBps || '', { type: 'number', min: '0', 'aria-label': 'Speed limit (KB/s)', disabled: !engine || null, placeholder: engine ? '0 = none' : 'download engine only' }),
         };
         const err = h('div', { class: 'shd-form-error', role: 'status' });
         const save = async (reset) => {
@@ -533,11 +533,12 @@
         };
         const ro = (k, v) => v ? [h('dt', { text: k }), h('dd', null, v)] : [];
         const d = dialog(`Properties: ${j.filename}`, [
-            h('div', { class: 'mdl-form-grid' }, field('Address', f.url, running ? 'Pause it first to change the address.' : 'Use a fresh address when a link expired.'), field('File name', f.filename),
-                field('Folder', f.subdir), field('Description', f.description), field('Category', f.category), field('Queue', f.queue), field('Priority', f.priority),
-                field('Referrer', f.referrer), field('Expected SHA-256', f.expected), field('User agent', f.ua), field('Connection profile', f.profile), field('Speed limit (KB/s)', f.limit)),
-            h('dl', { class: 'mdl-dl mt-3' }, ...ro('Final address', j.finalUrl), ...ro('Saved as', j.path), ...ro('Backend', engine ? 'Native engine' : 'Browser download (one connection, no speed limit)'),
-                ...ro('Resume', done ? '' : unknownResume(j) ? 'The browser decides when the download stops' : j.resume.canResume ? `Yes${j.resume.etag || j.resume.lastModified ? ` (validators: ${[j.resume.etag && 'ETag', j.resume.lastModified && 'Last-Modified'].filter(Boolean).join(', ')})` : ''}` : 'No'),
+            h('div', { class: 'mdl-form-grid' }, field('File name', f.filename), field('Folder', f.subdir), field('Link', f.url, running ? 'Pause it first to change the link.' : 'If the link expired, paste a new one.'),
+                field('Note', f.description), field('Category', f.category), field('Download queue', f.queue), field('Priority', f.priority)),
+            advanced(null, { class: 'mdl-more' }, h('div', { class: 'mdl-form-grid' }, field('From page', f.referrer, 'The page that links to the file (referrer).'), field('Expected SHA-256', f.expected, 'To check that the file is complete.'),
+                field('User agent', f.ua), field('Connections', f.profile), field('Speed limit (KB/s)', f.limit))),
+            h('dl', { class: 'mdl-dl mt-3' }, ...ro('Final link', j.finalUrl), ...ro('Saved as', j.path), ...ro('Downloaded by', engine ? 'Download engine' : 'Your browser'),
+                ...ro('If interrupted', done ? '' : unknownResume(j) ? 'Your browser decides when the download stops' : j.resume.canResume ? 'Continues where it stopped' : 'Starts again from the beginning'),
                 ...ro('Server', j.server), ...ro('SHA-256', j.checksum?.actual ? `${j.checksum.actual}${j.checksum.verified === true ? ' (matches)' : j.checksum.verified === false ? ' (does not match)' : ''}` : ''),
                 ...ro('Virus scan', j.scan), ...ro('Error', j.error ? `${j.error.message} (${j.error.code})` : ''), ...ro('Problems', (j.errors || []).join(' | '))),
             h('div', { class: 'mdl-history' }, h('div', { class: 'small fw-semibold', text: 'History' }),
@@ -547,39 +548,39 @@
 
     // Archive contents before downloading: only the end of the file is read (Range requests), never the whole archive.
     async function zipPreview(url, size, out) {
-        out.replaceChildren(h('span', { class: 'mdl-sub', text: 'Reading the archive directory…' }));
+        out.replaceChildren(h('span', { class: 'mdl-sub', text: 'Reading the list of files…' }));
         try {
-            const get = async (start, end) => { const r = await fetch(url, { credentials: 'omit', headers: { Range: `bytes=${start}-${end}` } }); if (r.status !== 206) throw new Error('The server does not send parts of the file'); return new Uint8Array(await r.arrayBuffer()); };
+            const get = async (start, end) => { const r = await fetch(url, { credentials: 'omit', headers: { Range: `bytes=${start}-${end}` } }); if (r.status !== 206) throw new Error('This website does not allow looking inside before downloading'); return new Uint8Array(await r.arrayBuffer()); };
             let start = Math.max(0, size - 65557), res = C.parseZipTail(await get(start, size - 1), start);
-            if (res.need) { start = res.need.start; if (size - start > 32 * 1024 * 1024) throw new Error('The directory is too large to preview'); res = C.parseZipTail(await get(start, size - 1), start); }
+            if (res.need) { start = res.need.start; if (size - start > 32 * 1024 * 1024) throw new Error('The list of files is too long to show'); res = C.parseZipTail(await get(start, size - 1), start); }
             if (res.error) throw new Error(res.error);
-            out.replaceChildren(h('div', { class: 'small fw-semibold', text: `${res.total} entries` }), h('ul', { class: 'mdl-zip' },
+            out.replaceChildren(h('div', { class: 'small fw-semibold', text: `${res.total} file${res.total === 1 ? '' : 's'} and folders` }), h('ul', { class: 'mdl-zip' },
                 res.entries.slice(0, 500).map(e => h('li', null, icon(e.folder ? 'bi-folder' : 'bi-file-earmark'), ' ', e.name, !e.folder && h('span', { class: 'mdl-sub', text: C.fmtBytes(e.size) })))));
         } catch (e) { out.replaceChildren(h('span', { class: 'shd-form-error', text: e.message })); }
     }
 
-    // File Information: what will be downloaded, where and how, before anything starts.
+    // Download details: what will be downloaded, where and how, before anything starts.
     async function openInfo(req, onAdded) {
         const p = await send('probe', { url: req.url });
         if (!p.ok) return flash(p.error);
         const info = p.info || {}, engineOn = S.native.status === 'connected';
         const f = {
             name: input(req.filename || p.filename, { 'aria-label': 'File name' }), subdir: input(req.subdir || '', { 'aria-label': 'Folder', placeholder: 'inside the download folder' }),
-            desc: input(req.description || '', { 'aria-label': 'Description' }), sum: input('', { 'aria-label': 'Expected SHA-256', class: 'form-control form-control-sm shd-mono' }),
+            desc: input(req.description || '', { 'aria-label': 'Note' }), sum: input('', { 'aria-label': 'Expected SHA-256', class: 'form-control form-control-sm shd-mono' }),
             cat: sel([...S.categories.map(c => [c.id, c.name]), ['__new', 'New category…']], p.category, (v) => { newCat.hidden = v !== '__new'; }, 'Category'),
             queue: sel([...S.queues.map(q => [q.id, q.name]), ['__new', 'New queue…']], 'main', (v) => { newQueue.hidden = v !== '__new'; }, 'Queue'),
             priority: sel([[1, 'Normal'], [2, 'High'], [0, 'Low']], 1, () => {}, 'Priority'),
-            backend: sel([['browser', 'Browser download'], ...(engineOn ? [['native', 'Native engine']] : [])], engineOn ? S.settings.backend : 'browser', (v) => { engineBox.hidden = v !== 'native'; }, 'Download with'),
+            backend: sel([['browser', 'Your browser'], ...(engineOn ? [['native', 'Download engine']] : [])], engineOn ? S.settings.backend : 'browser', (v) => { engineBox.hidden = v !== 'native'; }, 'Download with'),
             profile: sel([['', 'Engine default'], ['balanced', 'Balanced'], ['max', 'Maximum'], ['low', 'Low resource']], '', () => {}, 'Profile'),
             limit: input('', { type: 'number', min: '0', 'aria-label': 'Speed limit (KB/s)', placeholder: '0 = none' }),
-            headers: h('textarea', { class: 'form-control form-control-sm font-monospace', rows: '2', 'aria-label': 'Request headers', placeholder: 'X-Api-Key: value' }),
+            headers: h('textarea', { class: 'form-control form-control-sm font-monospace', rows: '2', 'aria-label': 'Extra request headers', placeholder: 'X-Api-Key: value' }),
             user: input('', { 'aria-label': 'Site user name', autocomplete: 'off' }), pass: input('', { type: 'password', 'aria-label': 'Site password', autocomplete: 'off' }),
         };
         const newCat = input('', { 'aria-label': 'New category name', placeholder: 'New category name', hidden: true });
         const newQueue = input('', { 'aria-label': 'New queue name', placeholder: 'New queue name', hidden: true });
-        const engineBox = h('div', { class: 'mdl-form-grid', hidden: f.backend.value !== 'native' }, field('Connection profile', f.profile), field('Speed limit (KB/s)', f.limit),
-            field('Site user name', f.user, 'Only if the site asks (Basic or Digest). Kept in memory for this download only.'), field('Site password', f.pass),
-            field('Request headers', f.headers, 'One per line. Sent only to this site and kept in memory for this download only.'));
+        const engineBox = h('div', { class: 'mdl-form-grid', hidden: f.backend.value !== 'native' }, field('Connections', f.profile), field('Speed limit (KB/s)', f.limit),
+            field('Website user name', f.user, 'Only if the website asks. Used for this download only, never saved.'), field('Website password', f.pass),
+            field('Extra request headers', f.headers, 'One per line. Sent only to this website, never saved.'));
         const err = h('div', { class: 'shd-form-error', role: 'status' }), zip = h('div');
         const go = async (paused) => {
             if (!(await allow(f.backend.value === 'native'))) { err.textContent = 'Not allowed: nothing was downloaded.'; return; }
@@ -600,14 +601,14 @@
         };
         const isZip = /\.zip$/i.test(p.filename) && info.ranges && info.size;
         const ask = !S.permissions.downloads && !engineOn;
-        const d = dialog('Download file information', [
-            ask && h('div', { class: 'mdl-notice mdl-tone-info', text: 'Marquis downloads through the browser\'s own download system and needs your permission to manage downloads. The browser asks once; you can take it back in Settings.' }),
-            h('dl', { class: 'mdl-dl' }, h('dt', { text: 'Address' }), h('dd', { class: 'shd-mono', text: p.url }), h('dt', { text: 'Site' }), h('dd', { text: C.hostOf(req.referrer || p.url) }),
-                h('dt', { text: 'Size' }), h('dd', { text: info.size ? C.fmtBytes(info.size) : 'Unknown (the server did not say)' }), h('dt', { text: 'Type' }), h('dd', { text: info.mime || 'Unknown' }),
-                h('dt', { text: 'Resume' }), h('dd', { text: info.ranges ? (info.etag || info.lastModified ? 'The server supports it' : 'Ranges only (no validators)') : 'Not supported by the server' })),
-            h('div', { class: 'mdl-form-grid' }, field('File name', f.name), field('Folder', f.subdir), field('Category', h('div', null, f.cat, newCat)), field('Queue', h('div', null, f.queue, newQueue)),
-                field('Priority', f.priority), field('Download with', f.backend), field('Description', f.desc), field('Expected SHA-256', f.sum)),
-            engineBox, isZip && btn('Preview archive contents', () => zipPreview(p.url, info.size, zip), 'btn-outline-secondary', 'bi-file-zip'), zip, err],
+        const d = dialog('Download this file', [
+            ask && h('div', { class: 'mdl-notice mdl-tone-info', text: 'Marquis needs your permission to manage downloads. Your browser asks once; you can take it back in Settings.' }),
+            h('dl', { class: 'mdl-dl' }, h('dt', { text: 'Link' }), h('dd', { class: 'shd-mono', text: p.url }), h('dt', { text: 'Site' }), h('dd', { text: C.hostOf(req.referrer || p.url) }),
+                h('dt', { text: 'Size' }), h('dd', { text: info.size ? C.fmtBytes(info.size) : 'Unknown until the download starts' }), h('dt', { text: 'Type' }), h('dd', { text: info.mime || 'Unknown' }),
+                h('dt', { text: 'If interrupted' }), h('dd', { text: info.ranges ? 'Can continue where it stopped' : 'Starts again from the beginning' })),
+            h('div', { class: 'mdl-form-grid' }, field('File name', f.name), field('Folder', f.subdir), field('Category', h('div', null, f.cat, newCat))),
+            advanced(null, { class: 'mdl-more' }, h('div', { class: 'mdl-form-grid' }, field('Download queue', h('div', null, f.queue, newQueue)), field('Priority', f.priority), field('Download with', f.backend), field('Note', f.desc),
+                field('Expected SHA-256', f.sum, 'To check that the file is complete.')), engineBox), isZip && btn('See what is inside', () => zipPreview(p.url, info.size, zip), 'btn-outline-secondary', 'bi-file-zip'), zip, err],
             [btn('Cancel', () => d.close()), btn('Download later', () => go(true), 'btn-outline-secondary', 'bi-clock'), btn(ask ? 'Allow and download' : 'Start download', () => go(false), 'btn-primary', 'bi-download')], { wide: true });
     }
 
@@ -645,7 +646,7 @@
         return { ok, bad };
     }
     function addPanel() {
-        const ta = h('textarea', { class: 'form-control font-monospace', rows: '4', id: 'dmAddText', placeholder: 'One address per line, or paste text with links in it', 'aria-label': 'Addresses to download', value: view.addText });
+        const ta = h('textarea', { class: 'form-control font-monospace', rows: '4', id: 'dmAddText', placeholder: 'Paste one or more links here', 'aria-label': 'Links to download', value: view.addText });
         const info = h('div', { class: 'small text-body-secondary', role: 'status' });
         const one = h('div', { class: 'mdl-add-one' });
         const name = h('input', { class: 'form-control form-control-sm', placeholder: 'File name (optional)', 'aria-label': 'File name' });
@@ -656,7 +657,7 @@
         const update = () => {
             view.addText = ta.value;
             const { ok, bad } = parseLines(ta.value);
-            info.textContent = ta.value.trim() ? `${ok.length} address${ok.length === 1 ? '' : 'es'} ready${bad.length ? `, ${bad.length} line${bad.length === 1 ? '' : 's'} skipped (${bad[0].error})` : ''}.` : '';
+            info.textContent = ta.value.trim() ? `${ok.length} link${ok.length === 1 ? '' : 's'} ready${bad.length ? `, ${bad.length} line${bad.length === 1 ? '' : 's'} skipped (${bad[0].error})` : ''}.` : '';
             one.hidden = ok.length !== 1;
         };
         ta.addEventListener('input', update);
@@ -668,9 +669,9 @@
         };
         async function submit(extra = {}) {
             const { ok } = parseLines(ta.value);
-            if (!ok.length) return showResult(h('div', { class: 'shd-form-error', text: 'Add at least one http or https address.' }));
+            if (!ok.length) return showResult(h('div', { class: 'shd-form-error', text: 'Paste at least one web link first, starting with http:// or https://.' }));
             if (!(await allow(backend === 'native'))) return;
-            if (ok.length === 1 && S.settings.askInfo?.manual && !extra.duplicate) return details_(); // setting: File Information first
+            if (ok.length === 1 && S.settings.askInfo?.manual && !extra.duplicate) return details_(); // setting: show the details first
             const common = { queueId: queue, priority, source: view.addSource, paused: when_ === 'later', backend: engineOn ? backend : 'browser',
                 startAt: engineOn && backend === 'native' && startAt ? new Date(startAt).getTime() : undefined };
             if (ok.length === 1) {
@@ -685,28 +686,28 @@
             showResult(h('div', { class: 'mdl-sub' }, `Added ${r.added}.`, r.skipped.length ? ` Skipped ${r.skipped.length}: ${r.skipped.slice(0, 3).map(s => s.error).join(' ')}${r.skipped.length > 3 ? ' …' : ''}` : ''));
         }
         // Native scheduler: the engine starts it at this time even if the browser is closed.
-        const at = h('input', { type: 'datetime-local', class: 'form-control form-control-sm', style: 'width:13rem', title: 'Start at (native scheduler: runs with the browser closed)', 'aria-label': 'Start at (native engine)', hidden: backend !== 'native', onchange: (e) => { startAt = e.target.value; } });
-        one.replaceChildren(name, note, sum, btn('More options…', details_, 'btn-outline-secondary', 'bi-info-circle', { title: 'File information: size, resume support, folder, category, engine options' }));
+        const at = h('input', { type: 'datetime-local', class: 'form-control form-control-sm', style: 'width:13rem', title: 'Start at this time, even if the browser is closed', 'aria-label': 'Start at', hidden: backend !== 'native', onchange: (e) => { startAt = e.target.value; } });
+        one.replaceChildren(name, note, sum, btn('More options…', details_, 'btn-outline-secondary', 'bi-info-circle', { title: 'See the size, and choose the folder, category and more' }));
         update();
-        return panel('Add downloads', 'Type or paste addresses, use the clipboard, or drop links anywhere on this page.', iconBtn('Close', 'bi-x-lg', () => { view.addOpen = false; render(); }),
+        return panel('Add a download', 'Paste a link to a file. You can also drop links anywhere on this page.', iconBtn('Close', 'bi-x-lg', () => { view.addOpen = false; render(); }),
             body(ta, info,
                 h('div', { class: 'mdl-add-row' },
                     ctl(sel(S.queues.map(q => [q.id, q.name]), queue, (v) => { queue = v; }, 'Queue'), '9rem'),
                     ctl(sel([[1, 'Normal priority'], [2, 'High priority'], [0, 'Low priority']], priority, (v) => { priority = Number(v); }, 'Priority'), '9.5rem'),
-                    ctl(sel([['now', 'Start when the queue allows'], ['later', 'Add paused']], when_, (v) => { when_ = v; }, 'When'), '13rem'),
-                    engineOn && ctl(sel([['browser', 'Browser download'], ['native', 'Native engine']], backend, (v) => { backend = v; at.hidden = v !== 'native'; }, 'Download with'), '11rem'),
+                    ctl(sel([['now', 'Start now'], ['later', 'Start later (paused)']], when_, (v) => { when_ = v; }, 'When'), '13rem'),
+                    engineOn && ctl(sel([['browser', 'Your browser'], ['native', 'Download engine']], backend, (v) => { backend = v; at.hidden = v !== 'native'; }, 'Download with'), '11rem'),
                     engineOn && at,
                     btn('Paste from clipboard', async () => {
                         try { const t = await navigator.clipboard.readText(); ta.value = [ta.value.trim(), t.trim()].filter(Boolean).join('\n'); view.addSource = 'clipboard'; update(); }
                         catch { flash('The clipboard could not be read.'); }
                     }, 'btn-outline-secondary', 'bi-clipboard'),
-                    btn('Add', () => submit(), 'btn-primary', 'bi-plus-lg')),
+                    btn('Download', () => submit(), 'btn-primary', 'bi-download')),
                 h('div', { class: 'mdl-add-one-wrap' }, one), result));
         function duplicateChoice(existing, again, nameInput) {
             return h('div', { class: 'shd-note mt-2' }, h('span', { text: `${existing.filename} was already downloaded${existing.completedAt ? ` on ${when(existing.completedAt)}` : ''}.` }),
                 btn('Skip', () => showResult(null)),
                 btn('Keep both', () => again({ duplicate: 'allow', conflict: 'uniquify' }), 'btn-outline-secondary'),
-                btn('Rename…', () => { one.hidden = false; nameInput.focus(); showResult(h('div', { class: 'mdl-sub', text: 'Type the new name, then Add.' })); }, 'btn-outline-secondary'),
+                btn('Rename…', () => { one.hidden = false; nameInput.focus(); showResult(h('div', { class: 'mdl-sub', text: 'Type the new name, then choose Download.' })); }, 'btn-outline-secondary'),
                 twoStep('Replace the existing file', () => again({ duplicate: 'allow', conflict: 'overwrite' }), 'btn-outline-danger', 'bi-arrow-repeat'));
         }
     }
@@ -734,15 +735,15 @@
             h('span', { class: 'shd-tag', text: i.category === 'page' ? 'page' : (i.ext || label(i.category)) }),
             h('span', { class: 'mdl-pick-url', title: i.url, text: i.url }), i.text && h('span', { class: 'mdl-sub', text: i.text })));
         const count = h('span', { class: 'small text-body-secondary', text: `${f.chosen.size} chosen` });
-        return panel(`Choose links from ${host}`, `${items.length} link${items.length === 1 ? '' : 's'} found ${p.source === 'selection' ? 'in your selection' : 'on the page'}. Nothing is downloaded until you choose Add.`,
+        return panel(`Choose links from ${host}`, `${items.length} link${items.length === 1 ? '' : 's'} found ${p.source === 'selection' ? 'in your selection' : 'on the page'}. Nothing is downloaded until you choose Download.`,
             iconBtn('Close', 'bi-x-lg', () => { view.pick = null; history.replaceState(null, '', '#downloads'); render(); }),
             h('div', { class: 'shd-actions' },
                 ctl(sel([['files', 'Files only'], ['all', 'Everything'], ...[...groups].map(([k, v]) => [k, `${label(k)} (${v})`])], f.type, (v) => { f.type = v; render(); }, 'Show'), '12rem'),
                 h('input', { class: 'form-control form-control-sm', style: 'max-width:16rem', type: 'search', placeholder: 'Filter', 'aria-label': 'Filter links', value: f.q, onchange: (e) => { f.q = e.target.value; render(); } }),
                 btn('Choose all shown', () => { visible.forEach(i => f.chosen.add(i.url)); render(); }), btn('Choose none', () => { f.chosen.clear(); render(); })),
-            h('div', { class: 'mdl-pick-list' }, list.length ? list : empty('No links of this kind.')),
+            h('div', { class: 'mdl-pick-list' }, list.length ? list : empty('No links of this kind. Choose Everything to see all links.')),
             h('div', { class: 'shd-actions' }, count, ctl(sel(S.queues.map(q => [q.id, q.name]), queue, (v) => { queue = v; }, 'Queue'), '9rem'),
-                btn('Add chosen', async () => {
+                btn('Download chosen', async () => {
                     if (!f.chosen.size) return flash('Choose at least one link.');
                     if (!(await allow(S.settings.backend === 'native'))) return;
                     const r = await send('addMany', { reqs: [...f.chosen].map(url => ({ url, referrer: p.referrer || p.pageUrl })), common: { queueId: queue, source: p.source === 'selection' ? 'selection' : 'links', duplicate: 'skip' } });
@@ -766,7 +767,7 @@
             node('All downloads', 'bi-collection', all.length, !view.category && !view.queue, pick('', '')),
             h('div', { class: 'mdl-tree-group', text: 'Categories' }),
             ...S.categories.map(c => node(c.name, c.icon || 'bi-folder', all.filter(j => j.category === c.id).length, view.category === c.id, pick(c.id, ''))),
-            h('div', { class: 'mdl-tree-group', text: 'Queues' }),
+            h('div', { class: 'mdl-tree-group', text: 'Download queues' }),
             ...S.queues.map(q => node(q.name, q.running ? 'bi-play-circle' : 'bi-stop-circle', all.filter(j => j.queueId === q.id && live(j)).length, view.queue === q.id, pick('', q.id))));
     }
 
@@ -790,37 +791,37 @@
         const asked = /media=(\d+)/.exec(location.hash);
         if (asked) { mediaView.tabId = Number(asked[1]); history.replaceState(null, '', '#media'); setTimeout(scan, 0); }
         if (!tabs.some(t => t.id === mediaView.tabId)) mediaView.tabId = tabs.length ? (tabs.find(t => t.active) || tabs[0]).id : null;
-        const picker = panel('Find media on a tab', 'Reads the video and audio a page shows, only when you ask. Streams and protected video are listed with the reason they cannot be downloaded.',
-            btn(mediaView.busy ? 'Scanning…' : 'Scan', scan, 'btn-primary', 'bi-search', { disabled: mediaView.busy || !tabs.length }),
+        const picker = panel('Choose a page', 'Pick an open tab, then choose Find videos. If something cannot be downloaded, Marquis tells you why.',
+            btn(mediaView.busy ? 'Looking…' : 'Find videos', scan, 'btn-primary', 'bi-search', { disabled: mediaView.busy || !tabs.length }),
             tabs.length ? h('div', { class: 'shd-form' }, ctl(sel(tabs.map(t => [t.id, `${C.hostOf(t.url)}: ${(t.title || '').slice(0, 70)}`]), mediaView.tabId, (v) => { mediaView.tabId = Number(v); mediaView.result = null; render(); }, 'Tab'), '100%'))
-                : body(empty('No web pages are open.', 'bi-window')));
+                : body(empty('No web pages are open. Open the page with the video in another tab, then come back.', 'bi-window')));
         const r = mediaView.result;
         if (!r) return picker;
         if (!r.ok) return [picker, h('div', { class: 'mdl-notice mdl-tone-danger', role: 'status', text: r.error })];
-        const TAG = { file: ['Downloadable', 'success'], stream: ['Stream', 'muted'], hls: ['Stream', 'muted'], dash: ['Stream', 'muted'], protected: ['Protected', 'warning'], youtube: ['YouTube player', 'info'], unsupported: ['Unsupported', 'muted'] };
+        const TAG = { file: ['Can be downloaded', 'success'], stream: ['Streaming only', 'muted'], hls: ['Stream', 'muted'], dash: ['Stream', 'muted'], protected: ['Protected', 'warning'], youtube: ['YouTube player', 'info'], unsupported: ['Not available', 'muted'] };
         const STATE = { playing: 'Playing', paused: 'Paused', loading: 'Loading', ended: 'Ended', error: 'Cannot be played here' };
         const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
         const add = async (url, filename) => { if (!(await allow(S.settings.backend === 'native'))) return; const res = await send('add', { req: { url, filename, referrer: r.page.url, source: 'media' } }); flash(res.ok ? `Added ${res.job.filename}.` : res.error, res.ok ? 'success' : 'danger'); };
         const rows = r.items.map(it => [
             h('div', { class: 'mdl-name-text' }, h('span', { class: 'mdl-file', title: it.url || '', text: it.filename || it.title || (it.kind === 'audio' ? 'Audio' : 'Video') }),
                 h('span', { class: 'mdl-sub', title: it.url || '', text: it.url || it.frame || '' })),
-            h('div', { class: 'small' }, [it.picked ? 'Chosen player' : '', STATE[it.state] || '', it.width ? `${it.width}×${it.height}` : '', it.live ? 'Live' : it.duration ? mmss(it.duration) : '', it.type === 'stream' && it.hosts && it.hosts.length ? `from ${it.hosts.join(', ')}` : '', it.size ? C.fmtBytes(it.size) : '', it.mime || '',
+            h('div', { class: 'small' }, [it.picked ? 'The video you chose' : '', STATE[it.state] || '', it.width ? `${it.width}×${it.height}` : '', it.live ? 'Live' : it.duration ? mmss(it.duration) : '', it.type === 'stream' && it.hosts && it.hosts.length ? `from ${it.hosts.join(', ')}` : '', it.size ? C.fmtBytes(it.size) : '', it.mime || '',
                 it.variants && it.variants.length ? `qualities: ${it.variants.join(', ')}` : '', it.tracks && it.tracks.length ? `${it.tracks.length} subtitle track${it.tracks.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ')),
-            h('div', null, h('span', { class: `mdl-status mdl-tone-${it.type === 'file' && !it.confirmed ? 'muted' : TAG[it.type][1]}`, text: it.type === 'file' && !it.confirmed ? 'Direct file' : TAG[it.type][0] }), h('span', { class: 'mdl-sub', title: it.label, text: it.label }),
-                it.player && h('span', { class: 'mdl-sub', text: `Found in the page's ${it.player}` })),
+            h('div', null, h('span', { class: `mdl-status mdl-tone-${it.type === 'file' && !it.confirmed ? 'muted' : TAG[it.type][1]}`, text: it.type === 'file' && !it.confirmed ? 'File' : TAG[it.type][0] }), !(it.type === 'file' && it.confirmed) && h('span', { class: 'mdl-sub', title: it.label, text: it.label }),
+                it.player && h('span', { class: 'mdl-sub', title: 'Where Marquis found it', text: `Found in the page's ${it.player}` })),
             h('div', { class: 'mdl-actions' }, it.type === 'file' && btn('Download', () => add(it.url, it.filename), 'btn-primary', 'bi-download'),
                 (it.type === 'hls' || it.type === 'dash') && btn('Choose quality…', () => streamDialog(it, r.page), 'btn-outline-secondary', 'bi-sliders'),
                 (it.tracks || []).map(tr => btn(`Subtitles${tr.label ? ` (${tr.label})` : ''}`, () => add(tr.url), 'btn-outline-secondary', 'bi-badge-cc')),
-                it.url && iconBtn('Copy address', 'bi-clipboard', () => navigator.clipboard.writeText(it.url).then(() => flash('Address copied.', 'success'))))]);
+                it.url && iconBtn('Copy link', 'bi-clipboard', () => navigator.clipboard.writeText(it.url).then(() => flash('Link copied.', 'success'))))]);
         return [picker,
-            panel(`Media on ${r.page.site}`, r.page.title, null, rows.length ? table(['Media', 'Details', 'Status', ''], rows, '') : body(empty('No video or audio found on this page.', 'bi-film')))];
+            panel(`Found on ${r.page.site}`, r.page.title, null, rows.length ? table(['Name', 'Details', 'Can I download it?', ''], rows, '') : body(empty('No video or audio found on this page. If there is one, start playing it, then choose Find videos again.', 'bi-film')))];
     }
 
     // Stream (HLS/DASH): the manifest is read first; only an unencrypted, finished stream gets a Download button, and
     // only with the native engine (it fetches the parts in order and joins them; FFmpeg only if the user set it up).
     async function streamDialog(it, page) {
-        const out = h('div', null, h('span', { class: 'mdl-sub', text: 'Reading the stream…' }));
-        const d = dialog(`Stream: ${it.title || C.hostOf(it.url)}`, [h('div', { class: 'mdl-sub shd-mono mb-2', text: it.url }), out], [btn('Close', () => d.close())], { wide: true });
+        const out = h('div', null, h('span', { class: 'mdl-sub', text: 'Checking this video…' }));
+        const d = dialog(`Video: ${it.title || C.hostOf(it.url)}`, [h('div', { class: 'mdl-sub shd-mono mb-2', text: it.url }), out], [btn('Close', () => d.close())], { wide: true });
         const r = await send('streamInfo', { url: it.url, kind: it.type === 'dash' ? 'dash' : 'hls' });
         if (!r.ok) return out.replaceChildren(h('div', { class: 'shd-form-error', text: r.error }));
         if (r.blocked) return out.replaceChildren(h('div', { class: 'mdl-notice mdl-tone-warning', text: r.blocked }));
@@ -833,13 +834,13 @@
             audio.value = pick ? pick.value : '';
         };
         syncAudio();
-        const container = sel(r.containers.map(c => [c, c === 'ts' ? 'MPEG-TS (.ts)' : 'MP4 (.mp4)']), r.containers[0], () => {}, 'Container');
+        const container = sel(r.containers.map(c => [c, c === 'ts' ? 'TS (.ts)' : 'MP4 (.mp4)']), r.containers[0], () => {}, 'File type');
         const name = input(it.title || page.title || 'video', { 'aria-label': 'File name' });
         const err = h('div', { class: 'shd-form-error', role: 'status' });
         out.replaceChildren(
-            h('div', { class: 'mdl-notice mdl-tone-success', text: `This stream is not encrypted and is finished${r.duration ? ` (${Math.round(r.duration / 60)} min)` : ''}: it can be downloaded.` }),
-            h('div', { class: 'mdl-form-grid' }, field('Quality', video), field('Audio', audio, r.audio.length ? 'Separate audio is saved with the video.' : ''), field('Container', container), field('File name', name)),
-            h('div', { class: 'mdl-sub mb-2', text: caps.ffmpeg ? 'FFmpeg is set up: separate video and audio are joined into one file (no re-encoding).' : 'Without FFmpeg, separate video and audio are saved as two files next to each other (Options > Safety and media).' }),
+            h('div', { class: 'mdl-notice mdl-tone-success', text: `This video${r.duration ? ` (${Math.round(r.duration / 60)} min)` : ''} can be downloaded.` }),
+            h('div', { class: 'mdl-form-grid' }, field('Quality', video), field('Audio', audio, r.audio.length ? 'Separate audio is saved with the video.' : ''), field('File type', container), field('File name', name)),
+            h('div', { class: 'mdl-sub mb-2', text: caps.ffmpeg ? 'Picture and sound are joined into one file.' : 'Picture and sound may be saved as two files. To join them, set up FFmpeg (Settings > Advanced settings > Safety and media).' }),
             err);
         const foot = d.querySelector('.mdl-dialog-foot');
         foot.prepend(engineOn
@@ -848,17 +849,17 @@
                 if (!res.ok) { err.textContent = res.error; return; }
                 d.close(); flash(`Added ${res.job.filename}.`, 'success');
             }, 'btn-primary', 'bi-download')
-            : h('span', { class: 'small text-body-secondary', text: 'Stream downloads need the Marquis Download Engine (Options > Native engine).' }));
+            : h('span', { class: 'small text-body-secondary', text: 'This kind of video needs the Marquis Download Engine (Settings > Advanced settings).' }));
     }
 
     // ---------- Queues ----------
     function queues() {
         const all = [...S.jobs.values()];
         const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-        const top = panel('All queues', 'Downloads start in order: the Priority queue first, then the others. Paused and finished downloads do not count.',
+        const top = panel('All download queues', 'The Priority queue starts first, then the others.',
             h('div', { class: 'd-flex gap-2' }, btn('Start all', () => send('queueAll', { running: true }), 'btn-outline-secondary', 'bi-play-fill'), btn('Stop all', () => send('queueAll', { running: false }), 'btn-outline-secondary', 'bi-stop-fill')),
-            row('bi-speedometer2', 'Simultaneous downloads (all queues)', ctl(sel([1, 2, 3, 4, 5, 6, 8, 10].map(x => [x, String(x)]), S.settings.maxActive, (v) => send('setSettings', { patch: { maxActive: Number(v) } }), 'Simultaneous downloads'), '6rem'),
-                'More at once is not always faster: each download shares your connection.'));
+            row('bi-speedometer2', 'Downloads at the same time', ctl(sel([1, 2, 3, 4, 5, 6, 8, 10].map(x => [x, String(x)]), S.settings.maxActive, (v) => send('setSettings', { patch: { maxActive: Number(v) } }), 'Simultaneous downloads'), '6rem'),
+                'More at once is not always faster: they share your internet connection.'));
         const cards = [...S.queues].sort((a, b) => (a.kind === 'priority' ? -1 : 0) - (b.kind === 'priority' ? -1 : 0) || (a.order ?? 9) - (b.order ?? 9)).map(q => {
             const mine = all.filter(j => j.queueId === q.id);
             const act = mine.filter(j => j.status === 'active').length, waiting = mine.filter(j => j.status === 'queued').sort((a, b) => b.priority - a.priority || (a.position ?? a.createdAt) - (b.position ?? b.createdAt));
@@ -868,7 +869,7 @@
             const saveSc = (patch) => send('saveQueue', { queue: { id: q.id, schedule: { ...sc, ...patch } } });
             const scheduleRows = sc ? [
                 row('bi-clock', 'Start and stop on a schedule', sw('Start and stop on a schedule', sc.enabled, (v) => send('saveQueue', { queue: { id: q.id, schedule: { ...sc, enabled: v } } })),
-                    sc.enabled ? `Next start: ${nextStart ? when(nextStart) : 'none'}. Runs while the browser is open (Marquis extension scheduler); a start missed while it was closed happens when it opens.` : 'Off: start and stop this queue yourself.'),
+                    sc.enabled ? `Next start: ${nextStart ? when(nextStart) : 'none'}. Your browser must be open. If it was closed at that time, the queue starts when you open it.` : 'Off: start and stop this queue yourself.'),
                 sc.enabled && h('div', { class: 'shd-form' },
                     ctl(sel([['daily', 'Every week'], ['once', 'Once, on a date']], sc.mode || 'daily', (v) => saveSc({ mode: v }), 'Repeat'), '10rem'),
                     sc.mode === 'once' && h('input', { type: 'date', class: 'form-control form-control-sm', style: 'width:10rem', value: sc.date || '', 'aria-label': 'Date', onchange: (e) => saveSc({ date: e.target.value }) }),
@@ -886,17 +887,17 @@
                 h('div', { class: 'd-flex gap-2' },
                     q.running ? btn('Stop', () => send('queueRun', { id: q.id, running: false }), 'btn-outline-secondary', 'bi-stop-fill') : btn('Start', () => send('queueRun', { id: q.id, running: true }), 'btn-primary', 'bi-play-fill'),
                     q.kind === 'custom' && twoStep('Delete queue', () => send('deleteQueue', { id: q.id }))),
-                row('bi-layers', 'Downloads at once in this queue', ctl(sel([1, 2, 3, 4, 5, 6, 8, 10].map(x => [x, String(x)]), q.concurrency, (v) => send('saveQueue', { queue: { id: q.id, concurrency: Number(v) } }), 'Downloads at once'), '6rem'),
-                    q.running ? 'Running: waiting downloads start as places free up.' : 'Stopped: nothing in this queue starts; stopping paused what was running.'),
+                row('bi-layers', 'Downloads at the same time in this queue', ctl(sel([1, 2, 3, 4, 5, 6, 8, 10].map(x => [x, String(x)]), q.concurrency, (v) => send('saveQueue', { queue: { id: q.id, concurrency: Number(v) } }), 'Downloads at once'), '6rem'),
+                    q.running ? 'On: waiting downloads start by themselves.' : 'Stopped: nothing in this queue downloads until you choose Start.'),
                 ...scheduleRows,
-                row('bi-skip-end', 'When this queue runs out of downloads', h('div', { class: 'd-flex flex-wrap gap-2 align-items-center' },
+                row('bi-skip-end', 'When this queue is finished', h('div', { class: 'd-flex flex-wrap gap-2 align-items-center' },
                     ctl(sel([['', 'Do nothing more'], ...S.queues.filter(x => x.id !== q.id).map(x => [x.id, `Start ${x.name}`])], q.onDone?.next || '', (v) => send('saveQueue', { queue: { id: q.id, onDone: { ...(q.onDone || {}), next: v } } }), 'Then'), '12rem'),
                     h('label', { class: 'form-check mb-0 small' }, h('input', { type: 'checkbox', class: 'form-check-input', checked: !!q.onDone?.reveal, 'aria-label': 'Show the last file in its folder',
                         onchange: (e) => send('saveQueue', { queue: { id: q.id, onDone: { ...(q.onDone || {}), reveal: e.target.checked } } }) }), ' Show the last file in its folder')),
-                    'Runs once each time the queue empties. Marquis never shuts down or puts the computer to sleep.'),
-                S.native.status === 'connected' && row('bi-speedometer2', 'Speed limit for this queue (engine downloads)', ctl(sel([[0, 'No limit'], [128, '128 KB/s'], [256, '256 KB/s'], [512, '512 KB/s'], [1024, '1 MB/s'], [2048, '2 MB/s'], [5120, '5 MB/s']], q.limitKBps || 0,
-                    (v) => send('saveQueue', { queue: { id: q.id, limitKBps: Number(v) } }), 'Queue speed limit'), '9rem'), 'All engine downloads of this queue together. Browser downloads cannot be slowed down.'),
-                failed.length ? h('div', { class: 'shd-actions' }, btn(`Retry ${failed.length} failed`, async () => { for (const j of failed) await send('control', { id: j.id, cmd: 'retry' }); }, 'btn-outline-secondary', 'bi-arrow-clockwise')) : null,
+                    'Marquis never shuts down your computer or puts it to sleep.'),
+                S.native.status === 'connected' && row('bi-speedometer2', 'Speed limit for this queue', ctl(sel([[0, 'No limit'], [128, '128 KB/s'], [256, '256 KB/s'], [512, '512 KB/s'], [1024, '1 MB/s'], [2048, '2 MB/s'], [5120, '5 MB/s']], q.limitKBps || 0,
+                    (v) => send('saveQueue', { queue: { id: q.id, limitKBps: Number(v) } }), 'Queue speed limit'), '9rem'), 'Only for downloads made by the download engine. Your browser\'s own downloads cannot be slowed down.'),
+                failed.length ? h('div', { class: 'shd-actions' }, btn(`Try ${failed.length} failed again`, async () => { for (const j of failed) await send('control', { id: j.id, cmd: 'retry' }); }, 'btn-outline-secondary', 'bi-arrow-clockwise')) : null,
                 waiting.length ? table(['#', 'Waiting', 'Priority', ''], waiting.slice(0, 100).map((j, i) => [String(i + 1), h('span', { class: 'mdl-file', title: j.url, text: j.filename }),
                     ['Low', 'Normal', 'High'][j.priority],
                     h('div', { class: 'mdl-actions' }, iconBtn('Move up', 'bi-arrow-up', () => move(j, -1), { disabled: i === 0 }), iconBtn('Move down', 'bi-arrow-down', () => move(j, 1), { disabled: i === waiting.length - 1 }))]), '') : null);
@@ -915,9 +916,9 @@
     function categories() {
         const counts = new Map();
         S.jobs.forEach(j => counts.set(j.category, (counts.get(j.category) || 0) + 1));
-        const head = panel('Sorting into folders', 'Files are classified by your categories first (site, name pattern, extension, type), then by the built-in ones.', null,
+        const head = panel('Folders', null, null,
             row('bi-folder-symlink', 'Save each category in its own folder', sw('Save each category in its own folder', S.settings.categoryFolders, (v) => send('setSettings', { patch: { categoryFolders: v } })),
-                'Inside the browser\'s download folder (for example Downloads/Videos). Browsers do not let extensions save anywhere else; the native engine uses its own folder.'));
+                'For example, videos go to Downloads/Videos.'));
         const rowsEls = S.categories.map(c => {
             const folder = h('input', { class: 'form-control form-control-sm', value: c.folder || '', 'aria-label': `${c.name} folder` });
             const exts = h('input', { class: 'form-control form-control-sm', value: (c.exts || []).join(', '), 'aria-label': `${c.name} extensions`, disabled: c.id === 'other' });
@@ -927,14 +928,14 @@
         });
         const f = { name: h('input', { class: 'form-control form-control-sm', placeholder: 'Name', 'aria-label': 'Category name' }),
             folder: h('input', { class: 'form-control form-control-sm', placeholder: 'Folder (default: the name)', 'aria-label': 'Folder' }),
-            exts: h('input', { class: 'form-control form-control-sm', placeholder: 'Extensions: psd, ai', 'aria-label': 'Extensions' }),
-            mimes: h('input', { class: 'form-control form-control-sm', placeholder: 'Types: image/vnd.adobe', 'aria-label': 'MIME types' }),
-            sites: h('input', { class: 'form-control form-control-sm', placeholder: 'Sites: example.com', 'aria-label': 'Sites' }),
-            pattern: h('input', { class: 'form-control form-control-sm', placeholder: 'Name pattern: invoice-*.pdf', 'aria-label': 'File name pattern' }) };
+            exts: h('input', { class: 'form-control form-control-sm', placeholder: 'File endings: psd, ai', 'aria-label': 'Extensions' }),
+            mimes: h('input', { class: 'form-control form-control-sm', placeholder: 'File type: image/vnd.adobe', 'aria-label': 'MIME types' }),
+            sites: h('input', { class: 'form-control form-control-sm', placeholder: 'From website: example.com', 'aria-label': 'Sites' }),
+            pattern: h('input', { class: 'form-control form-control-sm', placeholder: 'File name like: invoice-*.pdf', 'aria-label': 'File name pattern' }) };
         const err = h('div', { class: 'shd-form-error' });
-        return [head, panel('Categories', 'Edit a folder or the extension list, then Save. Built-in categories cannot be deleted.', null,
-            table(['Category', 'Folder', 'Extensions', 'Files', ''], rowsEls, '')),
-        panel('New category', 'A file goes to the first of your categories it matches by site, name pattern, extension or type.', null,
+        return [head, panel('Categories', 'Change where a kind of file is saved, then choose Save.', null,
+            table(['Category', 'Folder', 'File endings', 'Files', ''], rowsEls, '')),
+        panel('New category', 'Fill in at least one rule. A file that matches it goes to this category.', null,
             h('div', { class: 'mdl-cat-form' }, Object.values(f), btn('Add category', async () => {
                 const r = await send('saveCategory', { category: { name: f.name.value, folder: f.folder.value || f.name.value, exts: f.exts.value, mimes: f.mimes.value, sites: f.sites.value, pattern: f.pattern.value } });
                 if (!r.ok) err.textContent = r.error; else Object.values(f).forEach(i => { i.value = ''; });
@@ -950,7 +951,7 @@
         const sum = (k) => recent.reduce((a, d) => a + (d[k] || 0), 0);
         const done = [...S.jobs.values()].filter(j => j.status === 'completed' && j.startedAt && j.completedAt > since && j.size);
         const avg = done.length ? done.reduce((a, j) => a + j.size, 0) / Math.max(1, done.reduce((a, j) => a + (j.completedAt - j.startedAt), 0) / 1000) : 0;
-        if (!recent.length) return panel('No data yet', 'Insights appear once downloads finish. They are counts kept on this device for 90 days.', null, body(empty('Nothing downloaded in the last 30 days.', 'bi-bar-chart')));
+        if (!recent.length) return panel('Nothing to show yet', 'Your numbers appear here once a download finishes. They stay on this device for 90 days.', null, body(empty('Nothing downloaded in the last 30 days.', 'bi-bar-chart')));
         const series = [];
         for (let i = 29; i >= 0; i--) { const key = DownloadStoreDay(Date.now() - i * 864e5); series.push({ day: key, value: (days.find(d => d.day === key) || {}).completed || 0 }); }
         const merge = (k) => { const m = new Map(); recent.forEach(d => Object.entries(d[k] || {}).forEach(([x, v]) => m.set(x, (m.get(x) || 0) + v))); return [...m].sort((a, b) => b[1] - a[1]).slice(0, 10); };
@@ -959,13 +960,13 @@
         return [h('div', { class: 'shd-tiles' },
             tile('bi-check2-circle', 'Completed', n(sum('completed')), 'last 30 days'),
             tile('bi-hdd', 'Downloaded', C.fmtBytes(sum('bytes')) || '0 B', 'last 30 days'),
-            tile('bi-speedometer', 'Average speed', avg ? C.fmtSpeed(avg) : 'n/a', done.length ? `over ${done.length} finished download${done.length === 1 ? '' : 's'}` : 'no timed downloads'),
+            tile('bi-speedometer', 'Average speed', avg ? C.fmtSpeed(avg) : 'n/a', done.length ? `over ${done.length} finished download${done.length === 1 ? '' : 's'}` : 'no finished downloads yet'),
             tile('bi-exclamation-octagon', 'Failed', n(sum('failed')), 'last 30 days')),
         panel('Completed downloads per day', 'Last 30 days.', null, body(chart(series, 'Completed downloads'))),
         h('div', { class: 'row g-3' },
             h('div', { class: 'col-lg-6' }, panel('By category', 'Last 30 days.', null, body(rank(merge('byCategory'), (k) => cat(k).name)))),
-            h('div', { class: 'col-lg-6' }, panel('By site', 'Last 30 days, top 10 host names.', null, body(rank(merge('bySite')))))),
-        panel('Why downloads failed', 'Downloads still in the list that failed.', null, body(rank([...reasons].sort((a, b) => b[1] - a[1]).slice(0, 8), (k) => k, 'No failed downloads in the list.')))];
+            h('div', { class: 'col-lg-6' }, panel('By website', 'Last 30 days, top 10 websites.', null, body(rank(merge('bySite')))))),
+        panel('Why downloads failed', 'Failed downloads still in your list.', null, body(rank([...reasons].sort((a, b) => b[1] - a[1]).slice(0, 8), (k) => k, 'No failed downloads in the list.')))];
     }
     const DownloadStoreDay = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
@@ -989,69 +990,70 @@
         const SITES = { origins: ['http://*/*', 'https://*/*'] }, DOWNLOADS = { permissions: ['downloads'] };
         // A feature whose permission is missing shows what it needs instead of a switch that does nothing.
         const feature = (ic_, label, name, isOn, set_, hint, missing) => (missing ? row(ic_, label, ask(missing), [hint, missing === SITES ? 'Not working: Marquis has no access to web pages.' : 'Not working: needs your permission to manage downloads.']) : row(ic_, label, sw(name, isOn, set_), hint));
-        const SECTIONS = [['opt-status', 'Status'], ['opt-perm', 'Permissions'], ['opt-dl', 'Downloading'], ['opt-capture', 'Capture'], ['opt-notify', 'Notifications'], ['opt-engine', 'Engine'], ['opt-quota', 'Quotas'],
-            ...(engineOn ? [['opt-conn', 'Connections'], ['opt-servers', 'Servers'], ['opt-proxy', 'Proxy'], ['opt-safety', 'Safety and media']] : []), ['opt-data', 'Data']];
-        const nav = h('nav', { class: 'mdl-optnav', 'aria-label': 'Option sections' }, SECTIONS.map(([id, label]) => h('button', { type: 'button', class: 'btn btn-sm btn-outline-secondary', onclick: () => $(id)?.scrollIntoView({ block: 'start' }) }, label)));
         const tag = (id, el) => { el.id = id; return el; };
+        const jump = (id) => { const box = $(id)?.closest('details'); if (box) box.open = true; $(id)?.scrollIntoView({ block: 'start' }); };
+        const nav = (label, list) => h('nav', { class: 'mdl-optnav', 'aria-label': label }, list.map(([id, text]) => h('button', { type: 'button', class: 'btn btn-sm btn-outline-secondary', onclick: () => jump(id) }, text)));
         const script = (isOn) => (!isOn ? 'Off' : !P.sites ? 'Needs access to web pages' : P.pageScript ? 'On' : `Could not start${P.pageScriptError ? `: ${P.pageScriptError}` : ''}`);
-        const states = [['Floating video control', script(s.videoControl), s.videoControl && !P.sites && ask(SITES)], ['Button next to links to files', script(s.floating)], ['Right-click menu', s.contextMenu ? 'On' : 'Off'],
-            ['Modifier clicks', s.modifiers ? `${script(true)} (${keyName(s.keys.force)})` : 'Off'], ['Automatic capture', !ic.enabled ? 'Off' : P.downloads ? 'On' : 'Needs permission to manage downloads'],
-            ['Excluded websites', s.floatingExclude.length ? s.floatingExclude.join(', ') : 'None'], ['Permission to manage downloads', P.downloads ? 'Allowed' : 'Not allowed', !P.downloads && ask(DOWNLOADS)], ['Native engine', engineOn ? 'Connected' : 'Not connected']];
-        return [nav,
-            tag('opt-status', panel('Status', 'What works right now.', null, table(['Feature', 'State', ''], states.map(([name, state, action]) => [name, state, h('div', { class: 'mdl-actions' }, action || null)]), ''))),
-            tag('opt-perm', panel('Permissions', 'Each is asked for only when needed, and can be taken back here.', null,
-                perm('downloads', 'Manage downloads', 'Start, pause, resume and capture downloads.', 'bi-download'),
-                perm('downloads.open', 'Open finished files from this page', 'Without it, use Show in folder. Programs are never opened from here.', 'bi-box-arrow-up-right'))),
+        const states = [['Button on videos', script(s.videoControl), s.videoControl && !P.sites && ask(SITES)], ['Button next to links to files', script(s.floating)], ['Right-click menu', s.contextMenu ? 'On' : 'Off'],
+            ['Click with a key held', s.modifiers ? `${script(true)} (${keyName(s.keys.force)})` : 'Off'], ['Add the browser\'s own downloads', !ic.enabled ? 'Off' : P.downloads ? 'On' : 'Needs permission to manage downloads'],
+            ['Websites without buttons', s.floatingExclude.length ? s.floatingExclude.join(', ') : 'None'], ['Permission to manage downloads', P.downloads ? 'Allowed' : 'Not allowed', !P.downloads && ask(DOWNLOADS)], ['Download engine', engineOn ? 'Connected' : 'Not connected']];
+        return [nav('Settings sections', [['opt-dl', 'Downloading'], ['opt-capture', 'On web pages'], ['opt-notify', 'Notifications'], ['opt-perm', 'Permissions'], ['opt-data', 'Your list'], ['opt-advanced', 'Advanced settings']]),
             tag('opt-dl', panel('Downloading', null, null,
+                row('bi-speedometer2', 'Downloads at the same time', ctl(sel([1, 2, 3, 4, 5, 6, 8, 10].map(x => [x, String(x)]), s.maxActive, (v) => set({ maxActive: Number(v) }), 'Downloads at the same time'), '6rem')),
                 row('bi-files', 'When a file with the same name exists', ctl(sel([['uniquify', 'Keep both'], ['overwrite', 'Replace it']], s.conflict, (v) => set({ conflict: v }), 'Same name')),
-                    s.conflict === 'overwrite' ? 'Replace deletes the older file with that name when the new one is saved.' : 'The new file gets a number, like report (1).pdf.'),
-                row('bi-link-45deg', 'When the same address is added again', ctl(sel([['ask', 'Ask me'], ['skip', 'Skip it'], ['allow', 'Download it again']], s.duplicate, (v) => set({ duplicate: v }), 'Same address')),
-                    'Compared by address (not by file name), ignoring tracking and signature parameters.'),
-                row('bi-info-circle', 'Show file information before adding an address', sw('File information for addresses', s.askInfo.manual, (v) => set({ askInfo: { manual: v } })),
-                    'A single address typed or pasted opens the File Information window (size, resume support, folder, category, engine options) instead of starting at once.'),
-                row('bi-info-square', 'Show file information for links taken from pages', sw('File information for captured links', s.askInfo.capture, (v) => set({ askInfo: { capture: v } })),
-                    'Right-click, floating button and Shift+Alt downloads open the File Information window here first. Nothing starts until you choose.'),
-                row('bi-speedometer2', 'Simultaneous downloads (all queues)', ctl(sel([1, 2, 3, 4, 5, 6, 8, 10].map(x => [x, String(x)]), s.maxActive, (v) => set({ maxActive: Number(v) }), 'Simultaneous downloads'), '6rem')))),
-            tag('opt-capture', panel('Capture from web pages', 'How Marquis takes downloads from the pages you visit. Changes apply to open pages at once.', null,
-                row('bi-mouse2', 'Right-click menu', sw('Right-click menu', s.contextMenu, (v) => set({ contextMenu: v })), 'Download a link, image, audio or video file, the links in a selection, or choose links on a page.'),
-                feature('bi-play-btn', 'Floating video control', 'Floating video control', s.videoControl, (v) => set({ videoControl: v }), 'A small Marquis button in the corner of the video you point at. It downloads direct files and opens the Media Grabber for other players; YouTube and protected video are recognised, not downloaded.', !P.sites && SITES),
-                feature('bi-cursor', 'Button next to links to files', 'File link button', s.floating, (v) => set({ floating: v }), 'The same button beside links to archives, documents, programs and media.', !P.sites && SITES),
-                (s.videoControl || s.floating) && h('div', { class: 'shd-panel-body' }, h('div', { class: 'small fw-semibold mb-1', text: 'Websites without these buttons (one per line)' }),
-                    listInput(s.floatingExclude, 'Sites without the floating button', (v) => set({ floatingExclude: v }), 3, 'example.com')),
-                row('bi-keyboard', `${keyName(s.keys.force)}+click a link to download it with Marquis`, sw('Modifier click downloads', s.modifiers, (v) => set({ modifiers: v })), 'Other clicks are never changed.'),
-                s.modifiers && row('bi-keyboard', 'Keys for "download with Marquis"', chordSel('Download with Marquis keys', s.keys.force, (v) => set({ keys: { force: v } })), 'Held while clicking a link. Must differ from the bypass keys.'),
-                feature('bi-funnel', 'Capture downloads the browser starts', 'Capture downloads', ic.enabled, (v) => set({ intercept: { enabled: v } }),
-                    `Matching downloads join the Marquis list (queue, category, history). The browser keeps doing the transfer. ${s.keys.bypass ? `Hold ${keyName(s.keys.bypass)} while clicking a link to leave that download alone. ` : ''}Private windows are never captured.`, !P.downloads && DOWNLOADS),
-                ic.enabled && engineOn && row('bi-cpu', 'Let the engine take captured downloads over', sw('Engine takes captured downloads over', ic.engine, (v) => set({ intercept: { engine: v } })),
-                    'The browser\'s download waits until the engine has started the same file, and continues if the engine cannot have it (for example when the site needs your sign-in).'),
-                ic.enabled && row('bi-keyboard', 'Keys that leave a download to the browser', chordSel('Bypass keys', s.keys.bypass, (v) => set({ keys: { bypass: v } })), 'Held while clicking a link: that one download is not captured.'),
-                ic.enabled && h('div', { class: 'shd-panel-body mdl-capture' },
-                    h('label', { class: 'form-label small', text: 'File extensions (empty = use types below, or all)' }),
-                    listInput(ic.exts, 'Captured extensions', (v) => set({ intercept: { exts: v.join(' ').split(/[\s,]+/) } }), 2, 'zip exe pdf'),
-                    h('label', { class: 'form-label small mt-2', text: 'Content types (a download matching an extension OR a type is captured)' }),
-                    listInput(ic.mimes, 'Captured content types', (v) => set({ intercept: { mimes: v.join(' ').split(/[\s,]+/) } }), 2, 'application/zip video/'),
-                    h('div', { class: 'd-flex flex-wrap gap-3 mt-2' },
-                        h('label', { class: 'small' }, 'Smallest file (KB, 0 = any)', h('input', { type: 'number', min: '0', class: 'form-control form-control-sm', style: 'max-width:10rem', value: String(ic.minSizeKB), 'aria-label': 'Smallest file in KB', onchange: (e) => set({ intercept: { minSizeKB: Number(e.target.value) } }) })),
-                        h('label', { class: 'small' }, 'Largest file (KB, 0 = any)', h('input', { type: 'number', min: '0', class: 'form-control form-control-sm', style: 'max-width:10rem', value: String(ic.maxSizeKB || 0), 'aria-label': 'Largest file in KB', onchange: (e) => set({ intercept: { maxSizeKB: Number(e.target.value) } }) }))),
-                    h('label', { class: 'form-label small mt-2', text: 'Never capture from these sites' }),
-                    listInput(ic.excludeSites, 'Sites never captured', (v) => set({ intercept: { excludeSites: v } }), 2, 'example.com'),
-                    h('label', { class: 'form-label small mt-2', text: 'Never capture addresses containing (* wildcards)' }),
-                    listInput(ic.excludeUrls, 'Addresses never captured', (v) => set({ intercept: { excludeUrls: v } }), 2, '*/private/*')))),
+                    s.conflict === 'overwrite' ? 'The older file with that name is deleted when the new one is saved.' : 'The new file gets a number, like report (1).pdf.'),
+                row('bi-link-45deg', 'When you add the same link again', ctl(sel([['ask', 'Ask me'], ['skip', 'Skip it'], ['allow', 'Download it again']], s.duplicate, (v) => set({ duplicate: v }), 'Same link'))))),
+            tag('opt-capture', panel('On web pages', 'Ways to download from the pages you visit.', null,
+                row('bi-mouse2', 'Right-click menu', sw('Right-click menu', s.contextMenu, (v) => set({ contextMenu: v })), 'Right-click a link, picture, video or page to download with Marquis.'),
+                feature('bi-play-btn', 'Button on videos', 'Button on videos', s.videoControl, (v) => set({ videoControl: v }), 'Point at a video to see a small Marquis button. It downloads the video when the website allows it, or tells you why it cannot. YouTube videos cannot be downloaded.', !P.sites && SITES),
+                feature('bi-cursor', 'Button next to links to files', 'File link button', s.floating, (v) => set({ floating: v }), 'Point at a link to a document, archive, program, picture or video to see the same button.', !P.sites && SITES),
+                (s.videoControl || s.floating) && h('div', { class: 'shd-panel-body' }, h('div', { class: 'small fw-semibold mb-1', text: 'Do not show these buttons on (one website per line)' }),
+                    listInput(s.floatingExclude, 'Websites without buttons', (v) => set({ floatingExclude: v }), 2, 'example.com')))),
             tag('opt-notify', panel('Notifications', null, null,
-                row('bi-bell', 'When a download completes', sw('Notify on completion', s.notifyComplete, (v) => set({ notifyComplete: v }))),
+                row('bi-bell', 'When a download is finished', sw('Notify on completion', s.notifyComplete, (v) => set({ notifyComplete: v }))),
                 row('bi-exclamation-triangle', 'When a download fails', sw('Notify on failure', s.notifyFail, (v) => set({ notifyFail: v }))),
-                row('bi-volume-up', 'Play a sound when a download completes', sw('Completion sound', s.sound, (v) => set({ sound: v })), 'Only while this page is open (the background worker cannot play sound).'),
-                row('bi-bell-slash', 'Silent mode', sw('Silent mode', s.silent, (v) => set({ silent: v })), 'No pop-ups from the Download Manager at all.'),
-                row('bi-clipboard-check', 'Offer file links from the clipboard', sw('Clipboard links', s.clipboard, (v) => set({ clipboard: v })), 'When this page comes to the front, links to files on the clipboard are offered (never added by themselves).'))),
-            tag('opt-engine', nativePanel(native)),
-            tag('opt-quota', quotaPanel()),
-            ...(engineOn ? engineOptions() : []),
-            tag('opt-data', panel('Data', 'Download records (names, addresses with secrets removed, sizes, dates) stay in this browser. Files are never stored by the extension.', null,
+                row('bi-volume-up', 'Play a sound when a download is finished', sw('Completion sound', s.sound, (v) => set({ sound: v })), 'Only while this page is open.'),
+                row('bi-bell-slash', 'Silent mode', sw('Silent mode', s.silent, (v) => set({ silent: v })), 'No download notifications at all.'),
+                row('bi-clipboard-check', 'Offer links you copied', sw('Clipboard links', s.clipboard, (v) => set({ clipboard: v })), 'When you come back to this page, Marquis offers to download the file links you copied.'))),
+            tag('opt-perm', panel('Permissions', 'Your browser asks before Marquis gets a permission. You can take it back here.', null,
+                perm('downloads', 'Manage downloads', 'Start, pause and resume downloads.', 'bi-download'),
+                perm('downloads.open', 'Open finished files from this page', 'Without it, use Show in folder. Programs are never opened from here.', 'bi-box-arrow-up-right'))),
+            tag('opt-data', panel('Your list', 'The list of your downloads stays in this browser. Clearing it does not delete your files.', null,
                 h('div', { class: 'shd-actions' },
-                    btn('Export list (CSV)', exportCsv, 'btn-outline-secondary', 'bi-filetype-csv'),
-                    btn('Export addresses (text)', exportUrls, 'btn-outline-secondary', 'bi-file-earmark-text', { title: 'One address per line (secrets removed), to import in another browser' }),
-                    btn('Import addresses…', importUrls, 'btn-outline-secondary', 'bi-upload', { title: 'A text file with one address per line goes to the Add form; nothing starts by itself' }),
-                    twoStep('Clear finished and cancelled downloads from the list', async () => { const r = await send('clearHistory'); flash(`Removed ${r.removed || 0} records. Files on disk stay.`, 'success'); }, 'btn-outline-danger', 'bi-trash'))))
+                    btn('Save as spreadsheet (CSV)', exportCsv, 'btn-outline-secondary', 'bi-filetype-csv'),
+                    btn('Save links (text)', exportUrls, 'btn-outline-secondary', 'bi-file-earmark-text', { title: 'One link per line, to open in another browser. Private parts of the links are removed.' }),
+                    btn('Add links from a file…', importUrls, 'btn-outline-secondary', 'bi-upload', { title: 'A text file with one link per line. Nothing starts by itself.' }),
+                    twoStep('Clear finished downloads from the list', async () => { const r = await send('clearHistory'); flash(`Removed ${r.removed || 0} from the list. Your files stay.`, 'success'); }, 'btn-outline-danger', 'bi-trash')))),
+            advanced('Automatic downloads, keyboard shortcuts, data limits and the download engine. Most people never need these.', { class: 'mdl-advanced', id: 'opt-advanced', open: view.advanced, ontoggle: (e) => { view.advanced = e.target.open; } },
+                nav('Advanced sections', [['opt-status', 'What works now'], ['opt-info', 'Before downloading'], ['opt-auto', 'Automatic and shortcuts'], ['opt-quota', 'Limits'], ['opt-engine', 'Download engine'],
+                    ...(engineOn ? [['opt-conn', 'Connections'], ['opt-servers', 'Servers'], ['opt-proxy', 'Proxy'], ['opt-safety', 'Safety and media']] : [])]),
+                tag('opt-status', panel('What works now', 'Look here when a button or menu does not appear.', null, table(['Feature', 'State', ''], states.map(([name, state, action]) => [name, state, h('div', { class: 'mdl-actions' }, action || null)]), ''))),
+                tag('opt-info', panel('Before downloading', 'See the size and choose the name and folder before a download starts.', null,
+                    row('bi-info-circle', 'Show details for links I add', sw('Details for links I add', s.askInfo.manual, (v) => set({ askInfo: { manual: v } }))),
+                    row('bi-info-square', 'Show details for downloads from web pages', sw('Details for downloads from pages', s.askInfo.capture, (v) => set({ askInfo: { capture: v } })), 'For the right-click menu, the buttons on pages and keyboard shortcuts.'))),
+                tag('opt-auto', panel('Automatic downloads and shortcuts', null, null,
+                    row('bi-keyboard', `${keyName(s.keys.force)}+click a link to download it with Marquis`, sw('Download with a key held', s.modifiers, (v) => set({ modifiers: v })), 'Normal clicks never change.'),
+                    s.modifiers && row('bi-keyboard', 'Keys to hold', chordSel('Download with Marquis keys', s.keys.force, (v) => set({ keys: { force: v } })), 'Must differ from the keys that leave a download to your browser.'),
+                    feature('bi-funnel', 'Add the browser\'s own downloads to My Downloads', 'Add browser downloads', ic.enabled, (v) => set({ intercept: { enabled: v } }),
+                        `Your browser still downloads the file; it also appears in your list here. ${s.keys.bypass ? `Hold ${keyName(s.keys.bypass)} while clicking a link to leave that one out. ` : ''}Never in private windows.`, !P.downloads && DOWNLOADS),
+                    ic.enabled && engineOn && row('bi-cpu', 'Let the download engine take them over', sw('Engine takes browser downloads over', ic.engine, (v) => set({ intercept: { engine: v } })),
+                        'If the engine cannot get a file (for example because you must sign in), your browser continues it.'),
+                    ic.enabled && row('bi-keyboard', 'Keys that leave a download to your browser', chordSel('Bypass keys', s.keys.bypass, (v) => set({ keys: { bypass: v } })), 'Hold them while clicking a link.'),
+                    ic.enabled && h('div', { class: 'shd-panel-body mdl-capture' },
+                        h('label', { class: 'form-label small', text: 'Only these file endings (empty = every file, or the types below)' }),
+                        listInput(ic.exts, 'Captured extensions', (v) => set({ intercept: { exts: v.join(' ').split(/[\s,]+/) } }), 2, 'zip exe pdf'),
+                        h('label', { class: 'form-label small mt-2', text: 'Only these file types (a file that matches either list is added)' }),
+                        listInput(ic.mimes, 'Captured content types', (v) => set({ intercept: { mimes: v.join(' ').split(/[\s,]+/) } }), 2, 'application/zip video/'),
+                        h('div', { class: 'd-flex flex-wrap gap-3 mt-2' },
+                            h('label', { class: 'small' }, 'Smallest file (KB, 0 = any)', h('input', { type: 'number', min: '0', class: 'form-control form-control-sm', style: 'max-width:10rem', value: String(ic.minSizeKB), 'aria-label': 'Smallest file in KB', onchange: (e) => set({ intercept: { minSizeKB: Number(e.target.value) } }) })),
+                            h('label', { class: 'small' }, 'Largest file (KB, 0 = any)', h('input', { type: 'number', min: '0', class: 'form-control form-control-sm', style: 'max-width:10rem', value: String(ic.maxSizeKB || 0), 'aria-label': 'Largest file in KB', onchange: (e) => set({ intercept: { maxSizeKB: Number(e.target.value) } }) }))),
+                        h('label', { class: 'form-label small mt-2', text: 'Never from these websites' }),
+                        listInput(ic.excludeSites, 'Sites never captured', (v) => set({ intercept: { excludeSites: v } }), 2, 'example.com'),
+                        h('label', { class: 'form-label small mt-2', text: 'Never when the link contains (* stands for anything)' }),
+                        listInput(ic.excludeUrls, 'Addresses never captured', (v) => set({ intercept: { excludeUrls: v } }), 2, '*/private/*')))),
+                tag('opt-quota', quotaPanel()),
+                tag('opt-engine', nativePanel(native)),
+                ...(engineOn ? engineOptions() : []))
         ];
     }
 
@@ -1060,12 +1062,12 @@
         const set = (patch) => send('setSettings', { patch });
         // Quotas
         const quotas = S.settings.quotas || [];
-        const qMb = input('', { type: 'number', min: '1', 'aria-label': 'Quota size (MB)', placeholder: 'MB' });
-        const qWin = sel([[3600, 'per hour'], [21600, 'per 6 hours'], [86400, 'per day']], 3600, () => {}, 'Quota window');
+        const qMb = input('', { type: 'number', min: '1', 'aria-label': 'Limit (MB)', placeholder: 'MB' });
+        const qWin = sel([[3600, 'per hour'], [21600, 'per 6 hours'], [86400, 'per day']], 3600, () => {}, 'Limit period');
         const win = (s) => ({ 3600: 'hour', 21600: '6 hours', 86400: 'day' }[s] || `${Math.round(s / 60)} minutes`);
-        return panel('Download quotas', 'A rolling limit on how much is downloaded. When it is reached, downloads pause and nothing new starts; they continue by themselves when the window allows. Browser and engine downloads are counted separately.', null,
-                quotas.length ? table(['Limit', 'Window', ''], quotas.map((q, i) => [`${n(q.mb)} MB`, `per ${win(q.seconds)}`, iconBtn('Remove quota', 'bi-x-lg', () => set({ quotas: quotas.filter((_, k) => k !== i) }))]), '') : body(h('div', { class: 'small text-body-secondary', text: 'No quota.' })),
-                h('div', { class: 'shd-form' }, qMb, ctl(qWin, '9rem'), btn('Add quota', () => { if (!(Number(qMb.value) > 0)) return flash('Type the number of MB.'); set({ quotas: [...quotas, { mb: Number(qMb.value), seconds: Number(qWin.value) }] }); }, 'btn-primary', 'bi-plus-lg')));
+        return panel('Download limits', 'Useful for a limited internet plan. When a limit is reached, downloads pause and continue by themselves later.', null,
+                quotas.length ? table(['Limit', 'Period', ''], quotas.map((q, i) => [`${n(q.mb)} MB`, `per ${win(q.seconds)}`, iconBtn('Remove limit', 'bi-x-lg', () => set({ quotas: quotas.filter((_, k) => k !== i) }))]), '') : body(h('div', { class: 'small text-body-secondary', text: 'No limit set.' })),
+                h('div', { class: 'shd-form' }, qMb, ctl(qWin, '9rem'), btn('Add limit', () => { if (!(Number(qMb.value) > 0)) return flash('Type the number of MB.'); set({ quotas: [...quotas, { mb: Number(qMb.value), seconds: Number(qWin.value) }] }); }, 'btn-primary', 'bi-plus-lg')));
     }
 
     // Engine options: shown only while the engine is connected (each one changes what the engine does).
@@ -1130,16 +1132,16 @@
             if (!file) return;
             if (file.size > 5 * 1024 * 1024) return flash('That file is larger than 5 MB.');
             const lines = parseLines(await file.text()).ok;
-            if (!lines.length) return flash('No web addresses in that file.');
+            if (!lines.length) return flash('No web links in that file.');
             view.addText = [view.addText.trim(), ...lines].filter(Boolean).join('\n'); view.addSource = 'manual'; view.addOpen = true;
             location.hash = 'downloads';
         } });
         f.click();
     }
-    // Native engine: real controls only once the engine answered; before that, how to install it.
+    // Download engine: real controls only once the engine answered; before that, how to install it.
     function nativePanel(native) {
         const s = S.settings, set = (patch) => send('setSettings', { patch });
-        const desc = 'A separate desktop app: several connections per file where the server allows it, resume checked with the server, real speed limits, and a scheduler that runs with the browser closed.';
+        const desc = 'An optional desktop app for Windows. It can download faster, limit the speed and run with the browser closed.';
         const connect = async () => {
             if (!(await chrome.permissions.contains({ permissions: ['nativeMessaging'] })) && !(await chrome.permissions.request({ permissions: ['nativeMessaging'] }).catch(() => false))) return flash('Talking to the engine was not allowed.');
             const r = await send('native', { cmd: 'connect' });
@@ -1150,8 +1152,8 @@
             const firefox = chrome.runtime.getURL('').startsWith('moz-extension:');
             const cmd = `dotnet MarquisDownloadEngine.dll install ${firefox ? '--firefox' : `--chrome-id ${chrome.runtime.id}`}`;
             const label = { 'not-installed': 'Not installed for this browser', error: 'Could not talk to the engine', connecting: 'Connecting…' }[native.status] || 'Not connected';
-            return panel('Native engine', desc, btn('Connect', connect, 'btn-primary', 'bi-plug'),
-                row('bi-cpu', label, null, [native.error ? `The browser said: ${native.error}` : '', 'Until then downloads run in the browser: one connection each, the browser\'s own resume, no speed limit.'].filter(Boolean)),
+            return panel('Download engine', desc, btn('Connect', connect, 'btn-primary', 'bi-plug'),
+                row('bi-cpu', label, null, [native.error ? `Your browser said: ${native.error}` : '', 'You do not need it: downloads work in your browser.'].filter(Boolean)),
                 h('div', { class: 'shd-panel-body' },
                     h('div', { class: 'small fw-semibold mb-1', text: 'Install once (Windows, needs the .NET 10 runtime)' }),
                     h('div', { class: 'small text-body-secondary mb-2', text: 'Build or unpack the engine folder (see native/README.md), run this command in it, then choose Connect.' }),
@@ -1159,13 +1161,13 @@
                         btn('Copy', () => navigator.clipboard.writeText(cmd).then(() => flash('Copied.', 'success')), 'btn-outline-secondary', 'bi-clipboard'))));
         }
         const PROFILE = { balanced: ['Balanced', 'Up to 4 connections per file, added only while each one makes it faster.'], max: ['Maximum', 'Up to 16 connections and smaller parts, still added only while they help.'], low: ['Low bandwidth', 'One connection per file.'] };
-        return panel('Native engine', desc, btn('Disconnect', async () => { await send('native', { cmd: 'disconnect' }); refresh(); }, 'btn-outline-secondary', 'bi-plug'),
-            row('bi-cpu', `Connected: Marquis Download Engine ${native.version || ''}`, null, `Saves into ${native.root || 'its folder'}.`),
+        return panel('Download engine', desc, btn('Disconnect', async () => { await send('native', { cmd: 'disconnect' }); refresh(); }, 'btn-outline-secondary', 'bi-plug'),
+            row('bi-cpu', `Connected: Marquis Download Engine ${native.version || ''}`, null, `Saves into ${native.root || 'its own folder'}.`),
             row('bi-hdd-network', 'Use the engine for new downloads', sw('Use the engine for new downloads', s.backend === 'native', (v) => set({ backend: v ? 'native' : 'browser' })),
-                'A file the server refuses to the engine (it may need your sign-in) goes back to the browser automatically.'),
+                'If a website refuses the engine (for example because you must sign in), your browser downloads the file instead.'),
             row('bi-sliders2', 'Connection profile', ctl(sel(Object.entries(PROFILE).map(([k, v]) => [k, v[0]]), s.native.profile, (v) => set({ native: { profile: v } }), 'Connection profile')), PROFILE[s.native.profile][1]),
-            row('bi-speedometer2', 'Speed limit for engine downloads', ctl(sel([[0, 'No limit'], [128, '128 KB/s'], [256, '256 KB/s'], [512, '512 KB/s'], [1024, '1 MB/s'], [2048, '2 MB/s'], [5120, '5 MB/s'], [10240, '10 MB/s']], s.native.limitKBps, (v) => set({ native: { limitKBps: Number(v) } }), 'Speed limit')), 'Enforced by the engine on the bytes it reads, for all its downloads together.'),
-            row('bi-diagram-2', 'Connections per server', ctl(sel([1, 2, 4, 6, 8, 12, 16].map(x => [x, String(x)]), s.native.maxPerServer, (v) => set({ native: { maxPerServer: Number(v) } }), 'Connections per server')), 'All engine downloads together, per host.'));
+            row('bi-speedometer2', 'Speed limit for engine downloads', ctl(sel([[0, 'No limit'], [128, '128 KB/s'], [256, '256 KB/s'], [512, '512 KB/s'], [1024, '1 MB/s'], [2048, '2 MB/s'], [5120, '5 MB/s'], [10240, '10 MB/s']], s.native.limitKBps, (v) => set({ native: { limitKBps: Number(v) } }), 'Speed limit')), 'For all downloads made by the engine together.'),
+            row('bi-diagram-2', 'Connections per server', ctl(sel([1, 2, 4, 6, 8, 12, 16].map(x => [x, String(x)]), s.native.maxPerServer, (v) => set({ native: { maxPerServer: Number(v) } }), 'Connections per server')), 'For all downloads made by the engine from one website.'));
     }
     function exportCsv() {
         const cell = (v) => { const s = String(v ?? ''); const safe = /^[=+\-@]/.test(s) ? `'${s}` : s; return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe; };
@@ -1187,7 +1189,7 @@
         history.replaceState(null, '', away ? before : '#site-crawl');
         let value = m[2];
         try { value = decodeURIComponent(value); } catch { /* as it is */ }
-        if (m[1] === 'run') { SiteGrabber.runProject(value.replace(/\W/g, '')); if (away) flash('A scheduled Site Grabber crawl has started. It is under Site Grabber.', 'info'); return; }
+        if (m[1] === 'run') { SiteGrabber.runProject(value.replace(/\W/g, '')); if (away) flash('A scheduled website scan has started. See Scan Website.', 'info'); return; }
         const no = SiteGrabber.begin(value);
         if (no) flash(no);
     }
@@ -1234,9 +1236,9 @@
             const files = MarquisUrlList.extract(t).filter(u => /\.[a-z0-9]{2,5}(\?|$)/i.test(new URL(C.checkUrl(u).url || 'https://x/').pathname));
             if (!files.length) return;
             view.notice = null;
-            flash(`${files.length} file link${files.length === 1 ? '' : 's'} on the clipboard.`, 'info');
+            flash(`${files.length} file link${files.length === 1 ? '' : 's'} copied.`, 'info');
             const el = $('dmNotice');
-            if (el) el.append(' ', btn('Add to the form', () => { view.addText = [view.addText.trim(), ...files].filter(Boolean).join('\n'); view.addSource = 'clipboard'; view.addOpen = true; render(); }, 'btn-link btn-sm p-0'));
+            if (el) el.append(' ', btn('Add to My Downloads', () => { view.addText = [view.addText.trim(), ...files].filter(Boolean).join('\n'); view.addSource = 'clipboard'; view.addOpen = true; render(); }, 'btn-link btn-sm p-0'));
         } catch { /* clipboard not readable now */ }
     });
 

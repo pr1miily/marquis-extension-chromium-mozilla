@@ -29,7 +29,7 @@ if (video) {
     await p.mouse.move(...at); await sleep(200); await p.mouse.click(...at); await sleep(6000);
     let text = '';
     for (const q of await b.pages()) text = await q.evaluate(() => (/download_manager/.test(location.href) ? document.getElementById('dmMain').innerText : '')).catch(() => '') || text;
-    check('Media Grabber: player detected, playback, size, length, download unavailable', /YouTube player detected/.test(text) && /Download unavailable/.test(text) && /\d+×\d+/.test(text) && !/No video/.test(text), text.slice(text.indexOf('Media on'), text.indexOf('Media on') + 420));
+    check('Videos & Audio: player detected, playback, size, length, download unavailable', /YouTube player detected/.test(text) && /Download unavailable/.test(text) && /\d+×\d+/.test(text) && !/No video/.test(text), text.slice(text.indexOf('Found on'), text.indexOf('Found on') + 420));
 }
 await b.close();
 process.exit(failed ? 1 : 0);

@@ -50,7 +50,7 @@
         setRunning(true);
         let host = config.startUrl;
         try { host = new URL(/^https?:\/\//i.test(host) ? host : `https://${host}`).host; } catch {}
-        setStatus('Crawling', 'primary', `Starting ${host}: reading robots.txt and the sitemap...`, 0);
+        setStatus('Scanning', 'primary', `Starting ${host}: reading robots.txt and the sitemap...`, 0);
         ticker = setInterval(() => { $('statusElapsed').textContent = clock(Date.now() - startedAt); }, 1000);
         try {
             const res = await MarquisSeoCrawler.crawl(config, {
@@ -58,22 +58,22 @@
                 onProgress: (p) => {
                     const total = Math.min(config.maxPages, Math.max(p.discovered, p.crawled));
                     const extra = [p.failed && `${p.failed} errors`, p.blocked && `${p.blocked} blocked`].filter(Boolean).join(' · ');
-                    setStatus('Crawling', 'primary', `${host} · ${p.crawled} crawled · ${p.discovered} found · ${p.queued} waiting${extra ? ` · ${extra}` : ''}`,
+                    setStatus('Scanning', 'primary', `${host} · ${p.crawled} read · ${p.discovered} found · ${p.queued} waiting${extra ? ` · ${extra}` : ''}`,
                         total ? p.crawled / total * 100 : 0, p.current);
                 }
             });
             result = res;
             const time = clock(res.endedAt - res.startedAt);
-            if (res.state === 'stopped') setStatus('Stopped', 'warning', `Stopped after ${res.stats.pages} pages (${time}). The results below cover what was crawled.`, 100);
-            else setStatus('Completed', 'success', `Crawled ${res.stats.pages} pages of ${host} in ${time}.`, 100);
+            if (res.state === 'stopped') setStatus('Stopped', 'warning', `Stopped after ${res.stats.pages} pages (${time}). The results below cover the pages that were read.`, 100);
+            else setStatus('Completed', 'success', `Read ${res.stats.pages} pages of ${host} in ${time}.`, 100);
             await chrome.storage.local.set({ seoLastCrawl: res }).catch(() => {});
             renderResult();
             if (document.visibilityState !== 'visible') {
-                chrome.runtime.sendMessage({ action: 'notify', event: { source: 'seo', level: res.stats.critical ? 'error' : 'success', title: res.state === 'stopped' ? 'Crawl stopped' : 'Crawl finished',
+                chrome.runtime.sendMessage({ action: 'notify', event: { source: 'seo', level: res.stats.critical ? 'error' : 'success', title: res.state === 'stopped' ? 'Scan stopped' : 'Scan finished',
                     message: `${host}: ${res.stats.pages} pages, ${res.stats.critical} critical and ${res.stats.warning} warning issues.` } }).catch(() => {});
             }
         } catch (err) {
-            setStatus('Failed', 'danger', err.message || 'The crawl failed.', 0);
+            setStatus('Failed', 'danger', err.message || 'The scan failed.', 0);
         } finally {
             clearInterval(ticker);
             controller = null;
@@ -98,7 +98,7 @@
         $('statusText').textContent = text;
         $('statusBar').style.width = `${Math.min(100, Math.round(pct))}%`;
         $('statusBar').parentElement.setAttribute('aria-valuenow', String(Math.round(pct)));
-        $('statusBar').parentElement.classList.toggle('d-none', label !== 'Crawling');
+        $('statusBar').parentElement.classList.toggle('d-none', label !== 'Scanning');
         $('statusCurrent').textContent = current;
     }
 
@@ -112,7 +112,7 @@
         const s = result.stats;
         const tile = (value, label, tone = '') => `<div class="seo-tile"><div class="seo-tile-value ${tone ? `text-${tone}` : ''}">${value}</div><div class="seo-tile-label">${label}</div></div>`;
         $('summaryTiles').innerHTML = [
-            tile(s.pages, 'Pages crawled'),
+            tile(s.pages, 'Pages read'),
             tile(s.ok, 'OK (2xx)', 'success'),
             tile(s.redirected, 'Redirects'),
             tile(s.errors + s.failed, 'Errors and failures', s.errors + s.failed ? 'danger' : ''),
@@ -149,7 +149,7 @@
             .filter(g => g.items.length)
             .sort((a, b) => SEV[a.def.severity].rank - SEV[b.def.severity].rank || b.items.length - a.items.length);
         if (!rows.length) {
-            $('issueList').innerHTML = `<div class="mq-home-empty">${result.issues.length ? 'No issue matches this filter.' : 'No issues found in the crawled pages.'}</div>`;
+            $('issueList').innerHTML = `<div class="mq-home-empty">${result.issues.length ? 'No issue matches this filter.' : 'No issues found in the pages that were read.'}</div>`;
             return;
         }
         $('issueList').innerHTML = rows.map(g => {
@@ -207,19 +207,19 @@
 
     function renderSite() {
         const s = result.site, c = result.config;
-        const robots = s.robots.status === 200 ? `Found (${esc(s.robots.url)})` : s.robots.error ? `Could not be fetched: ${esc(s.robots.error)}` : `Not found (HTTP ${s.robots.status ?? '-'}): everything may be crawled`;
+        const robots = s.robots.status === 200 ? `Found (${esc(s.robots.url)})` : s.robots.error ? `Could not be fetched: ${esc(s.robots.error)}` : `Not found (HTTP ${s.robots.status ?? '-'}): everything may be read`;
         const sitemaps = s.sitemaps.length
             ? s.sitemaps.map(m => `<li><span class="font-monospace">${esc(m.url)}</span>: ${m.status === 200 && !m.error ? `${m.urls} URLs` : esc(m.error || `HTTP ${m.status}`)}</li>`).join('')
-            : `<li>${c.useSitemap ? 'No sitemap found (robots.txt lists none and /sitemap.xml is missing).' : 'Not used for this crawl.'}</li>`;
+            : `<li>${c.useSitemap ? 'No sitemap found (robots.txt lists none and /sitemap.xml is missing).' : 'Not used for this scan.'}</li>`;
         $('siteInfo').innerHTML = `
             <div class="seo-site-block"><h3 class="mq-overline mb-1">robots.txt</h3><div class="small">${robots}</div></div>
             <div class="seo-site-block"><h3 class="mq-overline mb-1">Sitemaps</h3><ul class="small mb-0 ps-3">${sitemaps}</ul></div>
-            <div class="seo-site-block"><h3 class="mq-overline mb-1">This crawl</h3><div class="small">
+            <div class="seo-site-block"><h3 class="mq-overline mb-1">This scan</h3><div class="small">
                 Started at <span class="font-monospace">${esc(s.startUrl)}</span> on ${esc(new Date(result.startedAt).toLocaleString())}, ${esc(clock(result.endedAt - result.startedAt))} long, ${result.state}.<br>
                 Scope: ${c.scope === 'subdomains' ? 'host and subdomains' : 'this host'} · up to ${c.maxPages} pages, depth ${c.maxDepth} · ${c.concurrency} parallel, ${c.delayMs} ms delay
                 ${c.include.length ? ` · only: ${esc(c.include.join(', '))}` : ''}${c.exclude.length ? ` · skipped: ${esc(c.exclude.join(', '))}` : ''}
                 ${c.ignoreQuery ? ' · query strings ignored' : c.stripTracking ? ' · tracking parameters ignored' : ''}.<br>
-                Raw HTML only: content built by JavaScript is not seen. Response times are measured by this crawler (server plus download), not Core Web Vitals.
+                Raw HTML only: content built by JavaScript is not seen. Response times are measured by this scan (server plus download), not Core Web Vitals.
             </div></div>`;
     }
 
@@ -290,7 +290,7 @@
         if (!controller) return;
         controller.abort();
         $('stopBtn').disabled = true;
-        setStatus('Crawling', 'warning', 'Stopping: finishing the requests already sent...', 100);
+        setStatus('Scanning', 'warning', 'Stopping: finishing the requests already sent...', 100);
     });
     $('closePageBtn').addEventListener('click', () => window.close());
     $('exportPagesCsv').addEventListener('click', exportPages);
@@ -318,7 +318,7 @@
             result = res.seoLastCrawl;
             $('startUrl').value = result.site.startUrl;
             const label = result.state === 'stopped' ? 'Stopped' : 'Completed';
-            setStatus(label, label === 'Stopped' ? 'warning' : 'success', `Last crawl: ${result.stats.pages} pages of ${new URL(result.site.startUrl).host}, ${new Date(result.endedAt).toLocaleString()}.`, 100);
+            setStatus(label, label === 'Stopped' ? 'warning' : 'success', `Last scan: ${result.stats.pages} pages of ${new URL(result.site.startUrl).host}, ${new Date(result.endedAt).toLocaleString()}.`, 100);
             renderResult();
         }
         if (params.get('url')) $('startUrl').value = params.get('url');

@@ -62,7 +62,7 @@ try {
     const c = await t.browser.newPage(); await c.goto('http://127.0.0.1:8765/set-cookie').catch(() => {}); await c.close();
     r = await dl({ op: 'add', req: { url: `${F}/members.bin?size=4000`, source: 'manual' } });
     const fb = await until(async () => { const j = await job(r.job.id); return j.status === 'completed' && j; }, 30000);
-    check('Refused to the engine (needs sign-in): falls back to the browser and completes', fb && fb.backend === 'browser' && /refused the native engine/.test(fb.warning || '') && fs.existsSync(path.join(DIR, 'members.bin')), fb && { backend: fb.backend, warning: fb.warning });
+    check('Refused to the engine (needs sign-in): falls back to the browser and completes', fb && fb.backend === 'browser' && /refused the download engine/.test(fb.warning || '') && fs.existsSync(path.join(DIR, 'members.bin')), fb && { backend: fb.backend, warning: fb.warning });
 
     // Engine speed limit from Settings.
     await dl({ op: 'setSettings', patch: { native: { limitKBps: 512 } } });

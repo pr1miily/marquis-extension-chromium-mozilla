@@ -116,7 +116,7 @@ const NativeBridge = (() => {
         if (ej.status === 'failed') {
             if (ej.error && ej.error.code === 'AUTH' && was !== 'failed') { // the server wants the browser's cookies: let the browser do it
                 await request({ cmd: 'remove', jobId: job.id }).catch(() => {});
-                Object.assign(job, { backend: 'browser', status: 'queued', received: 0, warning: 'The server refused the native engine (it may need your sign-in), so the browser downloads it instead.' });
+                Object.assign(job, { backend: 'browser', status: 'queued', received: 0, warning: 'The website refused the download engine (you may need to sign in), so your browser downloads it instead.' });
                 await svc().commit(job);
                 return svc().pump();
             }
@@ -139,7 +139,7 @@ const NativeBridge = (() => {
 
     async function start(job) {
         if (!ready()) await connect();
-        if (!ready()) { job.backend = 'browser'; job.warning = 'The native engine was not available, so the browser downloads it.'; await svc().commit(job); setTimeout(() => svc().pump(), 0); return false; }
+        if (!ready()) { job.backend = 'browser'; job.warning = 'The download engine was not available, so your browser downloads it.'; await svc().commit(job); setTimeout(() => svc().pump(), 0); return false; }
         const S = svc().state();
         const cat = S.categories.find(c => c.id === job.category);
         const subdir = [S.settings.categoryFolders && cat ? DownloadCore.safeSubdir(cat.folder || cat.name) : '', job.subdir].filter(Boolean).join('/');
@@ -162,7 +162,7 @@ const NativeBridge = (() => {
 
     async function control(job, cmd) {
         if (!ready()) await connect();
-        if (!ready()) return { ok: false, error: 'The native engine is not connected' };
+        if (!ready()) return { ok: false, error: 'The download engine is not connected' };
         const map = { pause: 'pause', resume: 'resume', retry: 'resume', cancel: 'cancel', show: 'reveal', remove: 'remove' };
         try { await request({ cmd: map[cmd], jobId: job.id }); scheduleIdle(); return { ok: true }; }
         catch (e) { return { ok: false, error: e.message, code: e.code }; }

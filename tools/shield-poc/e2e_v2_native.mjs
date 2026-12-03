@@ -75,7 +75,7 @@ try {
     // Options: engine sections appear only now, and a per-server cap set there reaches the engine
     const page = await openManager('#settings');
     const nav = await page.evaluate(() => [...document.querySelectorAll('.mdl-optnav button')].map(b => b.textContent));
-    check('Options: engine sections shown while connected', ['Connections', 'Servers', 'Proxy', 'Quotas', 'Safety and media'].every(s => nav.includes(s)), nav);
+    check('Options: engine sections shown while connected', ['Connections', 'Servers', 'Proxy', 'Limits', 'Safety and media'].every(s => nav.includes(s)), nav);
     await page.evaluate(() => {
         const set = (sel, v) => { const i = document.querySelector(sel); i.value = v; };
         set('input[aria-label="Server host name"]', '127.0.0.1'); set('input[aria-label="Connections for this server"]', '2');
@@ -98,7 +98,7 @@ try {
     await page.evaluate(() => [...document.querySelectorAll('.mdl-menu [role="menuitem"]')].find(b => b.textContent.trim() === 'Progress…').click());
     await sleep(1500);
     const graph = await page.evaluate(() => { const d = document.querySelector('dialog'); return { parts: d.querySelectorAll('.mdl-seg-done').length, edges: d.querySelectorAll('.mdl-seg-edge').length, text: d.innerText }; });
-    check('Progress: segment graph shows the engine\'s parts and where each connection reads', graph.parts > 1 && graph.edges >= 1 && /Parts\s+\d+/.test(graph.text) && /Retries/.test(graph.text), graph);
+    check('Progress: segment graph shows the engine\'s parts and where each connection reads', graph.parts > 1 && graph.edges >= 1 && /Parts\s+\d+/.test(graph.text) && /Tried again/.test(graph.text), graph);
     await page.keyboard.press('Escape');
     await until(async () => (await job(r.job.id)).status === 'completed', 40000);
 

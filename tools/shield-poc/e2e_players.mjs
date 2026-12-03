@@ -164,7 +164,7 @@ try {
     await press(page, box);
     const insp = await managerText(/Late film/);
     const first = insp && await mgr.evaluate(() => document.querySelector('#dmMain .shd-table tbody tr').innerText.replace(/\s+/g, ' '));
-    check('Streamed player: opens the Media Grabber with that player first', /Late film/.test(first || '') && /Chosen player/.test(first), first);
+    check('Streamed player: opens Videos & Audio with that player first', /Late film/.test(first || '') && /The video you chose/.test(first), first);
 
     // settings apply to the open page at once
     await page.bringToFront();
@@ -212,25 +212,26 @@ try {
     await mgr.evaluate(() => { location.hash = 'downloads'; }); await sleep(600);
     await dl({ op: 'menu', tabId: ytTab, info: { menuItemId: 'mqdl-inspect', srcUrl: blob, frameId: 0, pageUrl: 'https://www.youtube.com:8766/watch?v=two' } });
     const menuText = await managerText(/YouTube player detected/);
-    check('Right-click "Inspect media" on a blob: YouTube player: scans that tab, player chosen', menuText && /Chosen player/.test(menuText), menuText && menuText.slice(0, 200));
+    check('Right-click "Find videos and audio" on a blob: YouTube player: scans that tab, player chosen', menuText && /The video you chose/.test(menuText), menuText && menuText.slice(0, 200));
     await dl({ op: 'menu', tabId: ytTab, info: { menuItemId: 'mqdl-grab', pageUrl: 'https://site.test:8766/players.html' } });
-    const grab = await managerText(/Site Grabber: Crawl/);
-    check('Right-click "Grab files from this site": opens Site Grabber in the same manager, address filled in', grab && (await mgr.evaluate(() => document.querySelector('[aria-label="Start address"]').value)) === 'https://site.test:8766/players.html');
+    const grab = await managerText(/^#site-crawl[^]*Scan Website/);
+    check('Right-click "Find files on this website": opens Scan Website in the same manager, address filled in', grab && (await mgr.evaluate(() => document.querySelector('[aria-label="Website address"]').value)) === 'https://site.test:8766/players.html');
     await dl({ op: 'menu', tabId: ytTab, info: { menuItemId: 'mqdl-link', linkUrl: 'https://site.test:8766/clip.webm', pageUrl: 'https://site.test:8766/players.html' } });
     check('Right-click "Download link" without permission: asks in the manager', await managerText(/Allow and download/));
     await mgr.evaluate(() => document.querySelector('dialog')?.close());
 
     // ---------- one application ----------
     const nav = await mgr.evaluate(() => [...document.querySelectorAll('#dmNav a')].map(a => a.textContent.trim()));
-    check('One sidebar with every section, Site Grabber inside it', nav.join('|') === 'Downloads|Media Grabber|Site Grabber|Crawl|Files|Projects|Queues|Categories|Insights|Settings' && await mgr.evaluate(() => document.querySelectorAll('aside').length === 1), nav);
-    for (const [id, title] of [['site-files', 'Site Grabber: Files'], ['site-projects', 'Site Grabber: Projects'], ['queues', 'Queues'], ['settings', 'Settings']]) {
+    check('One sidebar with every section, the website scan inside it', nav.join('|') === 'My Downloads|Videos & Audio|Find Website Files|Scan Website|Found Files|Saved Projects|Download Queues|Categories|Statistics|Settings' && await mgr.evaluate(() => document.querySelectorAll('aside').length === 1), nav);
+    for (const [id, title] of [['site-files', 'Found Files'], ['site-projects', 'Saved Projects'], ['queues', 'Download Queues'], ['settings', 'Settings']]) {
         await mgr.evaluate((id) => document.querySelector(`#dmNav a[href="#${id}"]:not(.mdl-nav-group)`).click(), id); await sleep(700);
         const now = await mgr.evaluate(() => ({ h1: document.querySelector('#dmMain h1').textContent, active: [...document.querySelectorAll('#dmNav a.active')].map(a => a.textContent.trim()) }));
         check(`Navigation: ${title}, one active entry`, now.h1 === title && now.active.length === 1, now);
     }
+    await mgr.evaluate(() => { document.getElementById('opt-advanced').open = true; }); await sleep(300);
     const status = await mgr.evaluate(() => [...document.querySelectorAll('#opt-status tbody tr')].map(x => x.innerText.replace(/\s+/g, ' ').trim()));
-    check('Settings show what works: control on, capture off, downloads not allowed with a button', status.some(x => /^Floating video control On/.test(x)) && status.some(x => /^Automatic capture Off/.test(x)) && status.some(x => /^Permission to manage downloads Not allowed Allow/.test(x)) && status.length === 8, status);
-    check('A capture switch that cannot work is replaced by what it needs', await mgr.evaluate(() => { const row = [...document.querySelectorAll('.shd-row')].find(x => x.innerText.startsWith('Capture downloads the browser starts')); return !row.querySelector('input') && /needs your permission/.test(row.innerText) && !!row.querySelector('button'); }));
+    check('Settings show what works: control on, capture off, downloads not allowed with a button', status.some(x => /^Button on videos On/.test(x)) && status.some(x => /^Add the browser's own downloads Off/.test(x)) && status.some(x => /^Permission to manage downloads Not allowed Allow/.test(x)) && status.length === 8, status);
+    check('A capture switch that cannot work is replaced by what it needs', await mgr.evaluate(() => { const row = [...document.querySelectorAll('.shd-row')].find(x => x.innerText.startsWith('Add the browser\'s own downloads')); return !row.querySelector('input') && /needs your permission/.test(row.innerText) && !!row.querySelector('button'); }));
     check('Every action used the one manager tab', (await managers()).length === 1, (await managers()).length);
     check('No script errors', errors.length === 0, errors);
 } catch (e) { check('harness', false, String(e && e.stack || e)); }

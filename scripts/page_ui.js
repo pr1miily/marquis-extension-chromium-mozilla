@@ -36,6 +36,9 @@ const MarquisUI = (() => {
     const panel = (title, desc, actions, ...kids) => h('section', { class: 'card bg-body-tertiary border shd-panel' },
         h('div', { class: 'shd-panel-head' }, h('div', null, h('h2', { text: title }), desc && h('p', { text: desc })), actions), ...kids);
     const body = (...kids) => h('div', { class: 'shd-panel-body' }, ...kids);
+    // Closed until asked for: what most people never need. props: { class, id, open, ontoggle }.
+    const advanced = (hint, props, ...kids) => h('details', { ...props, class: `shd-group${props && props.class ? ` ${props.class}` : ''}` },
+        h('summary', null, icon('bi-sliders2'), h('span', null, 'Advanced settings', hint && h('span', { class: 'shd-row-hint d-block fw-normal', text: hint })), icon('bi-chevron-down shd-chev')), ...kids);
     const empty = (text, iconName = 'bi-inbox') => h('div', { class: 'shd-empty' }, icon(iconName), text);
     const table = (head, rows, emptyText) => (rows.length
         ? h('div', { class: 'shd-table-wrap' }, h('table', { class: 'table shd-table' },
@@ -75,5 +78,5 @@ const MarquisUI = (() => {
         return b;
     };
     const when = (t) => (t ? new Date(t).toLocaleString() : '');
-    return { h, icon, btn, iconBtn, sw, sel, ctl, row, panel, body, empty, table, tile, rank, chart, twoStep, n, when, dayLabel, nextId };
+    return { h, icon, btn, iconBtn, sw, sel, ctl, row, panel, body, advanced, empty, table, tile, rank, chart, twoStep, n, when, dayLabel, nextId };
 })();
