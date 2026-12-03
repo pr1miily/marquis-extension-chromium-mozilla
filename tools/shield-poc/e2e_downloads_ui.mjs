@@ -53,7 +53,7 @@ try {
         check('Without permission: state says not allowed', /Not allowed yet/.test(await page.evaluate(() => document.getElementById('dmState').textContent)));
         const r = await dl({ op: 'add', req: { url: `${F}/x.bin` } });
         check('Without permission: adding is refused with a reason', !r.ok && r.needsPermission, r);
-        check('Without permission: no right-click entries', !(await t.call(() => new Promise(res => chrome.contextMenus.update('mqdl-link', { title: 'x' }, () => res(!chrome.runtime.lastError))))));
+        check('Without permission: right-click entries exist (a download then asks in the manager: e2e_players)', (await t.call(() => new Promise(res => chrome.contextMenus.update('mqdl-link', { title: 'x' }, () => res(!chrome.runtime.lastError))))));
         check('No script errors', errors.length === 0, errors);
         await t.finish('downloads_ui_nogrant');
         process.exit();
@@ -196,7 +196,11 @@ try {
     const st = await text(page);
     check('Settings: permissions, capture, notifications, engine, data', ['Permissions', 'Capture from web pages', 'Notifications', 'Native engine', 'Data'].every(s => st.includes(s)));
     await page.evaluate(() => { const l = [...document.querySelectorAll('.shd-row')].find(r => r.innerText.startsWith('Floating')); l.querySelector('input').click(); });
-    check('Settings: floating button switch registers the page script', await until(async () => (await t.call(async () => (await chrome.scripting.getRegisteredContentScripts()).map(s => s.id))).includes('marquis-download-capture')));
+    const pageScript = () => t.call(async () => (await chrome.scripting.getRegisteredContentScripts()).map(s => s.id).includes('marquis-download-capture'));
+    check('Settings: the video control is on from the start; switching it off removes the page script', await until(async () => !(await pageScript())));
+    await sleep(800);
+    await page.evaluate(() => { const l = [...document.querySelectorAll('.shd-row')].find(r => r.innerText.startsWith('Floating')); l.querySelector('input').click(); });
+    check('Settings: switching it on registers the page script again', await until(pageScript));
     const before = (await jobs()).length;
     await sleep(800);
     await clickText(page, 'Clear finished and cancelled downloads from the list');

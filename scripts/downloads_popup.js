@@ -1,5 +1,5 @@
 // Download Manager section of the toolbar popup (tmpl_downloadsSection in Marquis.html): what is downloading now,
-// a quick "add an address" field and the ways into the full pages (download_manager.html, site_grabber.html).
+// a quick "add an address" field and the ways into the Download Manager (download_manager.html).
 // Everything goes through the worker's DownloadService; live progress over the "downloads" port.
 (() => {
     const root = document.getElementById('downloadsPopup');
@@ -8,7 +8,7 @@
     const { h, icon, btn } = MarquisUI;
     const C = DownloadCore;
     const send = (op, extra = {}) => chrome.runtime.sendMessage({ action: 'dl', op, ...extra }).catch(e => ({ ok: false, error: e.message }));
-    const open = (path) => chrome.tabs.create({ url: chrome.runtime.getURL(path) });
+    const open = (hash) => send('open', { hash }); // the manager that is already open, or a new one
     const S = { jobs: new Map(), permissions: {} };
     let note = '';
 
@@ -47,8 +47,8 @@
             note && h('div', { class: 'shd-hint', role: 'status', text: note }),
             recent.length ? h('ul', { class: 'mdl-pop-list' }, recent.map(item)) : null,
             h('div', { class: 'shd-links' },
-                h('button', { type: 'button', class: 'shd-link', onclick: () => open('download_manager.html') }, icon('bi-box-arrow-up-right'), 'Open Download Manager'),
-                S.permissions.downloads && h('button', { type: 'button', class: 'shd-link', onclick: async () => {
+                h('button', { type: 'button', class: 'shd-link', onclick: () => open('downloads') }, icon('bi-box-arrow-up-right'), 'Open Download Manager'),
+                h('button', { type: 'button', class: 'shd-link', onclick: async () => {
                     const t = await activeTab();
                     if (!t || !/^https?:/.test(t.url || '')) { note = 'Open a web page first.'; return render(); }
                     const r = await send('menu', { tabId: t.id, info: { menuItemId: 'mqdl-page', pageUrl: t.url } });
@@ -56,11 +56,11 @@
                 } }, icon('bi-list-check'), 'Choose links on this page'),
                 h('button', { type: 'button', class: 'shd-link', onclick: async () => {
                     const t = await activeTab();
-                    open(`site_grabber.html${t && /^https?:/.test(t.url || '') ? `?url=${encodeURIComponent(t.url)}` : ''}`);
+                    open(`site-crawl${t && /^https?:/.test(t.url || '') ? `=${encodeURIComponent(t.url)}` : ''}`);
                 } }, icon('bi-diagram-3'), 'Grab files from this site'),
-                S.permissions.downloads && h('button', { type: 'button', class: 'shd-link', onclick: async () => {
+                h('button', { type: 'button', class: 'shd-link', onclick: async () => {
                     const t = await activeTab();
-                    open(`download_manager.html${t && /^https?:/.test(t.url || '') ? `#media=${t.id}` : '#media'}`);
+                    open(`media${t && /^https?:/.test(t.url || '') ? `=${t.id}` : ''}`);
                 } }, icon('bi-film'), 'Media on this page'))].filter(Boolean));
     }
 

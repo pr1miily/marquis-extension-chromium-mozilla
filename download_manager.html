@@ -11,7 +11,7 @@
     <script src="scripts/theme_sync.js"></script>
 </head>
 <body>
-    <!-- Layout: .shd-* and .mdl-* in styles/main.css. Content: scripts/download_manager.js. Every action goes to the
+    <!-- Layout: .shd-* and .mdl-* in styles/main.css. Content: scripts/download_manager.js (Site Grabber views: site_grabber.js). Every action goes to the
          worker's DownloadService ({ action: 'dl' }); live updates come over the "downloads" port. -->
     <div class="shd-page">
         <aside class="shd-side">
@@ -33,7 +33,10 @@
     <script src="scripts/mq_float.js"></script>
     <script src="scripts/page_ui.js"></script>
     <script src="scripts/url_list.js"></script>
+    <script src="scripts/seo_crawler.js"></script>
     <script src="scripts/download_core.js"></script>
+    <script src="scripts/download_store.js"></script>
+    <script src="scripts/site_grabber.js"></script>
     <script src="scripts/download_manager.js"></script>
 </body>
 </html>

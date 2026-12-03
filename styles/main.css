@@ -2110,3 +2110,7 @@ body,
 .mdl-split-main { container-type: inline-size; }
 @container (max-width: 60rem) { .mdl-detail-controls { grid-template-columns: auto minmax(0, 1fr); max-width: 30rem; } }
 .mdl-details { position: sticky; left: 0; max-width: 100cqi; }
+
+/* Download Manager: Site Grabber as a group in the one sidebar. */
+.shd-nav .mdl-nav-sub { padding-left: 2rem; padding-top: 0.3125rem; padding-bottom: 0.3125rem; font-size: var(--mq-fs-sm); }
+.shd-head .mdl-sub { margin-top: 0.375rem; }

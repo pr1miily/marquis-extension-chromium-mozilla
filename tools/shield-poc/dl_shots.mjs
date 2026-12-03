@@ -64,13 +64,14 @@ try {
             await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'More options…').click()); await sleep(1200);
         });
         await extra('columns', () => p.evaluate(() => document.querySelector('button[aria-label="Choose columns"]').click()));
-        await p.goto(`${t.base}/site_grabber.html`, { waitUntil: 'load' }).catch(() => {});
+        await p.goto(`${t.base}/download_manager.html#site-crawl`, { waitUntil: 'load' }).catch(() => {});
+        await p.reload({ waitUntil: 'load' }).catch(() => {});
         await sleep(1200);
-        if (await p.evaluate(() => !!document.getElementById('sgMain')).catch(() => false)) {
+        if (await p.evaluate(() => !!document.getElementById('sgState')).catch(() => false)) {
             const f = path.join(out, `sg_${theme}.png`);
             await p.screenshot({ path: f });
             (shots.grabber ||= []).push([theme, f]);
-            await p.evaluate(() => { for (let i = 0; i < 2; i++) [...document.querySelectorAll('#sgMain button')].find(b => b.textContent.trim() === 'Next').click(); });
+            await p.evaluate(() => { for (let i = 0; i < 2; i++) [...document.querySelectorAll('#dmMain button')].find(b => b.textContent.trim() === 'Next').click(); });
             await sleep(500);
             const w = path.join(out, `sg_wizard_${theme}.png`);
             await p.screenshot({ path: w });

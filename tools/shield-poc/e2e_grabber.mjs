@@ -58,7 +58,7 @@ const openGrabber = async (q = '') => {
 const until = async (fn, ms = 20000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn(); if (v) return v; await sleep(300); } return v; };
 const state = (p) => p.evaluate(() => document.getElementById('sgState').textContent);
 const setField = (p, label, value) => p.evaluate((label, value) => { const el = document.querySelector(`[aria-label="${label}"]`); el.value = value; el.dispatchEvent(new Event('change', { bubbles: true })); }, label, value);
-const click = (p, label) => p.evaluate((label) => { const b = [...document.querySelectorAll('#sgMain button, #sgMain a')].find(x => x.textContent.trim() === label); if (b) b.click(); return !!b; }, label);
+const click = (p, label) => p.evaluate((label) => { const b = [...document.querySelectorAll('#dmMain button, #dmMain a')].find(x => x.textContent.trim() === label); if (b) b.click(); return !!b; }, label);
 const hit = (pathname) => t.hits.filter(x => x.endsWith(pathname)).length;
 const dl = (msg) => t.call((m) => chrome.runtime.sendMessage({ action: 'dl', ...m }), msg);
 
@@ -81,7 +81,7 @@ try {
     // /favicon.ico is the browser's own request for the cookie page's icon, not the crawler's.
     check('No cookies sent with any crawl request', cookies.filter(p => p !== '/favicon.ico').length === 0, cookies);
 
-    await g.evaluate(() => { location.hash = 'files'; }); await sleep(800);
+    await g.evaluate(() => { location.hash = 'site-files'; }); await sleep(800);
     const files = await g.evaluate(() => [...document.querySelectorAll('.mdl-table tbody tr')].map(r => r.querySelector('.mdl-sub').title));
     const has = (s) => files.some(f => f.includes(s));
     check('Files: linked, embedded, srcset (largest), lazy data-src, video, subtitles, other host', ['manual.pdf', 'logo.png', 'a.jpg', 'a-big.jpg', 'lazy.webp', 'clip.mp4', 'subs.vtt', 'cdn.png', 'guide.docx', 'pack.zip', 'setup.exe'].every(has) && !has('a-small.jpg'), files);
@@ -99,7 +99,7 @@ try {
     check('Filter by address pattern', (await g.evaluate(() => [...document.querySelectorAll('.mdl-table tbody .mdl-file')].map(x => x.textContent))).join() === 'pack.zip');
     await setField(g, 'Address pattern', ''); await sleep(300);
     await click(g, 'Check sizes');
-    await until(async () => !(await g.evaluate(() => [...document.querySelectorAll('#sgMain button')].some(b => b.textContent.trim() === 'Stop checking'))), 30000);
+    await until(async () => !(await g.evaluate(() => [...document.querySelectorAll('#dmMain button')].some(b => b.textContent.trim() === 'Stop checking'))), 30000);
     await setField(g, 'Smallest size in KB', '4'); await sleep(500);
     const big = await g.evaluate(() => [...document.querySelectorAll('.mdl-table tbody .mdl-file')].map(x => x.textContent));
     check('Check sizes, then filter by size (>= 4 KB)', big.length >= 3 && big.includes('clip.mp4') && big.includes('pack.zip') && !big.includes('logo.png'), big);
@@ -107,22 +107,22 @@ try {
 
     // Choose two files and download with the site's folder structure.
     await g.evaluate(() => ['manual.pdf', 'guide.docx'].forEach(name => { const tr = [...document.querySelectorAll('.mdl-table tbody tr')].find(r => r.querySelector('.mdl-file').textContent === name); tr.querySelector('input').click(); }));
-    await g.evaluate(() => [...document.querySelectorAll('#sgMain button')].find(b => /^Download 2 chosen/.test(b.textContent.trim())).click());
+    await g.evaluate(() => [...document.querySelectorAll('#dmMain button')].find(b => /^Download 2 chosen/.test(b.textContent.trim())).click());
     check('Download chosen: saved under Site Grabber/<host>/<site folders>', await until(() => fs.existsSync(path.join(DIR, 'Site Grabber', 'site.test', 'files', 'manual.pdf')) && fs.existsSync(path.join(DIR, 'Site Grabber', 'site.test', 'files', 'guide.docx'))));
     const jobs = (await dl({ op: 'snapshot' })).jobs.filter(j => j.source === 'grabber');
     check('Grabber downloads go through the Download Manager (source Site Grabber)', jobs.length === 2, jobs.map(j => j.filename));
 
     // Project saved and reopened.
-    await g.evaluate(() => { location.hash = 'projects'; }); await sleep(800);
+    await g.evaluate(() => { location.hash = 'site-projects'; }); await sleep(800);
     await click(g, 'Save this project'); await sleep(800);
     await g.close();
     g = await openGrabber('#projects');
-    check('Saved project listed after reopening the page', /site\.test/.test(await g.evaluate(() => document.getElementById('sgMain').innerText)));
+    check('Saved project listed after reopening the page', /site\.test/.test(await g.evaluate(() => document.getElementById('dmMain').innerText)));
     await click(g, 'Open'); await sleep(1200);
     check('Opened project shows its files', (await g.evaluate(() => document.querySelectorAll('.mdl-table tbody tr').length)) >= 10);
 
     // Subdomains + deeper crawl, page cap, pause/resume, large result set.
-    await g.evaluate(() => { location.hash = 'crawl'; }); await sleep(600);
+    await g.evaluate(() => { location.hash = 'site-crawl'; }); await sleep(600);
     await click(g, 'New crawl'); await sleep(500);
     await setField(g, 'Start address', 'https://site.test:8766/'); await setField(g, 'Depth', '3'); await setField(g, 'Scope', 'subdomains');
     await click(g, 'Start crawling');
@@ -147,18 +147,18 @@ try {
     const t0 = Date.now();
     await click(g, 'Start crawling');
     await until(async () => /Finished/.test(await state(g)));
-    await g.evaluate(() => { location.hash = 'files'; }); await sleep(1000);
-    const many = await g.evaluate(() => ({ rows: document.querySelectorAll('.mdl-table tbody tr').length, text: document.getElementById('sgMain').innerText.match(/(\d[\d,]*) shown of (\d[\d,]*)/)?.[0] }));
+    await g.evaluate(() => { location.hash = 'site-files'; }); await sleep(1000);
+    const many = await g.evaluate(() => ({ rows: document.querySelectorAll('.mdl-table tbody tr').length, text: document.getElementById('dmMain').innerText.match(/(\d[\d,]*) shown of (\d[\d,]*)/)?.[0] }));
     check('Large result set: 3000 files found, 300 rows drawn at a time', many.rows === 300 && /3,?000 shown of 3,?000/.test(many.text || ''), { ...many, ms: Date.now() - t0 });
     // robots.txt classes: 4xx allows crawling, 5xx and network failure allow nothing.
     for (const [host, allowed] of [['r404.test', true], ['r500.test', false], ['rdown.test', false]]) {
-        await g.evaluate(() => { location.hash = 'crawl'; }); await sleep(500);
+        await g.evaluate(() => { location.hash = 'site-crawl'; }); await sleep(500);
         await click(g, 'New crawl'); await sleep(400);
         await setField(g, 'Start address', `https://${host}:8766/`); await setField(g, 'Depth', '1');
         await click(g, 'Start crawling');
         await until(async () => /Finished|Page limit/.test(await state(g)), 30000);
         const pages = t.hits.filter(h => h.startsWith(host) && h !== `${host}/robots.txt`).length;
-        const note = await g.evaluate(() => document.getElementById('sgMain').innerText);
+        const note = await g.evaluate(() => document.getElementById('dmMain').innerText);
         check(`robots.txt ${host.slice(1, 4) === '404' ? '404' : host === 'r500.test' ? '503' : 'network failure'}: ${allowed ? 'crawl allowed' : 'nothing crawled'}`,
             allowed ? pages >= 3 : pages === 0 && /could not be read/.test(note), { pages, state: await state(g) });
     }

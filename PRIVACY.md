@@ -40,7 +40,9 @@ downloaded per minute (one day). It never stores file contents, cookies or passw
 saved by your browser or, if you install it, by the Marquis Download Engine on this computer. Its permissions are
 asked for only when you use it: "downloads" (manage downloads), "downloads.open" (open a finished file from the
 Download Manager) and "nativeMessaging" (talk to the engine on this computer). Pages are read for links, files or
-media only when you ask (right-click, Site Grabber, Media), and private-window downloads are never captured.
+media only when you ask (right-click, Site Grabber, Media Grabber), and private-window downloads are never captured. The
+video control (on by default, off in Settings) notices in the page itself when your pointer is on a video; nothing about
+the page is stored or sent until you click it.
 A site or proxy password, or a request header, you type for the engine (Basic or Digest sign-in, proxy sign-in) is handed to the engine and
 kept only in its memory: neither the extension nor the engine writes it to disk, history or logs. The engine's own list
 of downloads keeps addresses with secrets removed once a download ends. The optional virus scan uses Microsoft

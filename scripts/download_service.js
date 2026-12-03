@@ -22,6 +22,8 @@ const DownloadService = (() => {
     const HISTORY_MAX = 5000;
 
     const dl = () => globalThis.chrome && chrome.downloads;
+    const HTTP = ['http://*/*', 'https://*/*'], CAPTURE_ID = 'marquis-download-capture';
+    const NO_YOUTUBE = 'Marquis does not download from YouTube: the browser stores and YouTube\'s terms do not allow it.';
     const clone = (o) => JSON.parse(JSON.stringify(o));
     const isPage = (sender) => !!sender && String(sender.url || '').startsWith(chrome.runtime.getURL(''));
 
@@ -84,8 +86,9 @@ const DownloadService = (() => {
 
     async function permissions() {
         const has = (p) => chrome.permissions.contains({ permissions: [p] }).catch(() => false);
-        const [downloads, open, native] = await Promise.all([has('downloads'), has('downloads.open'), has('nativeMessaging')]);
-        return { downloads, open, native };
+        const [downloads, open, native, sites, scripts] = await Promise.all([has('downloads'), has('downloads.open'), has('nativeMessaging'),
+            chrome.permissions.contains({ origins: HTTP }).catch(() => false), chrome.scripting?.getRegisteredContentScripts ? chrome.scripting.getRegisteredContentScripts({ ids: [CAPTURE_ID] }).catch(() => []) : []]);
+        return { downloads, open, native, sites, pageScript: scripts.length > 0, pageScriptError: captureError };
     }
     async function snapshot() {
         await load();
@@ -114,6 +117,7 @@ const DownloadService = (() => {
         await load();
         const { job, error } = C.createJob(req, { categories: S.categories, settings: S.settings });
         if (error) return { ok: false, error };
+        if (C.youtubeVideo(job.url)) return { ok: false, error: NO_YOUTUBE };
         if (job.backend === 'native' && typeof NativeBridge !== 'undefined' && S.settings.native.enabled && !NativeBridge.ready()) await NativeBridge.connect();
         if (job.backend === 'native' && !(typeof NativeBridge !== 'undefined' && NativeBridge.ready())) job.backend = 'browser';
         if (job.backend === 'native' && Number(req.startAt) > Date.now()) job.scheduledAt = Number(req.startAt); // native scheduler: runs with the browser closed
@@ -625,6 +629,7 @@ const DownloadService = (() => {
         s.conflict = ['uniquify', 'overwrite'].includes(s.conflict) ? s.conflict : 'uniquify';
         s.duplicate = ['ask', 'skip', 'allow'].includes(s.duplicate) ? s.duplicate : 'ask';
         s.backend = s.backend === 'native' && typeof NativeBridge !== 'undefined' && NativeBridge.ready() ? 'native' : 'browser';
+        s.videoControl = !!s.videoControl;
         s.floatingExclude = hosts(s.floatingExclude);
         s.intercept.exts = [...new Set((Array.isArray(s.intercept.exts) ? s.intercept.exts : String(s.intercept.exts).split(/[\s,]+/)).map(e => String(e).toLowerCase().replace(/^\./, '')).filter(e => /^[a-z0-9]{1,10}$/.test(e)))].slice(0, 200);
         s.intercept.engine = !!s.intercept.engine;
@@ -655,11 +660,12 @@ const DownloadService = (() => {
             if (host) servers[host] = { maxConnections: clampInt(v && v.maxConnections, 0, 32, 0), limitKBps: clampInt(v && v.limitKBps, 0, 10485760, 0) };
         }
         n.servers = servers;
+        const outside = () => JSON.stringify([S.settings.contextMenu, captureConfig()]), before = outside();
         S.settings = s;
         await DownloadStore.kvSet('settings', s);
-        await applySideEffects();
+        post(stateMsg()); // the open page first: menus and the page script take longer
+        if (outside() !== before) await applySideEffects();
         if (typeof NativeBridge !== 'undefined' && NativeBridge.ready()) NativeBridge.pushSettings(s).catch(() => {});
-        post(stateMsg());
         await checkQuota();
         return { ok: true, settings: s };
     }
@@ -780,8 +786,8 @@ const DownloadService = (() => {
             chrome.alarms.create(name, { when });
         }
     }
-    // Site Grabber projects that run again on a schedule: the alarm opens the grabber page, which crawls (the crawl
-    // needs a page: it parses HTML with DOMParser). Daily schedules are set again; a one-time schedule then ends.
+    // Site Grabber projects that run again on a schedule: the alarm opens the Download Manager, which crawls (the crawl
+    // needs a page: it parses HTML with DOMParser), in the manager that is open or in a background tab. Daily schedules are set again; a one-time schedule then ends.
     function grabberNext(sc, from = Date.now()) {
         if (!sc || !/^([01]\d|2[0-3]):[0-5]\d$/.test(sc.time || '')) return null;
         if (sc.mode === 'daily') return C.nextAt(sc.time, [0, 1, 2, 3, 4, 5, 6], from);
@@ -799,7 +805,9 @@ const DownloadService = (() => {
         const id = alarm.name.slice(3);
         const rec = await DownloadStore.get('projects', id).catch(() => null);
         if (!rec || !rec.schedule) return;
-        await chrome.tabs.create({ url: chrome.runtime.getURL(`site_grabber.html#run=${id}`), active: false });
+        const url = chrome.runtime.getURL(`download_manager.html#site-run=${id}`);
+        const [open] = await chrome.tabs.query({ url: `${chrome.runtime.getURL('download_manager.html')}*` }).catch(() => []);
+        if (open) await chrome.tabs.update(open.id, { url }); else await chrome.tabs.create({ url, active: false });
         if (rec.schedule.mode === 'once') { rec.schedule = null; await DownloadStore.put('projects', rec); }
         await grabberSchedule(id);
     }
@@ -817,12 +825,13 @@ const DownloadService = (() => {
     async function applySideEffects() { await syncMenus(); await syncCaptureScript(); }
 
     // ---------- capture: right-click menus ----------
-    const HTTP = ['http://*/*', 'https://*/*'];
+    // They need only the "contextMenus" permission. A download that still needs "downloads" opens the manager, which asks for it.
     const MENUS = [
         { id: 'mqdl-link', title: 'Download link with Marquis', contexts: ['link'], targetUrlPatterns: HTTP },
         { id: 'mqdl-image', title: 'Download image with Marquis', contexts: ['image'], targetUrlPatterns: HTTP },
         { id: 'mqdl-media', title: 'Download media file with Marquis', contexts: ['video', 'audio'], targetUrlPatterns: HTTP },
         { id: 'mqdl-selection', title: 'Download links in the selection with Marquis', contexts: ['selection'] },
+        { id: 'mqdl-inspect', title: 'Inspect media on this page with Marquis', contexts: ['page', 'frame', 'video', 'audio', 'action'] }, // any player, whatever its source
         { id: 'mqdl-page', title: 'Choose links on this page to download…', contexts: ['page'] },
         { id: 'mqdl-grab', title: 'Grab files from this site with Marquis…', contexts: ['page'] }
     ];
@@ -831,7 +840,7 @@ const DownloadService = (() => {
         menuChain = menuChain.then(async () => {
             if (!chrome.contextMenus) return;
             await chrome.contextMenus.removeAll();
-            if (!S.settings.contextMenu || !dl()) return;
+            if (!S.settings.contextMenu) return;
             for (const m of MENUS) {
                 await new Promise((resolve) => chrome.contextMenus.create({ ...m, documentUrlPatterns: HTTP }, () => { void chrome.runtime.lastError; resolve(); }));
             }
@@ -843,8 +852,20 @@ const DownloadService = (() => {
         await load();
         const referrer = info.frameUrl || info.pageUrl || (tab && tab.url) || '';
         if (info.menuItemId === 'mqdl-link') return captureOne({ url: info.linkUrl, referrer, source: 'context', description: info.selectionText || '' });
+        if (info.menuItemId === 'mqdl-inspect') {
+            if (!tab || tab.id == null) return { ok: false, error: 'Open a web page first.' };
+            // Remember the player that was clicked, in the extension's own context on that page (see readPlayers).
+            if (info.srcUrl) await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [info.frameId || 0] }, args: [info.srcUrl], func: (src) => {
+                const roots = [document];
+                for (let i = 0; i < roots.length && i < 300; i++) for (const el of roots[i].querySelectorAll('*')) {
+                    if (el.shadowRoot) roots.push(el.shadowRoot);
+                    if ((el.localName === 'video' || el.localName === 'audio') && (el.currentSrc || el.src) === src) { window.__marquisPicked = new WeakRef(el); return; }
+                }
+            } }).catch(() => {});
+            return openPage(`download_manager.html#media=${tab.id}`);
+        }
         if (info.menuItemId === 'mqdl-image' || info.menuItemId === 'mqdl-media') return captureOne({ url: info.srcUrl, referrer, source: 'context' });
-        if (info.menuItemId === 'mqdl-grab') return openPage(`site_grabber.html?url=${encodeURIComponent(info.pageUrl || '')}`);
+        if (info.menuItemId === 'mqdl-grab') return openPage(`download_manager.html#site-crawl=${encodeURIComponent(info.pageUrl || '')}`);
         if (info.menuItemId === 'mqdl-selection' || info.menuItemId === 'mqdl-page') {
             const selection = info.menuItemId === 'mqdl-selection';
             const links = await pageLinks(tab, info.frameId, selection).catch(() => null);
@@ -856,8 +877,11 @@ const DownloadService = (() => {
     }
 
     async function captureOne(req) {
-        // Setting "show File Information before adding": the manager opens with the dialog filled in; nothing starts yet.
-        if (S.settings.askInfo && S.settings.askInfo.capture && dl()) {
+        if (C.youtubeVideo(req.url || '')) { notifyFn({ id: 'dl_capture', source: 'downloads', level: 'info', title: 'Not downloaded', message: NO_YOUTUBE }); return { ok: false, error: NO_YOUTUBE }; }
+        // The manager opens with File Information filled in, and nothing starts yet, when the setting asks for it or when the
+        // browser has not allowed downloads yet (the window explains why and asks; only a click there may).
+        const engine = S.settings.backend === 'native' && typeof NativeBridge !== 'undefined' && NativeBridge.ready();
+        if ((S.settings.askInfo && S.settings.askInfo.capture) || (!dl() && !engine)) {
             const u = C.checkUrl(req.url);
             if (u.error) return { ok: false, error: u.error };
             const key = `i${Date.now().toString(36)}`;
@@ -925,6 +949,7 @@ const DownloadService = (() => {
     async function streamInfo(url, kind) {
         const u = C.checkUrl(url);
         if (u.error) return { ok: false, error: u.error };
+        if (C.isYouTube(u.url)) return { ok: true, blocked: NO_YOUTUBE };
         const get = async (x) => { const r = await fetch(x, { credentials: 'omit', signal: AbortSignal.timeout(15000) }); if (!r.ok) throw new Error(`The manifest answered ${r.status}`); return (await r.text()).slice(0, 4000000); };
         const kb = (b) => (b ? `${Math.round(b / 1000)} kbit/s` : '');
         try {
@@ -988,61 +1013,83 @@ const DownloadService = (() => {
     // Direct files can be downloaded. Media Source streams, HLS/DASH manifests and protected (EME/DRM) media are
     // labelled and never fetched as media: Marquis does not assemble streams and never touches DRM or keys.
     const MEDIA_EXT = /\.(m3u8|mpd|mp4|m4v|webm|mov|mkv|mp3|m4a|aac|ogg|oga|opus|flac|wav)$/i;
+    const playlistKind = (url) => { try { const u = new URL(url), m = /[.=](m3u8|mpd)\b/i.exec(u.pathname) || /[.=](m3u8|mpd)\b/i.exec(u.search); return m ? m[1].toLowerCase() : ''; } catch { return ''; } };
+    // Runs in every frame, in the extension's own context there: the players (open shadow roots included), what they are
+    // doing, and what the frame loaded. For video that arrives in pieces only the name of the host that serves it comes back.
+    const readPlayers = (ext) => {
+        const rx = new RegExp(ext, 'i'), roots = [document], media = [], hosts = new Set(), loaded = new Set();
+        const abs = (u) => { try { return new URL(u, location.href).href; } catch { return ''; } };
+        for (let i = 0; i < roots.length && i < 300; i++) for (const el of roots[i].querySelectorAll('*')) {
+            if (el.shadowRoot) roots.push(el.shadowRoot);
+            if (el.localName === 'video' || el.localName === 'audio') media.push(el);
+        }
+        for (const e of performance.getEntriesByType('resource')) {
+            try {
+                const u = new URL(e.name);
+                if (/\/videoplayback$|\.(ts|m4s|m4f|cmfv|cmfa)$/i.test(u.pathname)) hosts.add(u.hostname);
+                else if (rx.test(u.pathname) || /[.=](m3u8|mpd)\b/i.test(u.search)) loaded.add(e.name);
+            } catch { /* not an address */ }
+        }
+        const picked = window.__marquisPicked && window.__marquisPicked.deref(); // chosen with the video control or the right-click menu
+        window.__marquisPicked = null;
+        const state = (el) => (el.error || (el.networkState === 3 && !el.srcObject) ? 'error' : el.ended ? 'ended' : el.paused ? (el.readyState === 0 && el.networkState === 2 ? 'loading' : 'paused') : el.readyState < 3 ? 'loading' : 'playing');
+        return { url: location.href, title: document.title, loaded: [...loaded].slice(0, 200), hosts: [...hosts].slice(0, 3), media: media.slice(0, 100).map(el => ({
+            kind: el.localName, src: el.currentSrc || el.src || '', state: state(el), picked: el === picked, drm: !!el.mediaKeys, live: el.duration === Infinity, camera: !!el.srcObject && 'getTracks' in el.srcObject, object: !!el.srcObject,
+            width: el.videoWidth || 0, height: el.videoHeight || 0, duration: Number.isFinite(el.duration) ? el.duration : null, title: el.title || el.getAttribute('aria-label') || '',
+            sources: [...el.querySelectorAll('source')].map(s => abs(s.getAttribute('src'))).filter(Boolean),
+            tracks: [...el.querySelectorAll('track')].map(t => ({ url: abs(t.getAttribute('src')), kind: t.kind, label: t.label || t.srclang || '' })).filter(t => t.url) })) };
+    };
+    // Runs in the page's own context: players that keep their source address in their own state (JW Player, Video.js, Plyr,
+    // Shaka Player), and the title and live state of YouTube's player. Values a page sets are treated like any other address.
+    const readPageState = () => {
+        const out = [], add = (u, via) => { try { const x = new URL(String(u), location.href); if (/^https?:$/.test(x.protocol)) out.push({ url: x.href, via }); } catch { /* not an address */ } };
+        let youtube = null;
+        try { if (typeof window.jwplayer === 'function') { const p = window.jwplayer(); for (const it of (p && p.getPlaylist && p.getPlaylist()) || []) for (const s of it.sources || [{ file: it.file }]) add(s.file, 'JW Player'); } } catch { /* player API changed */ }
+        try { if (window.videojs && window.videojs.getPlayers) for (const p of Object.values(window.videojs.getPlayers())) for (const s of (p && p.currentSources && p.currentSources()) || []) add(s.src, 'Video.js'); } catch { /* player API changed */ }
+        try { for (const v of document.querySelectorAll('video, audio')) if (v.plyr && v.plyr.source) add(v.plyr.source, 'Plyr'); } catch { /* player API changed */ }
+        try { if (window.shaka) for (const k of Object.keys(window).slice(0, 3000)) { const v = window[k]; if (v && typeof v.getAssetUri === 'function') add(v.getAssetUri(), 'Shaka Player'); } } catch { /* player API changed */ }
+        try { const p = document.getElementById('movie_player'), d = p && p.getVideoData && p.getVideoData(); if (d) youtube = { title: String(d.title || '').slice(0, 200), live: !!d.isLive }; } catch { /* player API changed */ }
+        return { sources: out.slice(0, 50), youtube };
+    };
     async function mediaScan(tabId) {
         await load();
         const tab = await chrome.tabs.get(tabId).catch(() => null);
         if (!tab || !/^https?:/i.test(tab.url || '')) return { ok: false, error: 'Choose a tab that shows a web page.' };
         if (C.hostMatches(C.hostOf(tab.url), S.settings.floatingExclude)) return { ok: false, error: 'Media and file offers are off for this site (Settings > Capture from web pages).' };
-        const frames = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: (re) => {
-            const rx = new RegExp(re, 'i');
-            const abs = (u) => { try { return new URL(u, location.href).href; } catch { return ''; } };
-            const media = [...document.querySelectorAll('video, audio')].map(el => {
-                const src = el.currentSrc || el.src || '';
-                return { kind: el.tagName.toLowerCase(), src, drm: !!el.mediaKeys, width: el.videoWidth || 0, height: el.videoHeight || 0,
-                    duration: Number.isFinite(el.duration) ? el.duration : null, title: el.title || el.getAttribute('aria-label') || '',
-                    sources: [...el.querySelectorAll('source')].map(s => abs(s.getAttribute('src'))).filter(Boolean),
-                    tracks: [...el.querySelectorAll('track')].map(t => ({ url: abs(t.getAttribute('src')), kind: t.kind, label: t.label || t.srclang || '' })).filter(t => t.url) };
-            });
-            const loaded = performance.getEntriesByType('resource').map(e => e.name).filter(n => { try { return rx.test(new URL(n).pathname); } catch { return false; } });
-            return { url: location.href, title: document.title, media, loaded: [...new Set(loaded)].slice(0, 200) };
-        }, args: [MEDIA_EXT.source] }).catch(e => ({ error: e.message }));
+        const frames = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: readPlayers, args: [MEDIA_EXT.source] }).catch(e => ({ error: e.message }));
         if (frames.error) return { ok: false, error: `This page cannot be read (${frames.error}).` };
-        // Web players that keep their source address in their own state (JW Player, Video.js, Plyr, Shaka Player): read
-        // in the page's world, only addresses come back. Values a page sets are treated like any other address.
-        const players = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world: 'MAIN', func: () => {
-            const out = [];
-            const add = (u, via) => { try { const x = new URL(String(u), location.href); if (/^https?:$/.test(x.protocol)) out.push({ url: x.href, via }); } catch { /* not an address */ } };
-            try { if (typeof window.jwplayer === 'function') { const p = window.jwplayer(); for (const it of (p && p.getPlaylist && p.getPlaylist()) || []) for (const s of it.sources || [{ file: it.file }]) add(s.file, 'JW Player'); } } catch { /* player API changed */ }
-            try { if (window.videojs && window.videojs.getPlayers) for (const p of Object.values(window.videojs.getPlayers())) for (const s of (p && p.currentSources && p.currentSources()) || []) add(s.src, 'Video.js'); } catch { /* player API changed */ }
-            try { for (const v of document.querySelectorAll('video, audio')) if (v.plyr && v.plyr.source) add(v.plyr.source, 'Plyr'); } catch { /* player API changed */ }
-            try { if (window.shaka) for (const k of Object.keys(window).slice(0, 3000)) { const v = window[k]; if (v && typeof v.getAssetUri === 'function') add(v.getAssetUri(), 'Shaka Player'); } } catch { /* player API changed */ }
-            return out.slice(0, 50);
-        } }).catch(() => []);
-        const viaPlayer = new Map();
-        players.forEach((fr) => (fr && fr.result || []).forEach(({ url, via }) => {
-            if (!MEDIA_EXT.test((() => { try { return new URL(url).pathname; } catch { return ''; } })())) return;
-            viaPlayer.set(url, via);
-            const f = (frames.find(x => x.frameId === fr.frameId) || {}).result;
-            if (f && !f.loaded.includes(url)) f.loaded.push(url);
-        }));
-        const items = [], seen = new Set();
-        const push = (item) => { const key = item.url || `${item.type}:${items.length}`; if (seen.has(key)) return; seen.add(key); items.push(item); };
-        const page = frames[0]?.result || { url: tab.url, title: tab.title };
-        for (const f of frames.map(x => x.result).filter(Boolean)) {
+        const states = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world: 'MAIN', func: readPageState }).catch(() => []);
+        const items = [], seen = new Set(), viaPlayer = new Map();
+        const push = (item) => { if (!item) return; const key = item.url || `${item.type}:${items.length}`; if (seen.has(key)) return; seen.add(key); items.push(item); };
+        const page = (frames.find(x => !x.frameId) || frames[0] || {}).result || { url: tab.url, title: tab.title };
+        for (const fr of frames.filter(x => x.result)) {
+            const f = fr.result, own = (states.find(x => x.frameId === fr.frameId) || {}).result || { sources: [] };
+            const base = (m) => ({ kind: m.kind, title: m.title || f.title, state: m.state, live: m.live, picked: m.picked, width: m.width, height: m.height, duration: m.duration, tracks: m.tracks, hosts: f.hosts, frame: C.redactUrl(f.url) });
+            if (C.isYouTube(f.url)) { // recognised, never offered: no address of its player is read or kept
+                const label = (state) => `YouTube player detected${state === 'playing' ? ', playback active' : ''}. Download unavailable: ${NO_YOUTUBE}`;
+                const title = (own.youtube && own.youtube.title) || f.title, live = !!(own.youtube && own.youtube.live);
+                const players = f.media.filter(m => m.src || m.object);
+                players.forEach(m => push({ ...base(m), title, live: live || m.live, tracks: [], hosts: [], type: 'youtube', label: label(m.state) }));
+                if (!players.length && C.youtubeVideo(f.url)) push({ type: 'youtube', kind: 'video', title, live, state: 'loading', label: label('loading') });
+                continue;
+            }
+            own.sources.forEach(({ url, via }) => { if ((MEDIA_EXT.test(new URL(url).pathname) || playlistKind(url)) && !viaPlayer.has(url)) { viaPlayer.set(url, via); if (!f.loaded.includes(url)) f.loaded.push(url); } });
             for (const m of f.media) {
                 const direct = [m.src, ...m.sources].find(u => /^https?:/i.test(u));
-                const base = { kind: m.kind, title: m.title || f.title, width: m.width, height: m.height, duration: m.duration, tracks: m.tracks, frame: f.url };
-                if (m.drm) push({ ...base, type: 'protected', label: 'Protected by DRM: cannot be downloaded' });
-                else if (direct) push({ ...base, type: 'file', url: direct, label: 'Downloadable file' });
-                else if (/^blob:/i.test(m.src)) push({ ...base, type: 'stream', label: 'Streamed in pieces (Media Source): not a single file' });
+                if (m.drm) push({ ...base(m), type: 'protected', label: 'Protected by DRM: cannot be downloaded' });
+                else if (m.camera) push({ ...base(m), type: 'unsupported', label: 'Camera, call or screen share: not a file' });
+                else if (direct && C.isYouTube(direct)) push({ ...base(m), type: 'youtube', label: `YouTube video. Download unavailable: ${NO_YOUTUBE}` });
+                else if (direct && playlistKind(direct)) push({ ...base(m), ...((await playlist(direct, f.title)) || { type: 'file', url: direct, label: 'Downloadable file' }) });
+                else if (direct) push({ ...base(m), type: 'file', url: direct, label: 'Downloadable file' });
+                else if (/^blob:/i.test(m.src) || m.object) push({ ...base(m), type: 'stream', label: `Streamed in pieces (Media Source): not a single file${f.loaded.some(playlistKind) ? '. Its playlist is listed here too: choose a quality there' : ''}` });
+                else if (m.state === 'error') push({ ...base(m), type: 'unsupported', label: 'No source the browser can play' });
             }
-            for (const url of f.loaded) {
+            for (const url of f.loaded.filter(u => !C.isYouTube(u))) {
                 const ext = C.extOf(new URL(url).pathname);
-                if (ext === 'm3u8') push(await hlsInfo(url, f.title));
-                else if (ext === 'mpd') push({ type: 'dash', kind: 'video', url, title: f.title, label: 'Stream (DASH): choose a quality to check whether it can be downloaded' });
-                else push({ type: 'file', kind: /^(mp3|m4a|aac|ogg|oga|opus|flac|wav)$/.test(ext) ? 'audio' : 'video', url, title: f.title, label: 'Downloadable file (loaded by the page)' });
+                push(playlistKind(url) ? await playlist(url, f.title) : { type: 'file', kind: /^(mp3|m4a|aac|ogg|oga|opus|flac|wav)$/.test(ext) ? 'audio' : 'video', url, title: f.title, label: 'Downloadable file (loaded by the page)' });
             }
         }
+        items.sort((a, b) => Number(!!b.picked) - Number(!!a.picked)); // the chosen player first
         for (const it of items.filter(i => i.type === 'file').slice(0, 10)) { // size and type, once, without cookies
             const p = await probe(it.url);
             if (p) Object.assign(it, { size: p.size, mime: p.mime, confirmed: true });
@@ -1052,38 +1099,45 @@ const DownloadService = (() => {
             if (it.url && viaPlayer.has(it.url)) it.player = viaPlayer.get(it.url);
             if (it.type === 'file' && !it.confirmed) it.label = 'Direct file: the server did not confirm it, so it may need your sign-in';
         });
-        // YouTube serves its videos as protected streams to its own player and its terms do not allow downloading them.
-        const yt = /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/i.test(C.hostOf(page.url));
-        return { ok: true, page: { url: page.url, title: page.title, site: C.hostOf(page.url) }, items,
-            note: yt ? 'YouTube videos are not offered for download: YouTube does not provide them as files and its terms do not allow it.' : '' };
+        return { ok: true, page: { url: page.url, title: page.title, site: C.hostOf(page.url) }, items };
     }
+    const playlist = (url, title) => (playlistKind(url) === 'mpd' ? { type: 'dash', kind: 'video', url, title, label: 'Stream (DASH): choose a quality to check whether it can be downloaded' } : hlsInfo(url, title));
     async function hlsInfo(url, title) {
         const base = { type: 'hls', kind: 'video', url, title };
         try {
             const res = await fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(6000) });
             const text = (await res.text()).slice(0, 200000);
-            if (!res.ok || !text.startsWith('#EXTM3U')) return { ...base, label: 'Stream (HLS) that could not be read' };
+            if (!res.ok || !text.startsWith('#EXTM3U')) return C.extOf(new URL(url).pathname) === 'm3u8' ? { ...base, label: 'Stream (HLS) that could not be read' } : null; // only its query looked like a playlist
             if (/#EXT-X-(SESSION-)?KEY:[^\n]*METHOD=(?!NONE)/i.test(text)) return { ...base, type: 'protected', label: 'Encrypted stream: cannot be downloaded' };
             const variants = [...text.matchAll(/#EXT-X-STREAM-INF:([^\n]*)/g)].map(m => (/RESOLUTION=(\d+x\d+)/i.exec(m[1]) || [])[1]).filter(Boolean);
             return { ...base, variants, label: `Stream (HLS${variants.length ? `, ${variants.length} qualities` : ''}): choose a quality to check whether it can be downloaded` };
         } catch { return { ...base, label: 'Stream (HLS) that could not be read' }; }
     }
 
-    // ---------- capture: floating button / modifier click content script ----------
-    async function syncCaptureScript() {
-        if (!chrome.scripting || !chrome.scripting.registerContentScripts) return;
-        const ID = 'marquis-download-capture';
-        const want = !!dl() && (S.settings.floating || S.settings.modifiers || S.settings.intercept.enabled);
-        const exclude = S.settings.floatingExclude.flatMap(h => [`*://${h}/*`, `*://*.${h}/*`]);
-        const [current] = await chrome.scripting.getRegisteredContentScripts({ ids: [ID] }).catch(() => []);
-        if (!want) { if (current) await chrome.scripting.unregisterContentScripts({ ids: [ID] }).catch(() => {}); return; }
-        const def = { id: ID, matches: HTTP, excludeMatches: exclude, js: ['scripts/download_capture.js'], runAt: 'document_idle', allFrames: false, persistAcrossSessions: true };
-        if (!exclude.length) delete def.excludeMatches;
-        try { current ? await chrome.scripting.updateContentScripts([def]) : await chrome.scripting.registerContentScripts([def]); }
-        catch (e) { console.warn('Download capture script:', e); }
+    // ---------- capture: the page script (video control, file links, modifier clicks) ----------
+    let captureChain = Promise.resolve(), captureError = '';
+    // What the page script needs. It reads this from storage.local, so a page never has to wake the worker, and open pages
+    // follow a changed setting at once.
+    const captureConfig = () => ({ video: !!S.settings.videoControl, links: !!S.settings.floating, modifiers: !!S.settings.modifiers, intercept: !!(S.settings.intercept.enabled && dl()), keys: S.settings.keys, exclude: S.settings.floatingExclude });
+    function syncCaptureScript() {
+        captureChain = captureChain.then(async () => {
+            if (!chrome.scripting || !chrome.scripting.registerContentScripts) return;
+            captureError = '';
+            const cfg = captureConfig();
+            await chrome.storage.local.set({ marquisCapture: cfg });
+            const exclude = cfg.exclude.flatMap(h => [`*://${h}/*`, `*://*.${h}/*`]);
+            const [current] = await chrome.scripting.getRegisteredContentScripts({ ids: [CAPTURE_ID] }).catch(() => []);
+            if (!(cfg.video || cfg.links || cfg.modifiers || cfg.intercept)) { if (current) await chrome.scripting.unregisterContentScripts({ ids: [CAPTURE_ID] }); return; }
+            const def = { id: CAPTURE_ID, matches: HTTP, excludeMatches: exclude, js: ['scripts/download_capture.js'], runAt: 'document_idle', allFrames: true, persistAcrossSessions: true };
+            if (!exclude.length) delete def.excludeMatches;
+            if (current && current.allFrames) return void await chrome.scripting.updateContentScripts([def]);
+            if (current) await chrome.scripting.unregisterContentScripts({ ids: [CAPTURE_ID] });
+            await chrome.scripting.registerContentScripts([def]);
+            // Pages that are open already get it too (after an install or update they would not until they are loaded again).
+            for (const tab of await chrome.tabs.query({ url: HTTP, discarded: false })) chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: def.js }).catch(() => {});
+        }).catch(e => { captureError = (e && e.message) || String(e); console.warn('Download capture script:', e); });
+        return captureChain;
     }
-    // What the content script needs: which features are on (it is registered only on sites not excluded).
-    const captureConfig = () => ({ floating: !!S.settings.floating, modifiers: !!S.settings.modifiers, intercept: !!S.settings.intercept.enabled, keys: S.settings.keys });
 
     // ---------- messages ----------
     async function handle(req, sender) {
@@ -1091,7 +1145,8 @@ const DownloadService = (() => {
         if (!isPage(sender)) { // content scripts: capture requests only, addresses checked like any other request
             if (req.op === 'config') return { ok: true, ...captureConfig() };
             if (req.op === 'bypass') { bypassUntil = Date.now() + 5000; return { ok: true }; }
-            if (req.op === 'capture' && (S.settings.floating || S.settings.modifiers)) {
+            if (req.op === 'inspect' && S.settings.videoControl && sender.tab) { await openPage(`download_manager.html#media=${sender.tab.id}`); return { ok: true }; }
+            if (req.op === 'capture' && (S.settings.videoControl || S.settings.floating || S.settings.modifiers)) {
                 return captureOne({ url: req.url, referrer: sender.url || '', source: req.source === 'modifier' ? 'modifier' : 'floating', description: String(req.text || '').slice(0, 200), mime: req.mime || '' });
             }
             return { ok: false, error: 'Not allowed' };
@@ -1111,6 +1166,7 @@ const DownloadService = (() => {
             case 'queueAll': { for (const q of S.queues) await queueRun(q.id, !!req.running); return { ok: true }; }
             case 'addStream': return addStream(req);
             case 'streamInfo': return streamInfo(req.url, req.kind);
+            case 'open': await openPage(`download_manager.html#${String(req.hash || 'downloads').replace(/[^\w%.~=!'()*-]/g, '')}`); return { ok: true };
             case 'grabberSchedule': return grabberSchedule(req.id);
             case 'engineSettings': return typeof NativeBridge !== 'undefined' && NativeBridge.ready() ? NativeBridge.pushSettings(S.settings, req.secret || {}).then(() => ({ ok: true }), e => ({ ok: false, error: e.message })) : { ok: false, error: 'The native engine is not connected' };
             case 'setSettings': return setSettings(req.patch);
@@ -1148,12 +1204,19 @@ const DownloadService = (() => {
             else if (a.name.startsWith('sg_')) onGrabberAlarm(a).catch(e => console.warn('Site Grabber schedule:', e));
         });
         if (chrome.contextMenus) chrome.contextMenus.onClicked.addListener((info, tab) => { if (String(info.menuItemId).startsWith('mqdl-')) onMenu(info, tab).catch(e => console.warn('Download menu:', e)); });
-        chrome.permissions.onAdded.addListener(() => { attachBrowserListeners(); load().then(applySideEffects).catch(() => {}); });
+        chrome.permissions.onAdded.addListener(() => { attachBrowserListeners(); load().then(applySideEffects).then(() => post({ type: 'permissions' })).catch(() => {}); });
         chrome.permissions.onRemoved.addListener(() => { load().then(applySideEffects).then(() => post({ type: 'permissions' })).catch(() => {}); });
         chrome.runtime.onInstalled.addListener(() => { load().then(applySideEffects).catch(() => {}); });
         chrome.runtime.onStartup.addListener(() => { load().then(() => { pump(); return applySideEffects(); }).catch(() => {}); });
         attachBrowserListeners(); // top level, so download events wake the worker
-        load().then(pump).catch(e => console.warn('Download Manager load failed:', e));
+        // Menus and the page script are set up once per browser session too: an extension that was switched off and on again
+        // gets neither an install nor a startup event.
+        load().then(async () => {
+            pump();
+            if (!chrome.storage.session || (await chrome.storage.session.get('dlSetup')).dlSetup) return;
+            await chrome.storage.session.set({ dlSetup: 1 });
+            await applySideEffects();
+        }).catch(e => console.warn('Download Manager load failed:', e));
     }
 
     const takeSecret = (id) => { const s = secrets.get(id); secrets.delete(id); return s; };

@@ -1,39 +1,9 @@
 <!DOCTYPE html>
-<html lang="en" data-bs-theme="dark">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Marquis Site Grabber</title>
-    <link rel="icon" type="image/png" href="img/46087a1c-4b4d-4a36-a268-1b57cb06908c.png">
-    <link rel="stylesheet" href="styles/bootstrap.min.css">
-    <link rel="stylesheet" href="styles/bootstrap-icons.css">
-    <link rel="stylesheet" href="styles/main.css">
-    <script src="scripts/theme_sync.js"></script>
+    <title>Marquis Download Manager</title>
+    <script src="scripts/site_grabber_redirect.js"></script>
 </head>
-<body>
-    <!-- Layout: .shd-* and .mdl-* in styles/main.css. Content and crawler: scripts/site_grabber.js. Downloads go to the
-         worker's DownloadService; projects are saved in the Download Manager's IndexedDB (store "projects"). -->
-    <div class="shd-page">
-        <aside class="shd-side">
-            <div class="shd-brand shd-tone-off" id="sgBrand">
-                <span class="shd-badge"><i class="bi bi-diagram-3" aria-hidden="true"></i></span>
-                <div>
-                    <div class="shd-brand-name">Site Grabber</div>
-                    <div class="shd-state" id="sgState">Ready</div>
-                </div>
-            </div>
-            <nav class="shd-nav" id="sgNav" aria-label="Site Grabber sections"></nav>
-            <div class="shd-side-foot"><i class="bi bi-shield-lock me-1" aria-hidden="true"></i>Reads public pages only: no cookies or sign-ins, robots.txt respected, one site at a time.</div>
-        </aside>
-        <main class="shd-main" id="sgMain" tabindex="-1"></main>
-    </div>
-    <script src="scripts/bootstrap.bundle.min.js"></script>
-    <script src="scripts/mq_float.js"></script>
-    <script src="scripts/page_ui.js"></script>
-    <script src="scripts/url_list.js"></script>
-    <script src="scripts/seo_crawler.js"></script>
-    <script src="scripts/download_core.js"></script>
-    <script src="scripts/download_store.js"></script>
-    <script src="scripts/site_grabber.js"></script>
-</body>
+<body><a href="download_manager.html#site-crawl">The Site Grabber is in the Download Manager</a></body>
 </html>

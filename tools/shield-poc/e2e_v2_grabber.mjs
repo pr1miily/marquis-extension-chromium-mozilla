@@ -49,11 +49,11 @@ async function openGrabber(q = '') {
 }
 const state = (p) => p.evaluate(() => document.getElementById('sgState').textContent);
 const setField = (p, label, value) => p.evaluate((label, value) => { const el = document.querySelector(`[aria-label="${label}"]`); el.value = value; el.dispatchEvent(new Event('change', { bubbles: true })); }, label, value);
-const click = (p, label, scope = '#sgMain') => p.evaluate((label, scope) => { const b = [...document.querySelectorAll(`${scope} button, ${scope} a`)].find(x => x.textContent.trim() === label || x.getAttribute('aria-label') === label); if (b && !b.disabled) b.click(); return !!b && !b.disabled; }, label, scope);
+const click = (p, label, scope = '#dmMain') => p.evaluate((label, scope) => { const b = [...document.querySelectorAll(`${scope} button, ${scope} a`)].find(x => x.textContent.trim() === label || x.getAttribute('aria-label') === label); if (b && !b.disabled) b.click(); return !!b && !b.disabled; }, label, scope);
 const visibleStep = (p) => p.evaluate(() => { const i = [...document.querySelectorAll('.sg-sections > *')].findIndex(s => !s.hidden); return { i, current: document.querySelector('.sg-steps li.active')?.innerText.trim() }; });
 const fileNames = (p) => p.evaluate(() => [...document.querySelectorAll('.mdl-table tbody tr')].map(r => r.querySelector('.mdl-sub').title));
 const START = 'https://site.test:8766/';
-const newCrawl = async (g) => { await g.evaluate(() => { location.hash = 'crawl'; }); await sleep(500); await click(g, 'New crawl'); await sleep(400); };
+const newCrawl = async (g) => { await g.evaluate(() => { location.hash = 'site-crawl'; }); await sleep(500); await click(g, 'New crawl'); await sleep(400); };
 
 try {
     let g = await openGrabber(`?url=${encodeURIComponent(START)}`);
@@ -72,7 +72,7 @@ try {
     check('Back returns to step 4', (await visibleStep(g)).i === 3);
     await click(g, 'Start crawling');
     check('Crawl finishes', await until(async () => /Finished/.test(await state(g))), await state(g));
-    await g.evaluate(() => { location.hash = 'files'; }); await sleep(800);
+    await g.evaluate(() => { location.hash = 'site-files'; }); await sleep(800);
     const all = await fileNames(g);
     const has = (re) => all.some(u => re.test(u));
     check('Page assets: stylesheet, @import, script, icon, font from CSS', has(/\/css\/site\.css$/) && has(/\/css\/base\.css$/) && has(/\/js\/app\.js$/) && has(/\/img\/icon\.png$/) && has(/\/fonts\/f\.woff2$/), all);
@@ -107,7 +107,7 @@ try {
     await setField(g, 'Start address', START); await setField(g, 'Template', 'docs'); await sleep(400);
     await click(g, 'Start crawling');
     await until(async () => /Finished/.test(await state(g)));
-    await g.evaluate(() => { location.hash = 'files'; }); await sleep(800);
+    await g.evaluate(() => { location.hash = 'site-files'; }); await sleep(800);
     const docs = await fileNames(g);
     check('Template "Documents in a section": only documents and archives listed', docs.length === 1 && /report\.pdf/.test(docs[0]), docs);
     await newCrawl(g);
@@ -117,13 +117,13 @@ try {
     check('Most files: stops listing at the limit', /· 2 files/.test(await state(g)), await state(g));
 
     // Projects: duplicate, export, import, schedule
-    await g.evaluate(() => { location.hash = 'projects'; }); await sleep(900);
-    const projCount = async () => g.evaluate(() => document.querySelectorAll('#sgMain .shd-table tbody tr').length);
+    await g.evaluate(() => { location.hash = 'site-projects'; }); await sleep(900);
+    const projCount = async () => g.evaluate(() => document.querySelectorAll('#dmMain .shd-table tbody tr').length);
     const n0 = await projCount();
-    await g.evaluate(() => document.querySelector('#sgMain .shd-table tbody tr button[aria-label^="Duplicate"]').click()); await sleep(800);
-    check('Duplicate adds a copy of the project (settings, no results)', (await projCount()) === n0 + 1 && /\(copy\)/.test(await g.evaluate(() => document.getElementById('sgMain').innerText)));
+    await g.evaluate(() => document.querySelector('#dmMain .shd-table tbody tr button[aria-label^="Duplicate"]').click()); await sleep(800);
+    check('Duplicate adds a copy of the project (settings, no results)', (await projCount()) === n0 + 1 && /\(copy\)/.test(await g.evaluate(() => document.getElementById('dmMain').innerText)));
     const beforeExp = new Set(fs.readdirSync(DIR));
-    await g.evaluate(() => document.querySelector('#sgMain .shd-table tbody tr button[aria-label^="Export"]').click());
+    await g.evaluate(() => document.querySelector('#dmMain .shd-table tbody tr button[aria-label^="Export"]').click());
     const exp = await until(() => fs.readdirSync(DIR).find(f => /^site-grabber-project-.*\.json$/.test(f) && !beforeExp.has(f)), 10000);
     const expJson = exp && JSON.parse(fs.readFileSync(path.join(DIR, exp), 'utf8'));
     check('Export writes the project as JSON (settings and results)', expJson && expJson.marquisSiteGrabber === 1 && expJson.config.start === START && Array.isArray(expJson.resources), exp);
@@ -145,10 +145,10 @@ try {
     const bad = await t.call(() => new Promise(r => { const q = indexedDB.open('marquis-downloads'); q.onsuccess = () => { const s = q.result.transaction('projects').objectStore('projects').getAll(); s.onsuccess = () => r(s.result.find(p => p.name === '<img src=x>')); }; }));
     check('Import: limits restored and unusable addresses dropped', bad && bad.config.delayMs >= 250 && bad.config.workers === 4 && bad.config.maxPages === 2000 && bad.config.types.length === 0 && bad.pages.length === 0 && bad.resources.length === 2 && bad.resources[0].type === 'other', bad && { config: bad.config, resources: bad.resources });
     await importText('{"config":{}}'); await sleep(700);
-    check('Import: another file is refused with the reason', /not a Site Grabber project file/.test(await g.evaluate(() => document.getElementById('sgMain').innerText)));
+    check('Import: another file is refused with the reason', /not a Site Grabber project file/.test(await g.evaluate(() => document.getElementById('dmMain').innerText)));
 
     // Schedule the documents crawl (the project with 1 file) daily, with new files downloaded
-    const docsRow = `#sgMain .shd-table tbody tr:nth-child(${await g.evaluate(() => [...document.querySelectorAll('#sgMain .shd-table tbody tr')].findIndex(r => r.children[2].textContent === '1') + 1)})`;
+    const docsRow = `#dmMain .shd-table tbody tr:nth-child(${await g.evaluate(() => [...document.querySelectorAll('#dmMain .shd-table tbody tr')].findIndex(r => r.children[2].textContent === '1') + 1)})`;
     await g.evaluate((q) => { const s = document.querySelector(`${q} select`); s.value = 'daily'; s.dispatchEvent(new Event('change')); }, docsRow);
     await sleep(800);
     await g.evaluate((q) => { const tm = document.querySelector(`${q} input[type="time"]`); tm.value = '04:15'; tm.dispatchEvent(new Event('change')); }, docsRow); await sleep(600);

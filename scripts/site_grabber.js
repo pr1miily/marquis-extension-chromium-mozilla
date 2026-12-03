@@ -1,4 +1,4 @@
-// Marquis Site Grabber (site_grabber.html): crawls one site's public pages, lists the files they link to or embed
+// Site Grabber, a section of the Download Manager (download_manager.js shows its three views): crawls one site's public pages, lists the files they link to or embed
 // (images, video, audio, documents, archives, programs, and on request the pages' own styles, scripts and fonts), lets
 // the user filter and choose, and hands the chosen ones to the Download Manager (worker DownloadService) with a
 // relative folder structure, or saves an offline copy (a ZIP of the pages with their links rewritten). Projects are
@@ -6,8 +6,8 @@
 // Politeness and limits: robots.txt is always respected (Crawl-delay up to 10 s), at most four requests at a time
 // (two by default) with a pause between them, no cookies or sign-ins (credentials: 'omit'), pages that need a sign-in
 // are listed as restricted and never retried with credentials, and JavaScript-built content is not executed or seen.
-(() => {
-    const { h, icon, btn, iconBtn, sw, sel, ctl, row, panel, body, empty, table, tile, twoStep, n, when } = MarquisUI;
+const SiteGrabber = (() => {
+    const { h, icon, btn, iconBtn, sel, ctl, panel, body, empty, table, tile, twoStep, n, when } = MarquisUI;
     const C = DownloadCore, X = MarquisSeoCrawler;
     const $ = (id) => document.getElementById(id);
     const send = (op, extra = {}) => chrome.runtime.sendMessage({ action: 'dl', op, ...extra }).catch(e => ({ ok: false, error: e.message }));
@@ -17,9 +17,11 @@
     const TYPE_NAMES = { images: 'Images', videos: 'Videos', audio: 'Audio', documents: 'Documents', archives: 'Archives', programs: 'Programs', assets: 'Page assets', other: 'Other files' };
     const EMBED = new Set(['img', 'source', 'video', 'audio', 'track', 'embed', 'object', 'stylesheet', 'script', 'icon', 'font', 'css-url']);
     const naps = new Map();
-    let nap = 0, clock = null;
-    try { clock = new Worker('scripts/timer_worker.js'); clock.onmessage = (e) => { naps.get(e.data.id)?.(); naps.delete(e.data.id); }; clock.onerror = () => { clock = null; naps.forEach(r => r()); naps.clear(); }; } catch { /* no workers: the page's own timers */ }
-    const sleep = (ms) => new Promise(r => { if (!clock) return void setTimeout(r, ms); const id = ++nap; naps.set(id, r); clock.postMessage({ id, ms }); });
+    let nap = 0, clock; // undefined: not started, null: no workers here (the page's own timers)
+    function startClock() {
+        try { clock = new Worker('scripts/timer_worker.js'); clock.onmessage = (e) => { naps.get(e.data.id)?.(); naps.delete(e.data.id); }; clock.onerror = () => { clock = null; naps.forEach(r => r()); naps.clear(); }; } catch { clock = null; }
+    }
+    const sleep = (ms) => new Promise(r => { if (clock === undefined) startClock(); if (!clock) return void setTimeout(r, ms); const id = ++nap; naps.set(id, r); clock.postMessage({ id, ms }); });
     // Starting points for the wizard: each only fills in the settings, which stay editable.
     const TEMPLATES = {
         custom: ['Custom', 'Your own settings.', {}],
@@ -31,9 +33,11 @@
     };
 
     let P = null; // the open project
+    let app = null; // the page: { render, status, go, allow, queues } (mount)
+    const render = () => app.render();
     const run = { state: 'idle', busy: 0, current: '', abort: null, robots: null, delay: 500, note: '' };
     const view = { type: '', ext: '', host: '', pattern: '', minKB: '', maxKB: '', chosen: new Set(), limit: 300, folders: 'site', queue: 'main', checking: false, message: '', mirrorLinked: false, mirrorBusy: false };
-    const defaults = () => ({ start: new URLSearchParams(location.search).get('url') || '', template: 'custom', depth: 1, maxPages: 100, scope: 'host', include: [], exclude: [], delayMs: 500,
+    const defaults = () => ({ start: '', template: 'custom', depth: 1, maxPages: 100, scope: 'host', include: [], exclude: [], delayMs: 500,
         types: [], assets: false, mirror: false, maxFiles: MAX_RESOURCES, workers: 2 });
     const wiz = { step: 0, draft: defaults() };
 
@@ -237,6 +241,7 @@
         await saveProject();
         render();
         if (run.state === 'done' || run.state === 'capped') await afterScheduledRun();
+        if (waiting.length && run.state !== 'paused') startScheduled(waiting.shift());
     }
     async function worker() {
         while (run.state === 'running') {
@@ -257,16 +262,17 @@
     }
     function pause(state) { run.state = state; run.abort?.abort(); saveProject().then(render); }
 
-    // ---------- scheduled runs (the worker's alarm opens site_grabber.html#run=<id>) ----------
-    let scheduled = null; // { id, at } while a scheduled run of the open project is going
+    // ---------- scheduled runs (the worker's alarm opens the page at #site-run=<id>) ----------
+    let scheduled = null; // { id, run } while a scheduled run of the open project is going
+    const waiting = []; // projects whose time came while another crawl was running
     async function startScheduled(id) {
+        if (run.state === 'running') { if (!waiting.includes(id)) waiting.push(id); return; }
         const rec = await DownloadStore.get('projects', id).catch(() => null);
         if (!rec) return;
         P = revive(rec);
         // A fresh read of the same pages: files already known keep their record; new ones are marked with this run.
         P.runs = (P.runs || 0) + 1; P.pages = new Map(); P.queue = []; P.cssSeen = new Set(); P.restricted = []; P.errors = []; P.capped = false; P.robots = null;
         scheduled = { id, run: P.runs };
-        location.hash = 'crawl';
         crawl();
         render();
     }
@@ -399,22 +405,17 @@
     let paintTimer = 0;
     function paint() { // progress numbers, at most 4 times a second
         if (paintTimer) return;
-        paintTimer = setTimeout(() => { paintTimer = 0; header(); const live = $('sgLive'); if (live) live.replaceChildren(...progress()); }, 250);
+        paintTimer = setTimeout(() => { paintTimer = 0; app.status(); const live = $('sgLive'); if (live) live.replaceChildren(...progress()); }, 250);
     }
     function counts() {
         const pages = [...(P ? P.pages.values() : [])];
         return { visited: pages.filter(p => typeof p.status === 'number' && p.status < 400).length, robots: pages.filter(p => p.status === 'robots').length,
             files: P ? P.resources.size : 0, queued: P ? P.queue.filter(q => !q.css).length : 0, restricted: P ? P.restricted.length : 0, errors: P ? P.errors.length : 0 };
     }
-    function header() {
+    function status() {
         const c = counts();
         const label = { idle: P ? 'Project open' : 'Ready', running: 'Crawling…', paused: 'Paused', stopped: 'Stopped', done: 'Finished', capped: 'Page limit reached' }[run.state] || '';
-        $('sgBrand').className = `shd-brand shd-tone-${run.state === 'running' ? 'on' : 'off'}`;
-        $('sgState').textContent = P ? `${label} · ${n(c.visited)} pages · ${n(c.files)} files` : label;
-        const [id] = current();
-        $('sgNav').replaceChildren(...AREAS.map(([aid, lbl, ic]) => h('a', { class: aid === id ? 'active' : null, href: `#${aid}`, 'aria-current': aid === id ? 'page' : null }, icon(ic), lbl,
-            aid === 'files' && P && P.resources.size ? h('span', { class: 'shd-tag ms-auto', text: n(P.resources.size) }) : null)),
-            h('a', { href: 'download_manager.html', target: '_blank' }, icon('bi-download'), 'Download Manager'));
+        return P ? `${label} · ${n(c.visited)} pages · ${n(c.files)} files` : label;
     }
     function progress() {
         const c = counts();
@@ -543,6 +544,7 @@
         return C.safeSubdir(['Site Grabber', ...parts].join('/'));
     }
     async function downloadChosen() {
+        if (!(await app.allow())) return;
         const list = [...P.resources.values()].filter(r => view.chosen.has(r.key));
         if (!list.length) { view.message = 'Choose at least one file.'; return render(); }
         view.message = `Adding ${list.length}…`; render();
@@ -601,7 +603,7 @@
                 list.length > shown.length && h('div', { class: 'shd-actions' }, btn('Show more', () => { view.limit += 300; render(); })),
                 h('div', { class: 'shd-actions' },
                     ctl(sel([['site', 'Folders like the site'], ['type', 'One folder per type'], ['flat', 'One folder']], view.folders, (v) => { view.folders = v; }, 'Folders'), '12rem'),
-                    ctl(sel([['main', 'General queue'], ['priority', 'Priority queue'], ['scheduled', 'Scheduled queue']], view.queue, (v) => { view.queue = v; }, 'Queue'), '11rem'),
+                    ctl(sel(app.queues().map(q => [q.id, `${q.name} queue`]), view.queue, (v) => { view.queue = v; }, 'Queue'), '11rem'),
                     dlBtn,
                     view.message && h('span', { class: 'small', role: 'status', text: view.message }))),
             panel('Offline copy', `Saves the ${n(htmlPages)} page${htmlPages === 1 ? '' : 's'} read, with their links rewritten to the copies, as one ZIP. Open index.html in it. Pages are fetched again without your cookies.`,
@@ -624,11 +626,11 @@
                 sc.mode !== 'off' && h('label', { class: 'form-check small mb-0' }, h('input', { class: 'form-check-input', type: 'checkbox', checked: !!sc.autoDownload, 'aria-label': `Download new files of ${p.name}`,
                     onchange: (e) => saveSchedule(p, { ...sc, autoDownload: e.target.checked }) }), ' download new files'));
         };
-        return [panel('Saved projects', 'A project keeps its settings, the pages read, the pages still waiting and the files found. Saved on this device. A scheduled project opens this page at its time (the browser must be running) and crawls again; new files can be added to the Download Manager.',
+        return [panel('Saved projects', 'A project keeps its settings, the pages read, the pages still waiting and the files found. Saved on this device. A scheduled project opens the Download Manager at its time (the browser must be running) and crawls again; new files can be added to the Download Manager.',
             P ? btn('Save this project', async () => { await saveProject(); render(); }, 'btn-primary', 'bi-save') : null,
             table(['Project', 'Pages', 'Files', 'Saved', 'Run again', ''], list.map(p => [h('div', { class: 'mdl-name-text' }, h('span', { class: 'mdl-file', text: p.name }), h('span', { class: 'mdl-sub', text: p.config.start })),
                 n((p.pages || []).length), n((p.resources || []).length), when(p.updatedAt), scheduleCell(p),
-                h('div', { class: 'mdl-actions' }, btn('Open', () => { if (run.state === 'running') pause('paused'); P = revive(p); run.state = 'idle'; view.chosen.clear(); location.hash = 'files'; render(); }, 'btn-outline-secondary', 'bi-folder2-open'),
+                h('div', { class: 'mdl-actions' }, btn('Open', () => { if (run.state === 'running') pause('paused'); P = revive(p); run.state = 'idle'; view.chosen.clear(); app.go('site-files'); }, 'btn-outline-secondary', 'bi-folder2-open'),
                     iconBtn(`Duplicate ${p.name}`, 'bi-copy', async () => { const copy = { ...newProject(p.config), name: `${p.name} (copy)` }; await DownloadStore.put('projects', serialize(copy)); render(); }),
                     iconBtn(`Export ${p.name}`, 'bi-box-arrow-down', () => saveText(JSON.stringify({ marquisSiteGrabber: 1, ...p, schedule: undefined }, null, 1), 'application/json', `site-grabber-project-${SAFE(p.name)}.json`)),
                     twoStep('Delete', async () => { await saveSchedule(p, null); await DownloadStore.del('projects', p.id); if (P && P.id === p.id) P = null; render(); }))]), 'No saved projects.')),
@@ -643,27 +645,14 @@
             } }), view.message && h('div', { class: 'small mt-2', role: 'status', text: view.message })))];
     }
 
-    const AREAS = [
-        ['crawl', 'Crawl', 'bi-diagram-3', crawlArea, 'Find the files a site offers: pick where to start, how deep to follow links and what to skip.'],
-        ['files', 'Files', 'bi-collection', filesArea, 'Everything found, by type. Filter, check sizes, choose, then download, export the list or save an offline copy.'],
-        ['projects', 'Projects', 'bi-folder2', projectsArea, 'Crawls saved on this device: open, duplicate, export, schedule or delete them.'],
-    ];
-    const current = () => AREAS.find(a => a[0] === location.hash.slice(1)) || AREAS[0];
-    async function render() {
-        try {
-            header();
-            const [, title, , fn, desc] = current();
-            const content = await fn();
-            const keep = scrollY;
-            $('sgMain').replaceChildren(h('div', { class: 'shd-main-inner' }, h('header', { class: 'shd-head' }, h('h1', { text: title }), h('p', { text: desc })), ...[content].flat()));
-            if (window.MarquisFloat) MarquisFloat.enhanceAll(document);
-            scrollTo(0, keep);
-        } catch (err) {
-            $('sgMain').replaceChildren(h('div', { class: 'alert alert-danger m-3', text: `Could not show this page: ${err.message}` }));
-        }
+    // A new crawl of this address ("Grab files from this site"). Returns why not, or ''.
+    function begin(url) {
+        if (run.state === 'running') return 'A crawl is running: stop or pause it before starting another.';
+        saveProject();
+        P = null; run.state = 'idle'; view.chosen.clear(); view.message = '';
+        wiz.step = 0; wiz.draft = { ...defaults(), start: C.checkUrl(url).url || '' };
+        return '';
     }
-    addEventListener('hashchange', () => { const m = /run=([a-z0-9_]+)/i.exec(location.hash); if (m) return startScheduled(m[1]); render(); $('sgMain').focus(); });
     addEventListener('beforeunload', () => { if (P && run.state === 'running') saveProject(); });
-    const first = /run=([a-z0-9_]+)/i.exec(location.hash);
-    if (first) startScheduled(first[1]); else render();
+    return { mount: (page) => { app = page; }, crawl: crawlArea, files: filesArea, projects: projectsArea, status, begin, runProject: startScheduled, count: () => (P ? P.resources.size : 0), running: () => run.state === 'running' };
 })();

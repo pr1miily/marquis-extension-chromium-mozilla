@@ -1,14 +1,15 @@
-# Download Manager 2.0: continuation state (2026-12-03)
+# Download Manager: continuation state (2026-12-03, version 2.1)
 
 For the next session: read this file. What exists and how it was tested is in [FINAL-REPORT.md](FINAL-REPORT.md) (section 2
 is the comparison with IDM). No new audit is needed.
 
 ## Repository
 
-- 1.0 is commit `ac96f09`; all of 2.0 is the commit after it ("Download Manager 2.0"), both on `main`.
+- On `main`: 1.0 is `ac96f09`, 2.0 is `2971133`, 2.1 is the commit after it (player recognition, video control, right-click
+  menus without the Downloads permission, Site Grabber inside the Download Manager).
 - `Marquis Store Images/` stays untracked.
 - New files: `native/engine/EngineMore.cs`, `scripts/timer_worker.js`, `docs/downloads/V2-PARITY-AUDIT.md`, this file, and
-  in `tools/shield-poc/`: `e2e_v2.mjs`, `e2e_v2_native.mjs`, `e2e_v2_grabber.mjs`, `e2e_join.mjs`.
+  in `tools/shield-poc/`: `e2e_v2.mjs`, `e2e_v2_native.mjs`, `e2e_v2_grabber.mjs`, `e2e_join.mjs` (2.0); `e2e_players.mjs`, `live_players.mjs` and `scripts/site_grabber_redirect.js` (2.1).
 
 ## Done and tested
 
@@ -18,12 +19,23 @@ is the comparison with IDM). No new audit is needed.
 | Job model, capture rules, HLS/DASH/ZIP readers, quotas, redaction, ZIP writer | `scripts/download_core.js` |
 | Service: quotas for browser downloads, takeover of captured downloads by the engine (`handover`), streams, schedules | `scripts/download_service.js`, `download_engine_bridge.js` |
 | Engine: limits, quotas, proxy, sign-in, stream parts, byte ranges, FFmpeg joining, Defender | `native/engine/` |
-| Site Grabber: wizard, templates, page assets, offline ZIP, projects, scheduled runs | `scripts/site_grabber.js` |
+| Site Grabber (Crawl, Files, Projects in the same page; `site_grabber.html` only redirects) | `scripts/site_grabber.js`, mounted by `download_manager.js` |
+| Page script: video control, file link button, modifier clicks | `scripts/download_capture.js`; settings reach it through `storage.local` `marquisCapture` |
+| Media scan (`readPlayers`, `readPageState`, `mediaScan`), menus, page script registration | `scripts/download_service.js` |
 
 The two critical issues are fixed and have tests: signed addresses are removed from finished records (extension and engine,
 including stream addresses and tokens in paths), and robots.txt errors follow RFC 9309.
 
+## Why the 2.0 behaviour was wrong (fixed in 2.1)
+
+1. **YouTube not detected:** the page script ran only with the optional Downloads permission and an off-by-default switch, and it
+   ignored every `blob:` player; a manual scan called the player just "Stream".
+2. **No right-click entries:** they too waited for the Downloads permission, and the media entry accepted only http(s) sources.
+3. **No floating control:** the same switch and the same `blob:` rule.
+4. **Two applications:** `site_grabber.html` had its own shell, sidebar and routing.
+
 ## Test results
+
 
 All suites pass: the table is in FINAL-REPORT.md section 17. Commands, from `tools/shield-poc`, after
 `node tools/build.js` and `dotnet build native/engine -c Release -o dist/native/engine`:
@@ -34,15 +46,16 @@ All suites pass: the table is in FINAL-REPORT.md section 17. Commands, from `too
 
 - **Joining video and audio** is tested with WebM only. MP4 and MPEG-TS take the same path; no FFmpeg that reads them is on
   this computer.
-- **Player detection:** JW Player and Video.js were tested with stand-ins that have their interface; Plyr and Shaka are
-  written but not tested.
+- **Player sources:** JW Player and Video.js were tested with stand-ins that have their interface; Plyr and Shaka are written but
+  not tested. YouTube was tested for real in Chrome, Firefox and Brave (`live_players.mjs`).
+- **Right-click menus** are tested by their entries and their actions; automated browsers cannot open the menu itself.
 - **"Show the last file" when a queue is empty** is written but not tested (it opens a folder window).
 - **Site Grabber in a background tab** uses worker timers so the browser does not slow it down; the tests cannot show that,
   because automated browsers switch the slowing off.
 
 ## Limits that stay
 
-No DRM, encrypted or live streams, no YouTube, no FTP, no downloads of other desktop programs, no shutdown action. Streams in
+No DRM, encrypted or live streams, no YouTube downloads (its player is recognised), no FTP, no downloads of other desktop programs, no shutdown action. Streams in
 several periods are refused. Edge (policy) and Opera (not installed) are untested.
 
 ## Requirements

@@ -32,7 +32,8 @@ modes (inline picker or a tools window), chosen in Settings.
   preview, queues with dated or daily schedules and "then start" chaining, categories and folders, right-click,
   floating and key-chord capture, capture rules by extension, type, size, site and address, address list import and
   export, link picker, media panel (HLS/DASH quality and audio choice, player detection), SHA-256 checks, history
-  and insights; Site Grabber (`site_grabber.html`): five-step wizard with templates, page assets, offline copy as a
+  and insights; a small control on every video you point at (downloads direct files, inspects streams, recognises YouTube
+  without downloading from it); Site Grabber, in the same page: five-step wizard with templates, page assets, offline copy as a
   ZIP, saved, duplicated, exported and scheduled projects. Optional desktop engine (`native/`) for segmented,
   resumable downloads with per-download, per-server and per-queue speed limits, quotas, proxy and Basic/Digest
   sign-in, stream downloads, an optional Defender scan and a scheduler that runs with the browser closed
@@ -153,7 +154,7 @@ and the other `e2e_*.mjs` files, for `chrome`, `brave` or `firefox`. The engine:
 | `webNavigation` | Device Simulator (frame list) |
 | `geolocation` | Weather "use my location" |
 | `clipboardRead`, `clipboardWrite` | Paste into Bulk URL and the toolkit; copy results |
-| `contextMenus` | Download Manager right-click entries (created only after `downloads` is allowed) |
+| `contextMenus` | Download Manager right-click entries |
 | `downloads` (optional) | Download Manager: start, pause, resume and capture downloads; asked for on first use |
 | `downloads.open` (optional) | Open a finished file from the Download Manager; asked for on the first Open |
 | `nativeMessaging` (optional) | Talk to the Marquis Download Engine on this computer; asked for on Connect |

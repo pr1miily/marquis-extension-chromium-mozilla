@@ -30,17 +30,20 @@ try {
     const page = await browser.newPage();
     await page.goto(`${U}/page.html`);
     const record = (kind) => page.evaluate(async (kind) => {
-        let stream;
+        let stream, draw = () => {};
         if (kind === 'video') {
             const c = Object.assign(document.createElement('canvas'), { width: 320, height: 180 }), g = c.getContext('2d', { alpha: false });
             document.body.append(c); // headless Chrome captures frames only from a canvas in the page
             stream = c.captureStream(0);
-            let i = 0; const t = setInterval(() => { g.fillStyle = `hsl(${i++ * 7} 80% 50%)`; g.fillRect(0, 0, 320, 180); stream.getVideoTracks()[0].requestFrame(); }, 40); setTimeout(() => clearInterval(t), 4000);
+            let i = 0;
+            draw = () => { g.fillStyle = `hsl(${i++ * 7} 80% 50%)`; g.fillRect(0, 0, 320, 180); stream.getVideoTracks()[0].requestFrame(); };
         } else { const a = new AudioContext(), o = a.createOscillator(), d = a.createMediaStreamDestination(); o.connect(d); o.start(); stream = d.stream; }
         const r = new MediaRecorder(stream, { mimeType: kind === 'video' ? 'video/webm;codecs=vp8' : 'audio/webm;codecs=opus' }), parts = [];
         r.ondataavailable = (e) => parts.push(e.data);
         const end = new Promise(res => { r.onstop = res; });
-        r.start(); await new Promise(res => setTimeout(res, 2000)); r.stop(); await end;
+        r.start();
+        for (let k = 0; k < 50; k++) { draw(); await new Promise(res => setTimeout(res, 40)); } // frames drawn before the recorder runs are lost
+        r.stop(); await end;
         const b = new Uint8Array(await new Blob(parts).arrayBuffer());
         let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768));
         return btoa(s);

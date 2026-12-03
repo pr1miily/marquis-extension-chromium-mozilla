@@ -1,7 +1,7 @@
 // Marquis Download Manager storage: IndexedDB "marquis-downloads" (its own database; the Recorder's
 // marquis-captures is never touched). Metadata only: no file bytes, no Base64, no cookies or headers.
 // Used by background.js (importScripts; the only writer of jobs, queues and settings) and by
-// download_manager.html / site_grabber.html (reads, and the Site Grabber's own projects).
+// download_manager.html (reads, and the Site Grabber's own projects).
 //   jobs        DownloadCore job records (schema v1), key id; index status, dedupeKey
 //   queues      { id, name, kind, concurrency, running, order, schedule? }
 //   categories  { id, name, icon, builtin, folder, exts[], mimes[], sites?[], pattern? }

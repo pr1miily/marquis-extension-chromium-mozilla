@@ -60,7 +60,7 @@ try {
     await hover('#plain'); await sleep(700);
     check('Floating: no button for an ordinary page link', !(await buttonAt('#plain')));
     await hover('#blobv');
-    check('Floating: no button for a blob:/stream video', !(await buttonAt('#blobv')));
+    check('Floating: a blob:/stream video gets the control (it inspects, never downloads: e2e_players)', !!(await buttonAt('#blobv')));
     await hover('#v');
     at = await buttonAt('#v');
     check('Floating: button inside a direct video', !!at, at);
@@ -132,7 +132,7 @@ try {
     const all = await picker(/(\d+) links? found on the page/);
     check('Page links: every http(s) link and media source listed once', all && all.count >= 9, all && all.count);
 
-    await dl({ op: 'setSettings', patch: { floating: false, modifiers: false, intercept: { enabled: false } } });
+    await dl({ op: 'setSettings', patch: { videoControl: false, floating: false, modifiers: false, intercept: { enabled: false } } });
     const reg = await t.call(async () => (await chrome.scripting.getRegisteredContentScripts()).map(s => s.id));
     check('All capture off: the page script is unregistered', !reg.includes('marquis-download-capture'), reg);
 } catch (e) {

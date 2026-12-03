@@ -1,5 +1,5 @@
 // Marquis Download Manager core: the job model and the pure rules every entry point shares. Used by background.js
-// (importScripts, after url_list.js), download_manager.html, site_grabber.html, the popup section and
+// (importScripts, after url_list.js), download_manager.html, the popup section and
 // tests/download_core.selftest.js (Node). No browser APIs beyond URL and TextEncoder.
 //   SCHEMA, STATUS, SOURCES, DEFAULT_CATEGORIES, DEFAULT_QUEUES, DEFAULT_SETTINGS
 //   checkUrl(raw)                    -> { url } | { error }   http(s) only, no user:password in the address
@@ -57,7 +57,9 @@ const DownloadCore = (() => {
         sound: false,               // a short chime from an open Download Manager page (the worker cannot play sound)
         clipboard: false,           // offer file links found on the clipboard when the Download Manager page gets focus
         contextMenu: true,
-        floating: false, floatingExclude: [],
+        videoControl: true,         // the floating control on video players
+        floating: false,            // the same button next to links to files
+        floatingExclude: [],        // sites without either, and without media scans
         modifiers: false,           // Shift+Alt+click a link = download with Marquis; Alt+Shift is never used by browsers
         intercept: { enabled: false, engine: false, exts: ['exe', 'msi', 'zip', 'rar', '7z', 'iso', 'dmg', 'pdf', 'mp4', 'mkv', 'mp3'], mimes: [], minSizeKB: 0, maxSizeKB: 0, excludeSites: [], excludeUrls: [] },
         keys: { force: 'shift+alt', bypass: 'alt' }, // link-click chords (download with Marquis / leave to the browser)
@@ -71,6 +73,11 @@ const DownloadCore = (() => {
     const hostOf = (url) => { try { return new URL(url).hostname.toLowerCase(); } catch { return ''; } };
     const hostMatches = (host, list) => (list || []).some(s => { s = String(s).trim().toLowerCase().replace(/^\*\./, ''); return s && (host === s || host.endsWith('.' + s)); });
     const globToRegex = (glob) => new RegExp('^' + String(glob).trim().replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 'i');
+
+    // YouTube is recognised, never downloaded (store rules and YouTube's terms): its pages, and the addresses that serve its video.
+    const YOUTUBE = /(^|\.)(youtube\.com|youtube-nocookie\.com|youtu\.be|googlevideo\.com)$/;
+    const isYouTube = (url) => YOUTUBE.test(hostOf(url));
+    const youtubeVideo = (url) => { if (!isYouTube(url)) return false; const u = new URL(url); return /googlevideo\.com$|youtu\.be$/.test(u.hostname) || /^\/(watch|shorts|embed|live|v)\b/.test(u.pathname); };
 
     function checkUrl(raw) {
         const s = String(raw == null ? '' : raw).trim();
@@ -235,7 +242,7 @@ const DownloadCore = (() => {
         const rules = (settings && settings.intercept) || {};
         if (!rules.enabled || item.incognito) return false;
         const url = item.finalUrl || item.url || '';
-        if (!/^https?:/i.test(url)) return false; // blob:/data: downloads come from the page itself
+        if (!/^https?:/i.test(url) || isYouTube(url)) return false; // blob:/data: downloads come from the page itself
         const ext = extOf(item.filename) || extOf(new URL(url).pathname);
         const mime = String(item.mime || '').toLowerCase();
         const byExt = (rules.exts || []).length && rules.exts.includes(ext), byMime = (rules.mimes || []).length && mime && rules.mimes.some(m => mime.startsWith(m));
@@ -560,5 +567,5 @@ const DownloadCore = (() => {
     }
 
     return { SCHEMA, STATUS, SOURCES, DEFAULT_CATEGORIES, DEFAULT_QUEUES, DEFAULT_SETTINGS, checkUrl, classify, extOf, sanitizeName, dispositionName,
-        filenameFrom, safeSubdir, dedupeKey, redactUrl, createJob, migrate, intercepts, nextAt, nextStart, quotaHit, parseHeaders, keyMatch, parseHls, parseMpd, parseZipTail, crc32, zipStore, Sha256, fmtBytes, fmtSpeed, fmtEta, hostOf, hostMatches, globToRegex };
+        filenameFrom, safeSubdir, dedupeKey, redactUrl, createJob, migrate, intercepts, nextAt, nextStart, quotaHit, parseHeaders, isYouTube, youtubeVideo, keyMatch, parseHls, parseMpd, parseZipTail, crc32, zipStore, Sha256, fmtBytes, fmtSpeed, fmtEta, hostOf, hostMatches, globToRegex };
 })();

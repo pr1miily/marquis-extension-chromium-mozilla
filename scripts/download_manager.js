@@ -1,4 +1,5 @@
-// Marquis Download Manager page (download_manager.html): Downloads, Queues, Categories, Insights, Settings, plus the
+// Marquis Download Manager page (download_manager.html): Downloads, Media Grabber, Site Grabber (its views come from
+// site_grabber.js), Queues, Categories, Insights, Settings, plus the
 // link picker (#pick=<key>, filled by the right-click "Choose links" actions) and adding by address, clipboard or
 // drag and drop. It shows what the worker's DownloadService reports and sends every change back to it; it never
 // starts a download itself. Strings from pages and servers are set as text (MarquisUI.h).
@@ -57,18 +58,23 @@
     let renderTimer = 0;
     const typing = () => { const a = document.activeElement; return a && $('dmMain').contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'checkbox' && a.type !== 'radio'; };
     function scheduleRender() {
+        if (inGrabber()) return sidebar(); // its views hold what the user is typing and follow the crawl, not the download list
         clearTimeout(renderTimer);
         renderTimer = setTimeout(() => { if (typing()) return scheduleRender(); render(); }, 300);
     }
     const AREAS = [
         ['downloads', 'Downloads', 'bi-download', downloads, 'Everything Marquis downloaded or is downloading, with its progress and actions.'],
-        ['media', 'Media', 'bi-film', media, 'Video and audio on an open tab: what can be downloaded, and what cannot.'],
+        ['media', 'Media Grabber', 'bi-film', media, 'Video and audio on an open tab: what can be downloaded, and what cannot.'],
+        ['site-crawl', 'Crawl', 'bi-signpost-split', () => SiteGrabber.crawl(), 'Find the files a site offers: pick where to start, how deep to follow links and what to skip.', 'Site Grabber'],
+        ['site-files', 'Files', 'bi-collection', () => SiteGrabber.files(), 'Everything found, by type. Filter, check sizes, choose, then download, export the list or save an offline copy.', 'Site Grabber'],
+        ['site-projects', 'Projects', 'bi-folder2', () => SiteGrabber.projects(), 'Crawls saved on this device: open, duplicate, export, schedule or delete them.', 'Site Grabber'],
         ['queues', 'Queues', 'bi-list-ol', queues, 'The order and number of downloads that run at once, and when scheduled queues start and stop.'],
         ['categories', 'Categories', 'bi-folder2', categories, 'How files are sorted by type, site or name, and the folder each type is saved in.'],
         ['insights', 'Insights', 'bi-bar-chart', insights, 'What this browser downloaded through Marquis. Counted on this device only.'],
         ['settings', 'Settings', 'bi-sliders', settings, 'Permissions, capture from web pages, notifications and the native engine.'],
     ];
     const current = () => AREAS.find(a => a[0] === location.hash.slice(1).split('=')[0]) || AREAS[0];
+    const inGrabber = () => current()[0].startsWith('site-');
 
     function sidebar() {
         const all = [...S.jobs.values()];
@@ -76,9 +82,13 @@
         $('dmBrand').className = `shd-brand shd-tone-${act ? 'on' : 'off'}`;
         $('dmState').textContent = !S.permissions.downloads ? 'Not allowed yet' : act ? `${act} downloading${queued ? ` · ${queued} queued` : ''}` : queued ? `${queued} queued` : 'Idle';
         const [id] = current();
-        $('dmNav').replaceChildren(...AREAS.map(([aid, label, ic]) => h('a', { class: aid === id ? 'active' : null, href: `#${aid}`, 'aria-current': aid === id ? 'page' : null },
-            icon(ic), label, aid === 'downloads' && act ? h('span', { class: 'shd-tag ms-auto', text: String(act) }) : null)),
-            h('a', { href: 'site_grabber.html', target: '_blank' }, icon('bi-diagram-3'), 'Site Grabber'));
+        const tags = { downloads: act, 'site-files': SiteGrabber.count() };
+        $('dmNav').replaceChildren(...AREAS.flatMap(([aid, label, ic, , , group], i) => [
+            group && group !== AREAS[i - 1][5] && h('a', { class: 'mdl-nav-group', href: `#${aid}` }, icon('bi-diagram-3'), group),
+            h('a', { class: [aid === id && 'active', group && 'mdl-nav-sub'].filter(Boolean).join(' ') || null, href: `#${aid}`, 'aria-current': aid === id ? 'page' : null, 'aria-label': group ? `${group}: ${label}` : null },
+                icon(ic), label, tags[aid] ? h('span', { class: 'shd-tag ms-auto', text: n(tags[aid]) }) : null)]).filter(Boolean));
+        const crawl = $('sgState');
+        if (crawl) crawl.textContent = SiteGrabber.status();
         const native = S.native.status === 'connected';
         $('dmFoot').replaceChildren(icon('bi-lock'), ' Download records stay on this device. ',
             h('div', { class: 'mt-1' }, icon(native ? 'bi-cpu' : 'bi-globe2'), native ? ' Native engine connected' : ' Downloads run in the browser'));
@@ -88,11 +98,12 @@
         if (!S.ready) return;
         try {
             sidebar();
-            const [, title, , fn, desc] = current();
+            const [, label, , fn, desc, group] = current(), title = group ? `${group}: ${label}` : label;
             const content = await fn();
             const keepScroll = scrollY;
             $('dmMain').replaceChildren(h('div', { class: `shd-main-inner${current()[0] === 'downloads' ? ' mdl-wide' : ''}` },
-                h('header', { class: 'shd-head' }, h('h1', { text: title }), h('p', { text: desc })), ...[content].flat()));
+                h('header', { class: 'shd-head' }, h('h1', { text: title }), h('p', { text: desc }), group && h('div', { class: 'mdl-sub', id: 'sgState', text: SiteGrabber.status() })),
+                h('div', { id: 'dmNotice', class: view.notice ? `mdl-notice mdl-tone-${view.notice.tone}` : 'mdl-notice', role: 'status', hidden: !view.notice, text: view.notice ? view.notice.text : '' }), ...[content].flat()));
             if (window.MarquisFloat) MarquisFloat.enhanceAll(document);
             scrollTo(0, keepScroll);
         } catch (err) {
@@ -373,8 +384,8 @@
             ctl(sel([['', 'To queue…'], ...S.queues.map(x => [x.id, x.name])], '', async (v) => { if (v) await send('bulk', { ids: sel_.map(j => j.id), cmd: 'move', queueId: v }); }, 'Add selected to queue', { disabled: !any || null }), '10rem'),
             q && (q.running ? b('Stop queue', 'bi-stop-circle', () => send('queueRun', { id: q.id, running: false }), false, `Stop the queue ${q.name}`) : b('Start queue', 'bi-play-circle', () => send('queueRun', { id: q.id, running: true }), false, `Start the queue ${q.name}`)),
             h('span', { class: 'mdl-toolbar-gap' }),
-            ...[['Scheduler', 'bi-calendar-week', '#queues'], ['Options', 'bi-gear', '#settings'], ['Media Grabber', 'bi-film', '#media'], ['Site Grabber', 'bi-diagram-3', 'site_grabber.html']].map(([label, ic, href]) =>
-                h('a', { class: 'mq-icon-btn', href, title: label, target: href[0] === '#' ? null : '_blank' }, icon(ic), h('span', { class: 'visually-hidden', text: label }))));
+            ...[['Scheduler', 'bi-calendar-week', '#queues'], ['Options', 'bi-gear', '#settings'], ['Media Grabber', 'bi-film', '#media'], ['Site Grabber', 'bi-diagram-3', '#site-crawl']].map(([label, ic, href]) =>
+                h('a', { class: 'mq-icon-btn', href, title: label }, icon(ic), h('span', { class: 'visually-hidden', text: label }))));
     }
 
     // Floating panel at a point (row menu, column chooser): closes on outside click, Escape, scroll; arrow keys move.
@@ -571,6 +582,7 @@
             field('Request headers', f.headers, 'One per line. Sent only to this site and kept in memory for this download only.'));
         const err = h('div', { class: 'shd-form-error', role: 'status' }), zip = h('div');
         const go = async (paused) => {
+            if (!(await allow(f.backend.value === 'native'))) { err.textContent = 'Not allowed: nothing was downloaded.'; return; }
             let category = f.cat.value, queueId = f.queue.value;
             if (category === '__new') { const r = await send('saveCategory', { category: { name: newCat.value, exts: C.extOf(f.name.value) } }); if (!r.ok) { err.textContent = r.error; return; } category = r.category.id; }
             if (queueId === '__new') { const r = await send('saveQueue', { queue: { name: newQueue.value, concurrency: 2 } }); if (!r.ok) { err.textContent = r.error; return; } queueId = r.queue.id; }
@@ -587,14 +599,16 @@
             if (onAdded) onAdded();
         };
         const isZip = /\.zip$/i.test(p.filename) && info.ranges && info.size;
+        const ask = !S.permissions.downloads && !engineOn;
         const d = dialog('Download file information', [
+            ask && h('div', { class: 'mdl-notice mdl-tone-info', text: 'Marquis downloads through the browser\'s own download system and needs your permission to manage downloads. The browser asks once; you can take it back in Settings.' }),
             h('dl', { class: 'mdl-dl' }, h('dt', { text: 'Address' }), h('dd', { class: 'shd-mono', text: p.url }), h('dt', { text: 'Site' }), h('dd', { text: C.hostOf(req.referrer || p.url) }),
                 h('dt', { text: 'Size' }), h('dd', { text: info.size ? C.fmtBytes(info.size) : 'Unknown (the server did not say)' }), h('dt', { text: 'Type' }), h('dd', { text: info.mime || 'Unknown' }),
                 h('dt', { text: 'Resume' }), h('dd', { text: info.ranges ? (info.etag || info.lastModified ? 'The server supports it' : 'Ranges only (no validators)') : 'Not supported by the server' })),
             h('div', { class: 'mdl-form-grid' }, field('File name', f.name), field('Folder', f.subdir), field('Category', h('div', null, f.cat, newCat)), field('Queue', h('div', null, f.queue, newQueue)),
                 field('Priority', f.priority), field('Download with', f.backend), field('Description', f.desc), field('Expected SHA-256', f.sum)),
             engineBox, isZip && btn('Preview archive contents', () => zipPreview(p.url, info.size, zip), 'btn-outline-secondary', 'bi-file-zip'), zip, err],
-            [btn('Cancel', () => d.close()), btn('Download later', () => go(true), 'btn-outline-secondary', 'bi-clock'), btn('Start download', () => go(false), 'btn-primary', 'bi-download')], { wide: true });
+            [btn('Cancel', () => d.close()), btn('Download later', () => go(true), 'btn-outline-secondary', 'bi-clock'), btn(ask ? 'Allow and download' : 'Start download', () => go(false), 'btn-primary', 'bi-download')], { wide: true });
     }
 
     let flashTimer = 0;
@@ -604,6 +618,17 @@
         if (el) { el.className = `mdl-notice mdl-tone-${tone}`; el.textContent = text; el.hidden = false; }
         clearTimeout(flashTimer);
         flashTimer = setTimeout(() => { view.notice = null; const x = $('dmNotice'); if (x) x.hidden = true; }, 6000);
+    }
+
+    // ---------- permission ----------
+    // The browser asks only during a click: call this before anything else in the click's handler.
+    async function allow(engine) {
+        if (S.permissions.downloads || (engine && S.native.status === 'connected')) return true;
+        const ok = await chrome.permissions.request({ permissions: ['downloads'] }).catch(() => false);
+        if (!ok) { flash('Marquis cannot download without your permission to manage downloads.'); return false; }
+        S.permissions.downloads = true;
+        await send('permissionsChanged');
+        return true;
     }
 
     // ---------- adding ----------
@@ -644,6 +669,7 @@
         async function submit(extra = {}) {
             const { ok } = parseLines(ta.value);
             if (!ok.length) return showResult(h('div', { class: 'shd-form-error', text: 'Add at least one http or https address.' }));
+            if (!(await allow(backend === 'native'))) return;
             if (ok.length === 1 && S.settings.askInfo?.manual && !extra.duplicate) return details_(); // setting: File Information first
             const common = { queueId: queue, priority, source: view.addSource, paused: when_ === 'later', backend: engineOn ? backend : 'browser',
                 startAt: engineOn && backend === 'native' && startAt ? new Date(startAt).getTime() : undefined };
@@ -718,6 +744,7 @@
             h('div', { class: 'shd-actions' }, count, ctl(sel(S.queues.map(q => [q.id, q.name]), queue, (v) => { queue = v; }, 'Queue'), '9rem'),
                 btn('Add chosen', async () => {
                     if (!f.chosen.size) return flash('Choose at least one link.');
+                    if (!(await allow(S.settings.backend === 'native'))) return;
                     const r = await send('addMany', { reqs: [...f.chosen].map(url => ({ url, referrer: p.referrer || p.pageUrl })), common: { queueId: queue, source: p.source === 'selection' ? 'selection' : 'links', duplicate: 'skip' } });
                     if (!r.ok) return flash(r.error);
                     flash(`Added ${r.added}${r.skipped.length ? `, skipped ${r.skipped.length} (already in the list or not downloadable)` : ''}.`, 'success');
@@ -748,7 +775,6 @@
         listHost = h('div'); bulkHost = h('div'); toolHost = h('div');
         const parts = [];
         if (!S.permissions.downloads) parts.push(permissionPanel());
-        parts.push(h('div', { id: 'dmNotice', class: view.notice ? `mdl-notice mdl-tone-${view.notice.tone}` : 'mdl-notice', role: 'status', hidden: !view.notice, text: view.notice ? view.notice.text : '' }));
         if (view.pick) parts.push(pickPanel());
         if (view.addOpen || (!S.jobs.size && S.permissions.downloads && !view.pick)) parts.push(addPanel());
         parts.push(h('section', { class: 'card bg-body-tertiary border shd-panel' }, toolHost, h('div', { class: 'mdl-split' }, tree(), h('div', { class: 'mdl-split-main' }, statusBar(), bulkHost, listHost))));
@@ -771,13 +797,14 @@
         const r = mediaView.result;
         if (!r) return picker;
         if (!r.ok) return [picker, h('div', { class: 'mdl-notice mdl-tone-danger', role: 'status', text: r.error })];
-        const TAG = { file: ['Downloadable', 'success'], stream: ['Stream', 'muted'], hls: ['Stream', 'muted'], dash: ['Stream', 'muted'], protected: ['Protected', 'warning'] };
+        const TAG = { file: ['Downloadable', 'success'], stream: ['Stream', 'muted'], hls: ['Stream', 'muted'], dash: ['Stream', 'muted'], protected: ['Protected', 'warning'], youtube: ['YouTube player', 'info'], unsupported: ['Unsupported', 'muted'] };
+        const STATE = { playing: 'Playing', paused: 'Paused', loading: 'Loading', ended: 'Ended', error: 'Cannot be played here' };
         const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
-        const add = async (url, filename) => { const res = await send('add', { req: { url, filename, referrer: r.page.url, source: 'media' } }); flash(res.ok ? `Added ${res.job.filename}.` : res.error, res.ok ? 'success' : 'danger'); };
+        const add = async (url, filename) => { if (!(await allow(S.settings.backend === 'native'))) return; const res = await send('add', { req: { url, filename, referrer: r.page.url, source: 'media' } }); flash(res.ok ? `Added ${res.job.filename}.` : res.error, res.ok ? 'success' : 'danger'); };
         const rows = r.items.map(it => [
             h('div', { class: 'mdl-name-text' }, h('span', { class: 'mdl-file', title: it.url || '', text: it.filename || it.title || (it.kind === 'audio' ? 'Audio' : 'Video') }),
                 h('span', { class: 'mdl-sub', title: it.url || '', text: it.url || it.frame || '' })),
-            h('div', { class: 'small' }, [it.width ? `${it.width}×${it.height}` : '', it.duration ? mmss(it.duration) : '', it.size ? C.fmtBytes(it.size) : '', it.mime || '',
+            h('div', { class: 'small' }, [it.picked ? 'Chosen player' : '', STATE[it.state] || '', it.width ? `${it.width}×${it.height}` : '', it.live ? 'Live' : it.duration ? mmss(it.duration) : '', it.type === 'stream' && it.hosts && it.hosts.length ? `from ${it.hosts.join(', ')}` : '', it.size ? C.fmtBytes(it.size) : '', it.mime || '',
                 it.variants && it.variants.length ? `qualities: ${it.variants.join(', ')}` : '', it.tracks && it.tracks.length ? `${it.tracks.length} subtitle track${it.tracks.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ')),
             h('div', null, h('span', { class: `mdl-status mdl-tone-${it.type === 'file' && !it.confirmed ? 'muted' : TAG[it.type][1]}`, text: it.type === 'file' && !it.confirmed ? 'Direct file' : TAG[it.type][0] }), h('span', { class: 'mdl-sub', title: it.label, text: it.label }),
                 it.player && h('span', { class: 'mdl-sub', text: `Found in the page's ${it.player}` })),
@@ -785,8 +812,7 @@
                 (it.type === 'hls' || it.type === 'dash') && btn('Choose quality…', () => streamDialog(it, r.page), 'btn-outline-secondary', 'bi-sliders'),
                 (it.tracks || []).map(tr => btn(`Subtitles${tr.label ? ` (${tr.label})` : ''}`, () => add(tr.url), 'btn-outline-secondary', 'bi-badge-cc')),
                 it.url && iconBtn('Copy address', 'bi-clipboard', () => navigator.clipboard.writeText(it.url).then(() => flash('Address copied.', 'success'))))]);
-        return [picker, h('div', { id: 'dmNotice', class: view.notice ? `mdl-notice mdl-tone-${view.notice.tone}` : 'mdl-notice', role: 'status', hidden: !view.notice, text: view.notice ? view.notice.text : '' }),
-            r.note && h('div', { class: 'mdl-notice mdl-tone-muted', role: 'note', text: r.note }),
+        return [picker,
             panel(`Media on ${r.page.site}`, r.page.title, null, rows.length ? table(['Media', 'Details', 'Status', ''], rows, '') : body(empty('No video or audio found on this page.', 'bi-film')))];
     }
 
@@ -959,11 +985,20 @@
         const engineOn = native.status === 'connected';
         const keyName = (c) => (c ? c.split('+').map(k => k[0].toUpperCase() + k.slice(1)).join('+') : 'Off');
         const chordSel = (label, value, onchange) => ctl(sel([['', 'Off'], ['alt', 'Alt'], ['shift+alt', 'Shift+Alt'], ['ctrl+alt', 'Ctrl+Alt'], ['ctrl+shift', 'Ctrl+Shift'], ['shift', 'Shift'], ['ctrl', 'Ctrl']], value, onchange, label), '9rem');
-        const SECTIONS = [['opt-perm', 'Permissions'], ['opt-dl', 'Downloading'], ['opt-capture', 'Capture'], ['opt-notify', 'Notifications'], ['opt-engine', 'Engine'], ['opt-quota', 'Quotas'],
+        const P = S.permissions, ask = (what) => btn('Allow', async () => { if (await chrome.permissions.request(what).catch(() => false)) await send('permissionsChanged'); refresh(); }, 'btn-primary');
+        const SITES = { origins: ['http://*/*', 'https://*/*'] }, DOWNLOADS = { permissions: ['downloads'] };
+        // A feature whose permission is missing shows what it needs instead of a switch that does nothing.
+        const feature = (ic_, label, name, isOn, set_, hint, missing) => (missing ? row(ic_, label, ask(missing), [hint, missing === SITES ? 'Not working: Marquis has no access to web pages.' : 'Not working: needs your permission to manage downloads.']) : row(ic_, label, sw(name, isOn, set_), hint));
+        const SECTIONS = [['opt-status', 'Status'], ['opt-perm', 'Permissions'], ['opt-dl', 'Downloading'], ['opt-capture', 'Capture'], ['opt-notify', 'Notifications'], ['opt-engine', 'Engine'], ['opt-quota', 'Quotas'],
             ...(engineOn ? [['opt-conn', 'Connections'], ['opt-servers', 'Servers'], ['opt-proxy', 'Proxy'], ['opt-safety', 'Safety and media']] : []), ['opt-data', 'Data']];
         const nav = h('nav', { class: 'mdl-optnav', 'aria-label': 'Option sections' }, SECTIONS.map(([id, label]) => h('button', { type: 'button', class: 'btn btn-sm btn-outline-secondary', onclick: () => $(id)?.scrollIntoView({ block: 'start' }) }, label)));
         const tag = (id, el) => { el.id = id; return el; };
+        const script = (isOn) => (!isOn ? 'Off' : !P.sites ? 'Needs access to web pages' : P.pageScript ? 'On' : `Could not start${P.pageScriptError ? `: ${P.pageScriptError}` : ''}`);
+        const states = [['Floating video control', script(s.videoControl), s.videoControl && !P.sites && ask(SITES)], ['Button next to links to files', script(s.floating)], ['Right-click menu', s.contextMenu ? 'On' : 'Off'],
+            ['Modifier clicks', s.modifiers ? `${script(true)} (${keyName(s.keys.force)})` : 'Off'], ['Automatic capture', !ic.enabled ? 'Off' : P.downloads ? 'On' : 'Needs permission to manage downloads'],
+            ['Excluded websites', s.floatingExclude.length ? s.floatingExclude.join(', ') : 'None'], ['Permission to manage downloads', P.downloads ? 'Allowed' : 'Not allowed', !P.downloads && ask(DOWNLOADS)], ['Native engine', engineOn ? 'Connected' : 'Not connected']];
         return [nav,
+            tag('opt-status', panel('Status', 'What works right now.', null, table(['Feature', 'State', ''], states.map(([name, state, action]) => [name, state, h('div', { class: 'mdl-actions' }, action || null)]), ''))),
             tag('opt-perm', panel('Permissions', 'Each is asked for only when needed, and can be taken back here.', null,
                 perm('downloads', 'Manage downloads', 'Start, pause, resume and capture downloads.', 'bi-download'),
                 perm('downloads.open', 'Open finished files from this page', 'Without it, use Show in folder. Programs are never opened from here.', 'bi-box-arrow-up-right'))),
@@ -977,15 +1012,16 @@
                 row('bi-info-square', 'Show file information for links taken from pages', sw('File information for captured links', s.askInfo.capture, (v) => set({ askInfo: { capture: v } })),
                     'Right-click, floating button and Shift+Alt downloads open the File Information window here first. Nothing starts until you choose.'),
                 row('bi-speedometer2', 'Simultaneous downloads (all queues)', ctl(sel([1, 2, 3, 4, 5, 6, 8, 10].map(x => [x, String(x)]), s.maxActive, (v) => set({ maxActive: Number(v) }), 'Simultaneous downloads'), '6rem')))),
-            tag('opt-capture', panel('Capture from web pages', 'How Marquis takes downloads from the pages you visit. Changes apply to pages opened afterwards.', null,
+            tag('opt-capture', panel('Capture from web pages', 'How Marquis takes downloads from the pages you visit. Changes apply to open pages at once.', null,
                 row('bi-mouse2', 'Right-click menu', sw('Right-click menu', s.contextMenu, (v) => set({ contextMenu: v })), 'Download a link, image, audio or video file, the links in a selection, or choose links on a page.'),
-                row('bi-cursor', 'Floating "Download with Marquis" button', sw('Floating button', s.floating, (v) => set({ floating: v })), 'Next to links to files and inside direct video or audio players. Never on streams or protected video.'),
-                s.floating && h('div', { class: 'shd-panel-body' }, h('div', { class: 'small fw-semibold mb-1', text: 'Sites without the button (one per line)' }),
+                feature('bi-play-btn', 'Floating video control', 'Floating video control', s.videoControl, (v) => set({ videoControl: v }), 'A small Marquis button in the corner of the video you point at. It downloads direct files and opens the Media Grabber for other players; YouTube and protected video are recognised, not downloaded.', !P.sites && SITES),
+                feature('bi-cursor', 'Button next to links to files', 'File link button', s.floating, (v) => set({ floating: v }), 'The same button beside links to archives, documents, programs and media.', !P.sites && SITES),
+                (s.videoControl || s.floating) && h('div', { class: 'shd-panel-body' }, h('div', { class: 'small fw-semibold mb-1', text: 'Websites without these buttons (one per line)' }),
                     listInput(s.floatingExclude, 'Sites without the floating button', (v) => set({ floatingExclude: v }), 3, 'example.com')),
                 row('bi-keyboard', `${keyName(s.keys.force)}+click a link to download it with Marquis`, sw('Modifier click downloads', s.modifiers, (v) => set({ modifiers: v })), 'Other clicks are never changed.'),
                 s.modifiers && row('bi-keyboard', 'Keys for "download with Marquis"', chordSel('Download with Marquis keys', s.keys.force, (v) => set({ keys: { force: v } })), 'Held while clicking a link. Must differ from the bypass keys.'),
-                row('bi-funnel', 'Capture downloads the browser starts', sw('Capture downloads', ic.enabled, (v) => set({ intercept: { enabled: v } })),
-                    `Matching downloads join the Marquis list (queue, category, history). The browser keeps doing the transfer. ${s.keys.bypass ? `Hold ${keyName(s.keys.bypass)} while clicking a link to leave that download alone. ` : ''}Private windows are never captured.`),
+                feature('bi-funnel', 'Capture downloads the browser starts', 'Capture downloads', ic.enabled, (v) => set({ intercept: { enabled: v } }),
+                    `Matching downloads join the Marquis list (queue, category, history). The browser keeps doing the transfer. ${s.keys.bypass ? `Hold ${keyName(s.keys.bypass)} while clicking a link to leave that download alone. ` : ''}Private windows are never captured.`, !P.downloads && DOWNLOADS),
                 ic.enabled && engineOn && row('bi-cpu', 'Let the engine take captured downloads over', sw('Engine takes captured downloads over', ic.engine, (v) => set({ intercept: { engine: v } })),
                     'The browser\'s download waits until the engine has started the same file, and continues if the engine cannot have it (for example when the site needs your sign-in).'),
                 ic.enabled && row('bi-keyboard', 'Keys that leave a download to the browser', chordSel('Bypass keys', s.keys.bypass, (v) => set({ keys: { bypass: v } })), 'Held while clicking a link: that one download is not captured.'),
@@ -1142,7 +1178,21 @@
 
     // ---------- page wiring ----------
     $('dmAddBtn').addEventListener('click', () => { view.addOpen = true; if (current()[0] !== 'downloads') location.hash = 'downloads'; else render(); setTimeout(() => $('dmAddText')?.focus(), 50); });
-    addEventListener('hashchange', async () => { await readPick(); render(); $('dmMain').focus(); });
+    // Site Grabber: "#site-crawl=<address>" starts a new crawl there, "#site-run=<project>" is a scheduled run (the worker's
+    // alarm). A run does not take over a page the user is looking at.
+    function readGrabber(before) {
+        const m = /^#site-(crawl|run)=(.+)$/.exec(location.hash);
+        if (!m) return;
+        const away = m[1] === 'run' && before && !document.hidden && !/^#site-/.test(before);
+        history.replaceState(null, '', away ? before : '#site-crawl');
+        let value = m[2];
+        try { value = decodeURIComponent(value); } catch { /* as it is */ }
+        if (m[1] === 'run') { SiteGrabber.runProject(value.replace(/\W/g, '')); if (away) flash('A scheduled Site Grabber crawl has started. It is under Site Grabber.', 'info'); return; }
+        const no = SiteGrabber.begin(value);
+        if (no) flash(no);
+    }
+    SiteGrabber.mount({ render: () => { if (inGrabber()) render(); else sidebar(); }, status: sidebar, go: (id) => { if (location.hash === `#${id}`) render(); else location.hash = id; }, allow: () => allow(S.settings.backend === 'native'), queues: () => S.queues });
+    addEventListener('hashchange', async (e) => { readGrabber(new URL(e.oldURL).hash || '#downloads'); await readPick(); render(); $('dmMain').focus(); });
     async function readPick() {
         const i = /info=([a-z0-9]+)/i.exec(location.hash); // a captured download waiting for File Information
         if (i) {
@@ -1190,5 +1240,6 @@
         } catch { /* clipboard not readable now */ }
     });
 
+    readGrabber('');
     readPick().then(connect);
 })();

@@ -1,6 +1,7 @@
 # Marquis Download Manager: final report
 
-Version 1.0 is commit `ac96f09`; version 2.0, described here, is the commit after it. What is left to do:
+Version 1.0 is commit `ac96f09`, 2.0 is `2971133`; 2.1, the commit after it, brought player recognition, the video control
+and the Site Grabber into one application. All of it is described here. What is left to do:
 [CONTINUATION-STATE.md](CONTINUATION-STATE.md). Baseline comparison: [V2-PARITY-AUDIT.md](V2-PARITY-AUDIT.md). First
 design: [STAGE1-AUDIT-ARCHITECTURE.md](STAGE1-AUDIT-ARCHITECTURE.md). Engine: [native/README.md](../../native/README.md).
 
@@ -41,7 +42,9 @@ projects. Test names: `v2` = `e2e_v2`, `native` = `e2e_v2_native` and `e2e_nativ
 | Shut down or sleep the computer when done | | Not done: never unexpected, not needed for the rest |
 | Video grabber | Direct files, HLS and DASH with a choice of quality and audio, read from JW Player, Video.js, Plyr, Shaka and any other player that loads its media openly | Tested (`e2e_media`, native), streams: Engine; Plyr and Shaka not tested with a real player |
 | Joining separate video and audio | With an FFmpeg the user installed; two files without it | Tested for WebM (`e2e_join`); MP4 and MPEG-TS use the same call but were not tested (no such FFmpeg here) |
-| YouTube | | Not done: store policy and YouTube's terms |
+| YouTube: recognising the player | Player, title, playing or paused, size and length, also after moving to the next video and when embedded elsewhere | Tested (`e2e_players`, and real YouTube: `live_players`) |
+| YouTube: downloading | | Not done: store policy and YouTube's terms. Addresses of YouTube videos are refused wherever they come from |
+| Floating control on videos | On every recognised player, on by default | Tested (`e2e_players`) |
 | DRM, encrypted or live streams | Recognised and refused with the reason | Tested (`e2e_media`) |
 | Site Grabber | Five-step wizard, templates, styles, scripts and fonts, offline copy as a ZIP, saved, duplicated, exported, imported and scheduled projects | Tested (grab) |
 | ZIP preview before downloading | Reads only the end of the file | Tested (v2) |
@@ -67,9 +70,10 @@ entry points ──► DownloadService (worker, scripts/download_service.js) ─
 | `scripts/download_store.js` | IndexedDB `marquis-downloads` |
 | `scripts/download_service.js` | The service: add, queue pump, browser backend, controls, settings, queues, categories, extension scheduler, menus, link picker, media scan, capture script registration, messaging |
 | `scripts/download_engine_bridge.js` | Native backend (Native Messaging) |
-| `scripts/download_capture.js` | Page script: floating button, Shift+Alt+click, Alt bypass (registered only while needed) |
+| `scripts/download_capture.js` | Page script: video control, file link button, modifier clicks |
 | `download_manager.html`, `scripts/download_manager.js` | Download Manager page |
-| `site_grabber.html`, `scripts/site_grabber.js` | Site Grabber page |
+| `scripts/site_grabber.js` | Site Grabber: the Crawl, Files and Projects views of the same page |
+| `site_grabber.html` | Redirect for old links and bookmarks |
 | `scripts/downloads_popup.js` | Popup section |
 | `scripts/page_ui.js` | DOM builders for the two pages (`.shd-*` components) |
 | `native/engine/` | Marquis Download Engine (C#, .NET 10) |
@@ -108,20 +112,27 @@ address without tokens/signatures; failed ones keep the full address only while 
 
 ## 6. Right-click
 
-Entries appear only in their context and only after `downloads` is allowed: link (http/https links), image, audio
-and video (direct http/https sources only, so blob streams get no entry), selection (links and addresses written as
-text; one link downloads, several open the picker), page ("Choose links on this page…") and "Grab files from this
-site…". Implemented; tested in Chrome, Brave, Firefox.
+Link, image, media file, links in the selection, **Inspect media on this page**, choose links on the page, and grab files from
+the site. They need only the `contextMenus` permission. "Inspect media" is there on pages, frames, video and audio of any kind
+(YouTube's `blob:` player included) and on the toolbar button; it opens the Media Grabber for that tab with the player that was
+clicked chosen. YouTube shows its own menu first: right-click a second time, or use the toolbar button. A download that still
+needs the optional `downloads` permission opens the manager, which says why and asks; nothing fails silently.
 
-## 7. Floating button
+## 7. Floating video control
 
-Closed shadow root, one delegated `pointerover` listener, no DOM scans or observers; shown only for links to known
-file types or with a `download` attribute, and inside `<video>`/`<audio>` with a direct http(s) source (never for
-blob/Media Source or protected media). Placed next to the link or in the media's top-right corner, clamped to the
-viewport, hidden in fullscreen, light/dark from the Marquis theme, colour-only hover, focus ring. Only the button takes
-clicks; other clicks are untouched. The button and Shift+Alt+click act only on real user input (`isTrusted`), so a
-page cannot fire synthetic clicks to make Marquis download something (found in the security review, tested). Global switch and per-site exclusions (applied as `excludeMatches`, so excluded
-sites never load the script). Implemented.
+On by default, needs no optional permission. Pointing at a player shows one small Marquis button inside its upper right corner:
+**Download** for a direct file, **Inspect video** for a stream (opens the Media Grabber with that player chosen), and
+**YouTube video** or **Protected video**, with an information mark instead of an arrow, for players that are only recognised.
+
+The page script (every frame) has one delegated `pointerover` listener and no polling or page-wide observers. Players draw
+their own layers over the video, so it looks for the video under the pointer, through open shadow roots, and accepts it only
+when the layer belongs to the same player (a dialog over a video does not count). Replaced players and single-page navigation
+need nothing extra. Only the player showing the button is observed (moved, resized, removed); it hides in fullscreen. The
+button is in a closed shadow root, never moves on hover, acts only on real clicks, and leaves the player's own clicks alone.
+
+Settings: the control, the same button beside links to files (off by default, as before), and websites without either. They
+reach open pages at once through `storage.local`. `videoControl` is a new setting: what users saved for the older button
+(`floating`) is unchanged.
 
 ## 8. Automatic capture
 
@@ -134,11 +145,13 @@ engine take captured downloads over" pauses the browser's copy, drops it only wh
 
 ## 9. Download Manager page
 
-Downloads (toolbar, tree, table, details), Media, Queues, Categories, Insights, Settings with a section bar; engine options
-appear only while the engine is connected. Windows: Properties, Progress, File information, stream quality. Addresses can be
-typed, pasted, dropped, imported from and exported to text files. Keyboard: menus open with focus on the first entry, arrow
-keys move, Escape closes. Rows update in place without taking the focus. Hover changes colours only. Screenshots of the nine
-themes: `tools/shield-poc/shots/downloads/` (`dl_shots.mjs`).
+One application, `download_manager.html`: Downloads, Media Grabber, Site Grabber (Crawl, Files, Projects), Queues, Categories,
+Insights, Settings, in one sidebar. Every entry point (popup, right-click, video control, scheduled runs) uses the tab that is
+already open. The list has a toolbar, a category and queue tree, columns the user chooses, and details; windows: Properties,
+Progress, File information, stream quality. Settings start with a table of what works right now; a feature whose permission is
+missing shows what it needs instead of a switch. Addresses can be typed, pasted, dropped, imported and exported. Keyboard:
+menus open with focus on the first entry, arrow keys move, Escape closes. Hover changes colours only. Screenshots:
+`tools/shield-poc/shots/downloads/` (`dl_shots.mjs`).
 
 ## 10. Queues and scheduler
 
@@ -169,12 +182,14 @@ Files come from links, media elements, and (with page assets on) stylesheets, sc
 use. **Offline copy:** a ZIP of the pages read, with links, `srcset`, inline styles and stylesheets pointing at the copies;
 links to anything not copied stay online; up to 500 MB and 5000 files; what could not be saved is listed in it.
 **Projects** continue, duplicate, export and import (imported files are checked field by field), and can run daily or once: an
-alarm opens the Site Grabber in a background tab, and new files can go straight to the Download Manager.
+alarm opens the Download Manager (or uses the open one) at the Site Grabber and runs the project; a run whose time comes during
+another crawl waits for it. New files can go straight to the download list.
 
 ## 13. Media
 
-Read only when asked: media elements, media addresses the page loaded, and the sources kept by JW Player, Video.js, Plyr and
-Shaka Player. Direct files the server confirmed are marked Downloadable. A stream is offered only after its manifest was read
+Read only when asked: players in every frame and open shadow root (direct, MediaSource, HLS, DASH, protected), with their state,
+size and length, media addresses the page loaded, and the sources kept by JW Player, Video.js, Plyr and Shaka Player. On YouTube
+the player and its title are recognised and no playback address is read. Direct files the server confirmed are marked Downloadable. A stream is offered only after its manifest was read
 and found unencrypted, finished and complete: byte ranges, open-ended timelines and nested base addresses are handled; live,
 encrypted or DRM streams, streams in several periods and streams that change format are refused with the reason. The engine
 fetches the parts in order and continues an interrupted stream at the next part.
@@ -247,35 +262,35 @@ files beside the target.
 
 ## 17. Browser compatibility
 
-2026-12-03, on the 2.0 working tree (puppeteer-core; Chrome, Firefox and Brave as installed), passed/total:
+2026-12-03, version 2.1 (puppeteer-core; Chrome, Firefox and Brave as installed), passed/total:
 
 | Suite | Chrome | Firefox | Brave |
 |---|---|---|---|
-| 2.0 page (`e2e_v2`) | 42/42 | 42/42 | 42/42 |
-| 2.0 engine (`e2e_v2_native`) | 22/22 | 22/22 | 22/22 |
-| 2.0 Site Grabber (`e2e_v2_grabber`) | 28/28 | 28/28 | 28/28 |
+| Players, video control, right-click, one application (`e2e_players`) | 46/46 | 45/45 | 46/46 |
+| Real YouTube (`live_players`) | 3/3 | 3/3 | 3/3 |
+| Page (`e2e_v2`, `e2e_downloads_ui`, without permission) | 42, 33, 5 | 42, 33, 5 | 42, 33, 5 |
+| Engine (`e2e_v2_native`, `e2e_native`) | 22, 12 | 22, 12 | 22, 12 |
+| Site Grabber (`e2e_v2_grabber`, `e2e_grabber`) | 28, 27 | 28, 27 | 28, 27 |
 | Media (`e2e_media`) | 23/23 | 23/23 | 23/23 |
 | Browser downloads (`e2e_downloads`) | 22/22 | 21/21 | 22/22 |
 | Capture (`e2e_downloads_capture`) | 19/19 | 19/19 | 19/19 |
-| Page 1.0 (`e2e_downloads_ui`) | 32/32 | 32/32 | 32/32 |
-| Engine 1.0 (`e2e_native`) | 12/12 | 12/12 | 12/12 |
-| Site Grabber 1.0 (`e2e_grabber`) | 27/27 | 27/27 | 27/27 |
 | Toolbar popup (`popup_real`) | 8/8 | 8/8 | 8/8 |
-| Shield (`e2e_shield2`) | 28/28 | 27/27 | 28/28 |
+| Shield (`e2e_shield2`, `e2e_hardening`, `e2e_video`) | 28, 15, 36 | 27, 10, 36 | 28, 15, 36 |
 
-Also: engine alone 43/43, joining real video and audio 6/6, and the Node self-tests (`background`, `url_list`,
-`seo_crawler`, `download_core`, `shield`) all pass.
+All complete. Also: Shield stages 2 to 8 in Chrome (18, 25, 18, 16, 10, 15, 7), the engine alone 43/43, joining real video and
+audio 6/6, and the Node self-tests. The Shield rows, stages and the engine ran once before the last two small Download Manager
+changes; everything above them ran on the final build. Three older checks were changed because the behaviour they asserted was
+the defect: no control on `blob:` players, no menus without the Downloads permission, and no page script by default.
 
-Also on the final code: `e2e_hardening` 15, 10, 15 and `e2e_video` 36, 36, 36 (Chrome, Firefox, Brave), the page without its
-permission 5/5 in all three, and the Shield stages 2 to 8 in Chrome (18, 25, 18, 16, 10, 15, 7), all complete.
-
-Edge cannot be tested here (this computer's policy blocks unpacked extensions) and Opera is not installed.
+Automated browsers cannot open the right-click menu or answer permission prompts: the entries, their actions and the page that
+asks are tested, the prompt itself is not. Edge cannot be tested here (this computer's policy blocks unpacked extensions) and
+Opera is not installed.
 
 ## 18. Permissions and privacy changes
 
 | Permission | Chrome | Firefox | Why |
 |---|---|---|---|
-| `contextMenus` | required | required | right-click entries; no install warning; menus exist only after `downloads` is allowed |
+| `contextMenus` | required | required | right-click entries; no install warning |
 | `downloads` | optional | optional | browser backend and capture; asked on the Download Manager page (a new required warning would disable the published extension on update) |
 | `downloads.open` | optional | optional | "Open file", asked on the first click |
 | `nativeMessaging` | optional | optional | engine, asked on Connect |
@@ -290,8 +305,8 @@ add them).
 
 ## 19. Performance
 
-No idle cost on pages unless the floating button, Shift+Alt+click or capture is on (the page script is registered
-only then; one passive delegated listener; no scans). Media and links are read only on request. Browser downloads are
+The page script adds one passive listener per frame; it does not wake the worker, and is not registered when the video control,
+the file link button, modifier clicks and capture are all off. Media and links are read only on request. Browser downloads are
 polled once a second only while some run; UI pushes at most 4 per second; rows update in place; lists draw 200 (manager)
 or 300 (grabber) rows at a time. The worker parses about 97 KB more JavaScript at start (core, store, service,
 bridge); the popup loads the section's scripts only when the section opens. The native port is closed 30 s after the
@@ -323,6 +338,7 @@ Modified: `manifest.json`, `platform/firefox/manifest.json` (permissions, backgr
 - Streams: one part of at most 512 MB in memory (a DASH quality that is one large file above that is refused); several
   periods are not joined.
 - FFmpeg joining is tested with WebM only (section 2).
+- Video control: players in closed shadow roots and in frames the browser keeps extensions out of are not seen.
 - Site Grabber: pages built by scripts are not seen; a scheduled run needs the browser to be running.
 - The sound on completion plays only while the Download Manager page is open.
 - Permission prompts cannot be clicked by the tests: the permissions were granted through the test copy of the manifest.
