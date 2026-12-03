@@ -1,7 +1,7 @@
 // Self-test for scripts/download_core.js (job model, URL rules, names, categories, capture rules, SHA-256):
 //   node tests/download_core.selftest.js
 const fs = require('fs'), path = require('path'), vm = require('vm'), crypto = require('crypto');
-const ctx = vm.createContext({ URL, TextEncoder, console });
+const ctx = vm.createContext({ URL, TextEncoder, TextDecoder, console });
 for (const f of ['url_list.js', 'download_core.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'scripts', f), 'utf8'), ctx);
 vm.runInContext('this.D = DownloadCore;', ctx);
 const D = ctx.D;
@@ -48,6 +48,10 @@ const { job } = D.createJob({ url: 'https://cdn.example.com/files/app.msi', sour
 check('createJob: fields', job.v === 1 && job.status === 'queued' && job.category === 'programs' && job.filename === 'app.msi' && job.size === 1024 && job.site === 'example.com', job);
 check('createJob: referrer has no secret', !/s3cret/.test(job.referrer), job.referrer);
 check('createJob: bad URL refused', !!D.createJob({ url: 'javascript:1' }).error);
+const oldDone = D.migrate({ id: 'o1', url: 'https://s3.x.com/f.zip?X-Amz-Signature=abc&v=1', finalUrl: 'https://cdn.x.com/f.zip?token=t1', referrer: 'https://x.com/p?session=s', status: 'completed' });
+check('migrate: finished records from older versions lose signatures and tokens', !/abc|t1|session=s/.test(JSON.stringify(oldDone)) && /v=1/.test(oldDone.url), oldDone);
+const oldFailed = D.migrate({ id: 'o2', url: 'https://s3.x.com/f.zip?X-Amz-Signature=abc', status: 'failed' });
+check('migrate: a failed record keeps its address for a retry', /abc/.test(oldFailed.url));
 check('migrate: bad records become null', [null, 7, {}, { id: 'x' }, { id: 'x', url: 'ftp://a' }].every(r => D.migrate(r) === null));
 const old = D.migrate({ id: 'old', url: 'https://a.com/f.zip', status: 'weird', size: 'NaN' });
 check('migrate: fills defaults, unknown status -> failed', old.status === 'failed' && old.size === null && old.queueId === 'main' && old.resume.canResume === false, old);
@@ -82,6 +86,79 @@ const base = new Date(2026, 11, 2, 10, 0, 0).getTime(); // a Wednesday
 check('nextAt: later today', D.nextAt('11:30', [3], base) === new Date(2026, 11, 2, 11, 30).getTime());
 check('nextAt: past time rolls to the next allowed day', D.nextAt('09:00', [5], base) === new Date(2026, 11, 4, 9, 0).getTime());
 check('nextAt: bad input', D.nextAt('25:00', [1], base) === null && D.nextAt('10:00', [], base) === null);
+// 2.0: capture rules by MIME and maximum size, key chords, dated schedules
+const S2 = { intercept: { enabled: true, exts: ['zip'], mimes: ['video/'], minSizeKB: 0, maxSizeKB: 100, excludeSites: [], excludeUrls: [] } };
+check('intercept: MIME rule matches a file with another extension', D.intercepts({ url: 'https://a.com/watch', filename: 'clip', mime: 'video/mp4', totalBytes: 5000 }, S2) === true);
+check('intercept: maximum size', D.intercepts({ url: 'https://a.com/f.zip', filename: 'f.zip', totalBytes: 200 * 1024 }, S2) === false);
+check('keyMatch: exact modifier set', D.keyMatch('shift+alt', { shiftKey: true, altKey: true }) && !D.keyMatch('shift+alt', { shiftKey: true, altKey: true, ctrlKey: true }) && !D.keyMatch('', { altKey: true }));
+check('nextStart: once on a date, never in the past', D.nextStart({ enabled: true, mode: 'once', date: '2026-12-05', start: '08:15' }, base) === new Date(2026, 11, 5, 8, 15).getTime()
+    && D.nextStart({ enabled: true, mode: 'once', date: '2026-12-01', start: '08:15' }, base) === null);
+
+// HLS
+const master = '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",LANGUAGE="en",DEFAULT=YES,URI="audio/en.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,AUDIO="aud"\nlow/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS="avc1.4d401f,mp4a.40.2",AUDIO="aud"\nhigh/index.m3u8\n';
+const hm = D.parseHls(master, 'https://cdn.x/v/master.m3u8');
+check('HLS master: variants sorted best first, audio rendition, absolute URLs', hm.type === 'master' && hm.variants[0].resolution === '1280x720' && hm.variants[0].url === 'https://cdn.x/v/high/index.m3u8'
+    && hm.audios[0].url === 'https://cdn.x/v/audio/en.m3u8' && hm.audios[0].default, hm);
+const media = '#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:6,\nseg0.m4s\n#EXTINF:5.5,\nseg1.m4s\n#EXT-X-ENDLIST\n';
+const hmed = D.parseHls(media, 'https://cdn.x/v/high/index.m3u8');
+check('HLS media: segments, init map, end list, duration', hmed.type === 'media' && hmed.segments.length === 2 && hmed.map === 'https://cdn.x/v/high/init.mp4' && hmed.endlist && hmed.duration === 11.5 && !hmed.encrypted, hmed);
+check('HLS: AES key marks the stream encrypted; METHOD=NONE does not', D.parseHls('#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="k"\n#EXTINF:6,\na.ts\n', 'https://x/').encrypted && !D.parseHls('#EXTM3U\n#EXT-X-KEY:METHOD=NONE\n#EXTINF:6,\na.ts\n', 'https://x/').encrypted);
+// DASH
+const mpd = `<?xml version="1.0"?><MPD type="static" mediaPresentationDuration="PT0H0M12.0S"><Period>
+<AdaptationSet mimeType="video/mp4"><SegmentTemplate initialization="$RepresentationID$/init.mp4" media="$RepresentationID$/seg-$Number%03d$.m4s" startNumber="1" duration="4" timescale="1"/>
+<Representation id="v720" bandwidth="2000000" width="1280" height="720"/><Representation id="v360" bandwidth="600000" width="640" height="360"/></AdaptationSet>
+<AdaptationSet mimeType="audio/mp4" lang="en"><Representation id="a1" bandwidth="128000"><SegmentTemplate initialization="a/init.mp4" media="a/$Time$.m4s"><SegmentTimeline><S t="0" d="4" r="2"/></SegmentTimeline></SegmentTemplate></Representation></AdaptationSet>
+</Period></MPD>`;
+const dm = D.parseMpd(mpd, 'https://cdn.x/d/show.mpd');
+check('DASH: template with $Number%03d$ (3 segments + init), best video first', dm.video[0].id === 'v720' && dm.video[0].urls.length === 4 && dm.video[0].urls[3] === 'https://cdn.x/d/v720/seg-003.m4s' && dm.video[0].urls[0] === 'https://cdn.x/d/v720/init.mp4', dm.video[0]);
+check('DASH: SegmentTimeline $Time$ with repeats', dm.audio[0].urls.join() === ['init.mp4', '0.m4s', '4.m4s', '8.m4s'].map(x => 'https://cdn.x/d/a/' + x).join(), dm.audio[0].urls);
+const ent = D.parseMpd('<MPD type="static" mediaPresentationDuration="PT4S"><BaseURL>https://cdn.x/a&amp;b/</BaseURL><Period><AdaptationSet mimeType="video/mp4"><Representation id="v" bandwidth="1"><SegmentList><Initialization sourceURL="i.mp4?k=1&amp;t=2"/><SegmentURL media="s1.m4s?k=1&amp;t=2"/></SegmentList></Representation></AdaptationSet><AdaptationSet mimeType="audio/mp4"><SegmentTemplate initialization="a.mp4?x=1&amp;y=2" media="a$Number$.m4s?x=1&amp;y=2" duration="4"/><Representation id="a" bandwidth="1"/></AdaptationSet></Period></MPD>', 'https://cdn.x/m.mpd');
+check('DASH: XML entities decoded in addresses (&amp; in queries and BaseURL)', ent.video[0].urls.join() === 'https://cdn.x/a&b/i.mp4?k=1&t=2,https://cdn.x/a&b/s1.m4s?k=1&t=2' && ent.audio[0].urls[1] === 'https://cdn.x/a&b/a1.m4s?x=1&y=2', [ent.video[0] && ent.video[0].urls, ent.audio[0] && ent.audio[0].urls]);
+const br = D.parseHls('#EXTM3U\n#EXT-X-MAP:URI="v.mp4",BYTERANGE="100@0"\n#EXTINF:4,\n#EXT-X-BYTERANGE:500@100\nv.mp4\n#EXTINF:4,\n#EXT-X-BYTERANGE:700\nv.mp4\n#EXT-X-ENDLIST', 'https://x/a/');
+check('HLS byte ranges: init, given start, and a start that follows the previous part', br.map === '0-99 https://x/a/v.mp4' && br.segments.join() === '100-599 https://x/a/v.mp4,600-1299 https://x/a/v.mp4' && br.maps === 1, br);
+check('HLS: several init parts are counted (they do not join into one file)', D.parseHls('#EXTM3U\n#EXT-X-MAP:URI="a.mp4"\n#EXTINF:4,\n1.m4s\n#EXT-X-MAP:URI="b.mp4"\n#EXTINF:4,\n2.m4s\n', 'https://x/').maps === 2);
+const D1 = (inner) => D.parseMpd(`<MPD type="static" mediaPresentationDuration="PT12S">${inner}</MPD>`, 'https://x/m/a.mpd');
+const tl = (s) => D1(`<Period><BaseURL>p/</BaseURL><AdaptationSet mimeType="video/mp4"><BaseURL>s/</BaseURL><SegmentTemplate timescale="10" media="$Time$.m4s"><SegmentTimeline>${s}</SegmentTimeline></SegmentTemplate><Representation id="v" bandwidth="1"></Representation></AdaptationSet></Period>`);
+check('DASH: r="-1" repeats to the end; BaseURLs nest', tl('<S t="0" d="40" r="-1"/>').video[0].urls.join() === [0, 40, 80].map(t => `https://x/m/p/s/${t}.m4s`).join(), tl('<S t="0" d="40" r="-1"/>').video);
+const t0 = Date.now();
+check('DASH: a list too long to be real, or a damaged manifest, is refused at once', tl('<S t="0" d="1" r="999999999"/>').video.length === 0 && !!D.parseMpd('<MPD><Period>' + '<AdaptationSet x="y">'.repeat(200000), 'https://x/').error && Date.now() - t0 < 1500, Date.now() - t0);
+check('DASH: several periods are counted', D1('<Period></Period><Period></Period>').periods === 2);
+const mr = D1('<Period><AdaptationSet mimeType="video/mp4"><Representation id="v"><BaseURL>one.mp4</BaseURL><SegmentList><Initialization range="0-9"/><SegmentURL mediaRange="10-99"/><SegmentURL mediaRange="100-149"/></SegmentList></Representation></AdaptationSet></Period>');
+check('DASH: byte ranges of one file', mr.video[0] && mr.video[0].urls.join() === '0-9 https://x/m/one.mp4,10-99 https://x/m/one.mp4,100-149 https://x/m/one.mp4', mr.video);
+check('Signed CDN addresses: tokens removed from the query and from the path', D.redactUrl('https://c.x/hdnts=exp=1~hmac=ab/v.m3u8?hdnea=zz&q=1') === 'https://c.x/v.m3u8?q=1', D.redactUrl('https://c.x/hdnts=exp=1~hmac=ab/v.m3u8?hdnea=zz&q=1'));
+const fsr = D.migrate({ id: 'a', url: 'https://c.x/m.m3u8?token=1', status: 'completed', stream: { kind: 'hls', manifest: 'https://c.x/m.m3u8?token=1', video: 'https://c.x/v.m3u8?sig=2', audio: '' } });
+check('Finished stream records keep no signed addresses', fsr && !/token|sig/.test(JSON.stringify(fsr.stream)) && fsr.stream.video === 'https://c.x/v.m3u8', fsr && fsr.stream);
+check('DASH: ContentProtection and dynamic flagged', D.parseMpd('<MPD type="dynamic"><Period><AdaptationSet mimeType="video/mp4"><ContentProtection schemeIdUri="x"/></AdaptationSet></Period></MPD>', 'https://x/').protected
+    && D.parseMpd('<MPD type="dynamic"></MPD>', 'https://x/').live);
+// ZIP central directory, from a stored (uncompressed) archive written here
+function zipOf(files) {
+    const local = [], central = []; let off = 0;
+    for (const [name, data] of files) {
+        const n = Buffer.from(name), h = Buffer.alloc(30), c = Buffer.alloc(46);
+        h.writeUInt32LE(0x04034b50, 0); h.writeUInt32LE(data.length, 18); h.writeUInt32LE(data.length, 22); h.writeUInt16LE(n.length, 26);
+        c.writeUInt32LE(0x02014b50, 0); c.writeUInt32LE(data.length, 20); c.writeUInt32LE(data.length, 24); c.writeUInt16LE(n.length, 28); c.writeUInt32LE(off, 42);
+        local.push(h, n, data); central.push(c, n); off += 30 + n.length + data.length;
+    }
+    const cd = Buffer.concat(central), e = Buffer.alloc(22);
+    e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(files.length, 8); e.writeUInt16LE(files.length, 10); e.writeUInt32LE(cd.length, 12); e.writeUInt32LE(off, 16);
+    return Buffer.concat([...local, cd, e]);
+}
+const zbuf = zipOf([['docs/', Buffer.alloc(0)], ['docs/readme.txt', Buffer.from('hello')], ['big.bin', crypto.randomBytes(100000)]]);
+const zall = D.parseZipTail(zbuf, 0);
+check('ZIP preview: names, sizes and folders from the central directory', zall.entries.length === 3 && zall.entries[1].name === 'docs/readme.txt' && zall.entries[1].size === 5 && zall.entries[0].folder, zall);
+const ztail = D.parseZipTail(zbuf.subarray(zbuf.length - 100), zbuf.length - 100); // shorter than directory + end record (187 bytes)
+check('ZIP preview: asks for more bytes when the directory starts before the tail', ztail.need && ztail.need.start === 100000 + 30 * 3 + 'docs/'.length + 'docs/readme.txt'.length + 'big.bin'.length + 5, ztail);
+check('ZIP preview: not a zip', !!D.parseZipTail(Buffer.from('plain text file'), 0).error);
+
+const qn = 1800000000000, qm = qn / 60000, qu = { [qm - 59]: 600000, [qm]: 500000, [qm - 90]: 9e9 };
+check('Quotas: bytes inside the window count, older ones do not', D.quotaHit(qu, [{ mb: 1, seconds: 3600 }], qn) && !D.quotaHit(qu, [{ mb: 2, seconds: 3600 }], qn) && !!D.quotaHit(qu, [{ mb: 2, seconds: 3600 }, { mb: 5000, seconds: 86400 }], qn) && !D.quotaHit(qu, [], qn));
+check('Request headers: read line by line; sign-in and engine headers refused', D.parseHeaders('X-Api-Key: a b\n\nX-Two:2').headers['X-Api-Key'] === 'a b' && ['Cookie: a=1', 'authorization: Bearer x', 'Range: bytes=0-1', 'If-Match: x', 'no colon', 'Bad Name: x'].every(l => D.parseHeaders(l).error));
+check('CRC-32 matches the standard value', D.crc32(Buffer.from('hello')) === 0x3610a686 && D.crc32(Buffer.alloc(0)) === 0, D.crc32(Buffer.from('hello')).toString(16));
+const zw = Buffer.concat(D.zipStore([{ name: 'site/index.html', data: Buffer.from('<p>hi</p>') }, { name: 'site/é.css', data: Buffer.from('a{}') }]).map(p => Buffer.from(p)));
+const zr = D.parseZipTail(zw, 0);
+check('ZIP writer: its own reader lists the entries with UTF-8 names and sizes', zr.entries && zr.entries.map(e => `${e.name}:${e.size}`).join() === 'site/index.html:9,site/é.css:3', zr);
+check('ZIP writer: each entry stores its CRC-32 and data after the local header', zw.readUInt32LE(14) === D.crc32(Buffer.from('<p>hi</p>')) && zw.subarray(30 + 15, 30 + 15 + 9).toString() === '<p>hi</p>');
+
 check('format helpers', D.fmtBytes(1536) === '1.5 KB' && D.fmtSpeed(0) === '' && D.fmtEta(65) === '1 min 5 s', [D.fmtBytes(1536), D.fmtEta(65)]);
 
 console.log(failed ? `${failed} FAILED` : 'all passed');

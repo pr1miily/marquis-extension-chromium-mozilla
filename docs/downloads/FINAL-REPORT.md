@@ -1,10 +1,11 @@
 # Marquis Download Manager: final report
 
-Baseline `main` at `04474e1` (version 4.0.41927). Nothing is committed, pushed or published. Stage 1 record:
-[STAGE1-AUDIT-ARCHITECTURE.md](STAGE1-AUDIT-ARCHITECTURE.md). Engine: [native/README.md](../../native/README.md).
+Version 1.0 is commit `ac96f09`; version 2.0, described here, is the commit after it. What is left to do:
+[CONTINUATION-STATE.md](CONTINUATION-STATE.md). Baseline comparison: [V2-PARITY-AUDIT.md](V2-PARITY-AUDIT.md). First
+design: [STAGE1-AUDIT-ARCHITECTURE.md](STAGE1-AUDIT-ARCHITECTURE.md). Engine: [native/README.md](../../native/README.md).
 
-Status words used below: **Implemented** (built and verified by tests), **Partial** (works with a stated limit),
-**Needs the engine** (only with the optional native companion), **Unsupported** (deliberately not done), **Future**.
+Status words: **Tested** (built, and checked by the test named), **Partial** (works with the limit stated), **Engine** (only
+with the optional native engine), **Not done** (with the reason).
 
 ## 1. Initial audit
 
@@ -15,26 +16,40 @@ The worker (`background.js`) is a classic service worker with `importScripts`; F
 crawling; Shield's `.shd-*` components are the current page design. No `downloads`, `contextMenus` or
 `nativeMessaging` permission existed. Details in the Stage 1 record.
 
-## 2. IDM comparison
+## 2. Comparison with Internet Download Manager
 
-IDM was used only as a functional reference (pages read: home, support main, segmentation, customization,
-starting_base, options, scheduler, grabber, starting). No IDM name, wording, icons or layout are used.
+IDM was used only as a functional reference. No IDM code, name, wording, icons or layout are used, and no code from GPL
+projects. Test names: `v2` = `e2e_v2`, `native` = `e2e_v2_native` and `e2e_native`, `grab` = `e2e_v2_grabber` and
+`e2e_grabber`, `engine` = `native/test/engine_test.mjs`, `core` = `tests/download_core.selftest.js`.
 
-| IDM function | Marquis | Status |
+| Function | Marquis 2.0 | Status |
 |---|---|---|
-| Dynamic segmentation, connection reuse | Same idea, but connections are added only while each raises throughput by 10 % or more | Implemented, needs the engine |
-| Resume after interruption | Browser backend: the browser's own resume. Engine: If-Range with a strong ETag or Last-Modified only; a changed file restarts | Implemented |
-| Takeover of browser downloads | Rules by extension, size, site and address; Alt+click bypass | Implemented (adoption, see 8) |
-| Context menu, download all links | Link, image, audio/video, selection and page entries; link picker | Implemented |
-| Video panel | Floating button on direct files + on-demand Media panel | Implemented; streams/DRM labelled, not downloaded |
-| Queues, scheduler, completion actions | General/Priority/Scheduled/custom queues, per-queue and global concurrency, start/stop schedules, "queue finished" notice | Implemented; no shutdown action (Unsupported) |
-| Categories with folders | 7 built-in + custom (site, name pattern, extension, MIME) and per-category folders | Implemented |
-| Speed limiter, per-server connections | Engine token bucket and per-host cap; none for the browser backend (it cannot be enforced there) | Needs the engine |
-| Site Grabber | Crawl with depth/page cap/scope/patterns, robots.txt, filters, sizes, projects, export | Implemented; offline mirror: Future (see 12) |
-| Antivirus run after download | Not done: no automatic execution of downloads | Unsupported by design |
+| List with many columns, sorting, own column choice and order | 20 columns, saved | Tested (v2) |
+| Category and queue tree, search, filters, multi-select, right-click menu | Yes | Tested (v2, `e2e_downloads_ui`) |
+| Toolbar: add, resume, stop, stop all, delete, delete completed, queue, scheduler, options, grabbers | Yes, following the selection | Tested (v2) |
+| Properties: address, name, folder, queue, priority, limits, history | Yes; a download with data asks before it starts over | Tested (v2, native) |
+| File information before the download starts | Yes: size, type, resume support, new category or queue, later or now; for typed and (setting) captured links | Tested (v2) |
+| Progress window with the parts of the file | Real parts from the engine; browser downloads have one connection | Tested (v2, native) |
+| Dynamic segmentation, connection reuse | A connection is added only while it makes the file at least 10 % faster | Tested, Engine |
+| Resume | Only when the server proves the file is unchanged (strong ETag or Last-Modified) | Tested (engine) |
+| Takeover of browser downloads | Rules by extension, content type, size, site, address; own keys. Optional takeover by the engine: the browser's copy waits and continues if the engine cannot have the file | Tested (v2, native) |
+| Speed limits | All, per server, per queue, per download | Tested, Engine |
+| Download quotas | Rolling, pausing and continuing by themselves; browser and engine counted separately | Tested (v2, engine, native) |
+| Proxy (HTTP, SOCKS5, sign-in), site sign-in (Basic, Digest) | Passwords only in the engine's memory | Tested (engine, native), Engine |
+| Other request headers | Typed per download, sent only to that site, memory only; sign-in headers refused | Tested (engine, native), Engine |
+| Queues, scheduler | Daily or once on a date, start and stop all, next queue, show the last file | Tested (v2), showing the file: not tested |
+| Shut down or sleep the computer when done | | Not done: never unexpected, not needed for the rest |
+| Video grabber | Direct files, HLS and DASH with a choice of quality and audio, read from JW Player, Video.js, Plyr, Shaka and any other player that loads its media openly | Tested (`e2e_media`, native), streams: Engine; Plyr and Shaka not tested with a real player |
+| Joining separate video and audio | With an FFmpeg the user installed; two files without it | Tested for WebM (`e2e_join`); MP4 and MPEG-TS use the same call but were not tested (no such FFmpeg here) |
+| YouTube | | Not done: store policy and YouTube's terms |
+| DRM, encrypted or live streams | Recognised and refused with the reason | Tested (`e2e_media`) |
+| Site Grabber | Five-step wizard, templates, styles, scripts and fonts, offline copy as a ZIP, saved, duplicated, exported, imported and scheduled projects | Tested (grab) |
+| ZIP preview before downloading | Reads only the end of the file | Tested (v2) |
+| Virus check | Microsoft Defender, optional, report only | Tested (engine), Engine |
+| FTP | | Not done: removed from browsers, obsolete in .NET |
+| Downloads of other desktop programs | | Not done: an extension cannot see them |
 
-Marquis does not claim IDM-class speed. Segmentation exists only in the engine and the measured gain depends on the
-server (section 15).
+Marquis does not claim IDM's speed: section 15 shows when several connections help and when they do not.
 
 ## 3. Final architecture
 
@@ -110,36 +125,31 @@ sites never load the script). Implemented.
 
 ## 8. Automatic capture
 
-`downloads.onCreated` with rules: extensions, minimum size, excluded sites (subdomains too) and address patterns;
-never private windows, never blob/data downloads, never Marquis' own downloads. Alt+click on a link bypasses the next
-download. It does not touch navigation. A captured download joins the Marquis list (queue, category, history,
-notifications) while the browser keeps doing the transfer: nothing is cancelled and restarted, because a restart
-would lose POST bodies and sign-ins. Implemented as adoption; moving captured downloads to the engine is Future.
+`downloads.onCreated` with rules: extensions or content types, smallest and largest size (Firefox learns the size a moment
+later, so the rule waits for it), excluded sites and address patterns; never private windows, blob/data downloads or
+Marquis' own. Held keys (default Alt, own choice) leave one download to the browser. A captured download joins the list
+while the browser keeps doing the transfer, so POST bodies and sign-ins are never lost. With the engine connected, "Let the
+engine take captured downloads over" pauses the browser's copy, drops it only when the engine is receiving the same file
+(size and type agree), and continues it when the engine cannot have the file.
 
-## 9. Download Manager UI
+## 9. Download Manager page
 
-Standalone page with the Shield-style sidebar: Downloads (All/Active/Queued/Paused/Completed/Failed with counts,
-search, category and queue filters, multi-select actions, per-row actions, expandable details with address, saved
-path, source, backend, resume ability, errors, queue/priority/category/note, SHA-256 check, delete file), Media,
-Queues, Categories, Insights, Settings, plus the link picker and the Add form (addresses, clipboard, drag and drop,
-name, note, expected SHA-256, priority, paused, engine and start time when the engine is connected). Empty, loading,
-error and success states; rows update in place without stealing focus. Registered in the tool registry (popup
-section "Download Manager" with live count, quick add, and links to the manager, the link picker, the Site Grabber and
-the Media panel) and in notifications (source `downloads`, click opens the manager). Screenshots of all nine themes:
-`tools/shield-poc/shots/downloads/sheet_*.png`.
+Downloads (toolbar, tree, table, details), Media, Queues, Categories, Insights, Settings with a section bar; engine options
+appear only while the engine is connected. Windows: Properties, Progress, File information, stream quality. Addresses can be
+typed, pasted, dropped, imported from and exported to text files. Keyboard: menus open with focus on the first entry, arrow
+keys move, Escape closes. Rows update in place without taking the focus. Hover changes colours only. Screenshots of the nine
+themes: `tools/shield-poc/shots/downloads/` (`dl_shots.mjs`).
 
 ## 10. Queues and scheduler
 
-Queues: General, Priority (starts first), Scheduled, and custom ones; per-queue and global concurrency, start/stop
-(stopping pauses what the browser can resume), reorder (move up/down), retry failed, delete custom queue (jobs move to
-General), "queue finished" notification.
+General, Priority, Scheduled and own queues: downloads at once, start and stop (one or all), reorder, retry failed, a speed
+limit (engine), and what happens when the queue is empty (start another queue, show the last file). Schedules: every week on
+chosen days, or once on a date, with an optional stop time.
 
-| Scheduler | Runs when | Status |
-|---|---|---|
-| Extension scheduler (queue start/stop times, days of week, `chrome.alarms`) | Only while the browser runs; an alarm missed while it was closed fires at the next start | Implemented |
-| Native scheduler (per-download start time) | In the engine daemon, with the browser closed; after a reboot only with `install --autostart` | Implemented, needs the engine (tested: job ran after the browser closed) |
-
-The two are labelled separately in the UI. Completion actions such as shutting the computer down: Unsupported.
+| Scheduler | Runs when |
+|---|---|
+| Extension (queues, Site Grabber projects) | Only while the browser runs; a start missed while it was closed happens when it opens |
+| Engine (start time of one download) | With the browser closed; after a restart of the computer only with `install --autostart` |
 
 ## 11. Categories
 
@@ -150,36 +160,30 @@ Implemented.
 
 ## 12. Site Grabber
 
-Crawl from a start address with depth 0-5, a page cap (≤ 2000), host-only or subdomains, include/exclude patterns,
-a pause between requests (≥ 250 ms, raised to robots.txt Crawl-delay up to 10 s), two requests at a time, 429/503
-back-off. robots.txt is always followed; requests carry no cookies; 401/403 and sign-in redirects are listed as
-restricted and never retried; JavaScript is not run. Discovery: links to files, `img` (src, data-src, largest
-srcset), `source`, `video` (src, poster), `audio`, `track`, `embed`, `object`, including files on other hosts the pages
-use. Explorer: groups by type, filters by extension, host, address pattern and size (after "Check sizes", HEAD, no
-cookies), choose and download through the Download Manager into `Site Grabber/<host>/<site folders>` (or by type, or
-flat), export CSV/JSON, save/open/delete projects (resumable crawl state). Limits: 20 000 files, 300 rows drawn at a
-time. Implemented; tested on a local multi-page site.
+Wizard: start address and template, pages, files, limits, review; crawling can start from any step. Depth 0–5, up to 2000
+pages and 20 000 files, one to four requests at a time, at least 250 ms apart (more if robots.txt asks). robots.txt follows
+RFC 9309: a readable file is obeyed, a 4xx answer means no rules, a 5xx answer or no answer closes the site. No cookies; pages
+that need a sign-in are listed and never retried; scripts are not run, so pages built by scripts stay empty.
 
-Offline mirroring, evaluated: a faithful mirror needs every HTML page saved with its links, `srcset`, inline styles
-and CSS `url()` references rewritten to local paths, query-string pages mapped to unique files, and scripts that
-build pages at run time would still break. The extension can only save inside the browser's download folder, one
-download entry per file, so a site of a few hundred pages floods the browser's download list. Result: not shipped;
-the Grabber saves the files a site offers with the site's folder structure. A static-site mirror is Future (best done
-in the engine, which can write a folder tree directly).
+Files come from links, media elements, and (with page assets on) stylesheets, scripts, icons, fonts and what the stylesheets
+use. **Offline copy:** a ZIP of the pages read, with links, `srcset`, inline styles and stylesheets pointing at the copies;
+links to anything not copied stay online; up to 500 MB and 5000 files; what could not be saved is listed in it.
+**Projects** continue, duplicate, export and import (imported files are checked field by field), and can run daily or once: an
+alarm opens the Site Grabber in a background tab, and new files can go straight to the Download Manager.
 
-## 13. Media detection
+## 13. Media
 
-On request only (Media panel, popup "Media on this page"); every frame is read: `<video>`/`<audio>` (resolution,
-duration, sources, subtitle tracks) and media addresses the page loaded (resource timing). Results: direct files
-(downloadable, with size and type from one HEAD), Media Source streams ("streamed in pieces, not a single file"), HLS
-(qualities listed, "not downloaded yet"), encrypted HLS and EME/DRM media ("Protected", keys never requested), DASH
-("stream"). Subtitle tracks download separately. Per-site: the floating-button exclusion list also turns off media
-scanning for that site. Implemented; tested with ClearKey EME in all three browsers. HLS/DASH download: Future
-(engine, unencrypted only).
+Read only when asked: media elements, media addresses the page loaded, and the sources kept by JW Player, Video.js, Plyr and
+Shaka Player. Direct files the server confirmed are marked Downloadable. A stream is offered only after its manifest was read
+and found unencrypted, finished and complete: byte ranges, open-ended timelines and nested base addresses are handled; live,
+encrypted or DRM streams, streams in several periods and streams that change format are refused with the reason. The engine
+fetches the parts in order and continues an interrupted stream at the next part.
 
 ## 14. Native engine status
 
-Implemented and verified on Windows: C# .NET 10, no third-party packages (`native/engine/Engine.cs`, `Program.cs`).
+Implemented and verified on Windows: C# .NET 10, no third-party packages (`native/engine/Engine.cs`, `EngineMore.cs`,
+`Program.cs`). Added in 2.0: limits per download, server and queue, quotas, proxy and site sign-in, stream part lists,
+FFmpeg joining, Defender scan, `Retry-After`; see native/README.md.
 Dynamic segmentation with adaptive connection count, connection reuse, If-Range resume with strong validators,
 restart on a changed file, no resume without validators, positional writes into one preallocated part file, size
 check, SHA-256 (and expected-hash check), atomic rename with Keep both/Replace, per-download and per-host limits,
@@ -193,7 +197,7 @@ denied), while the signed `dotnet.exe` runs the engine. Linux/macOS registration
 
 ## 15. Segmented test results
 
-`node native/test/engine_test.mjs`: 22 checks, all pass (results in `native/test/results.json`).
+`node native/test/engine_test.mjs`: 43 checks, all pass (results in `native/test/results.json`). The 1.0 checks:
 
 | Check | Result |
 |---|---|
@@ -243,31 +247,29 @@ files beside the target.
 
 ## 17. Browser compatibility
 
-Full regression on the final build (puppeteer-core; Chrome 158, Brave 158, Firefox 161), passed/total:
+2026-12-03, on the 2.0 working tree (puppeteer-core; Chrome, Firefox and Brave as installed), passed/total:
 
-| Suite | Chrome | Brave | Firefox |
+| Suite | Chrome | Firefox | Brave |
 |---|---|---|---|
-| Shield stages 2-8 (`e2e_stage2`..`8`) | 18, 25, 18, 16, 10, 15, 7 | 18, 25, 18, 16, 10, 15, 7 | 18, 26, 18, 16, 10, 15, 7 |
-| Shield 2.0, hardening, video (`e2e_shield2`, `e2e_hardening`, `e2e_video`) | 28, 15, 36 | 28, 15, 36 | 27, 10, 36 |
-| Real toolbar popup (`popup_real`) | 8/8 | 8/8 | 8/8 |
-| Downloads: service and browser backend (`e2e_downloads`) | 22/22 | 22/22 | 21/21 |
+| 2.0 page (`e2e_v2`) | 42/42 | 42/42 | 42/42 |
+| 2.0 engine (`e2e_v2_native`) | 22/22 | 22/22 | 22/22 |
+| 2.0 Site Grabber (`e2e_v2_grabber`) | 28/28 | 28/28 | 28/28 |
+| Media (`e2e_media`) | 23/23 | 23/23 | 23/23 |
+| Browser downloads (`e2e_downloads`) | 22/22 | 21/21 | 22/22 |
 | Capture (`e2e_downloads_capture`) | 19/19 | 19/19 | 19/19 |
-| Manager UI (`e2e_downloads_ui`) / without permission | 32/32, 5/5 | 32/32, 5/5 | 32/32, 5/5 |
-| Site Grabber (`e2e_grabber`) | 24/24 | 24/24 | 24/24 |
-| Media (`e2e_media`) | 14/14 | 14/14 | 14/14 |
-| Engine over Native Messaging (`e2e_native`) | 12/12 | 12/12 | 12/12 |
+| Page 1.0 (`e2e_downloads_ui`) | 32/32 | 32/32 | 32/32 |
+| Engine 1.0 (`e2e_native`) | 12/12 | 12/12 | 12/12 |
+| Site Grabber 1.0 (`e2e_grabber`) | 27/27 | 27/27 | 27/27 |
+| Toolbar popup (`popup_real`) | 8/8 | 8/8 | 8/8 |
+| Shield (`e2e_shield2`) | 28/28 | 27/27 | 28/28 |
 
-All existing suites pass unchanged (no regression in Shield, video, popup or the Bulk/SEO/Focus/Blocker paths they
-cover). Node self-tests: `download_core` 49, `background`, `shield`, `shield_custom`, `url_list`, `seo_crawler`,
-`scriptlets` all pass; the engine's own suite 22/22. Two test-side fixes during this run, no product change: the
-capture suite now reads the link picker from the opened manager (the manager consumes the hand-off when it opens),
-and the grabber's no-cookie check ignores Firefox's own `/favicon.ico` request. One Firefox launch failed with a
-browser start race and passed on retry.
+Also: engine alone 43/43, joining real video and audio 6/6, and the Node self-tests (`background`, `url_list`,
+`seo_crawler`, `download_core`, `shield`) all pass.
 
-Edge could not be tested (unpacked extensions blocked by admin policy here) and Opera is not installed; both use the
-Chromium code paths verified in Chrome and Brave, and the engine registration writes Edge's key (Opera reads
-Chrome's). Firefox: every Download Manager suite passes; the worker-restart recovery check is Chromium-only (no
-service worker to stop).
+Also on the final code: `e2e_hardening` 15, 10, 15 and `e2e_video` 36, 36, 36 (Chrome, Firefox, Brave), the page without its
+permission 5/5 in all three, and the Shield stages 2 to 8 in Chrome (18, 25, 18, 16, 10, 15, 7), all complete.
+
+Edge cannot be tested here (this computer's policy blocks unpacked extensions) and Opera is not installed.
 
 ## 18. Permissions and privacy changes
 
@@ -304,6 +306,9 @@ Created: `download_manager.html`, `site_grabber.html`, `scripts/download_core.js
 `e2e_downloads.mjs`, `e2e_downloads_capture.mjs`, `e2e_downloads_ui.mjs`, `e2e_grabber.mjs`, `e2e_media.mjs`,
 `e2e_native.mjs`.
 
+Added in 2.0: `native/engine/EngineMore.cs`, `scripts/timer_worker.js`, `tools/shield-poc/e2e_v2.mjs`, `e2e_v2_native.mjs`,
+`e2e_v2_grabber.mjs`, `e2e_join.mjs`, and in `docs/downloads/` the parity audit and the continuation state.
+
 Modified: `manifest.json`, `platform/firefox/manifest.json` (permissions, background scripts), `background.js`
 (Download Manager section), `Marquis.html` (tool option, popup template, privacy policy), `script.js`
 (`SECTION_SCRIPTS`), `scripts/notify_sources.js` (`downloads` source), `styles/main.css` (`.mdl-*`, `.sg-*` block),
@@ -312,24 +317,19 @@ Modified: `manifest.json`, `platform/firefox/manifest.json` (permissions, backgr
 
 ## 21. Remaining limitations
 
-- Browser backend: one connection, the browser's own resume, no speed limit; Chrome does not send a Referer for
-  extension downloads, so some hotlink-protected files fail there (the engine sends one).
-- Captured browser downloads are adopted, not moved to the engine.
-- Engine: Windows registration only; framework-dependent build needs the .NET 10 runtime; downloads that need the
-  browser's cookies are refused to the engine and go back to the browser; no proxy setting (it uses the system
-  proxy); `--autostart` uses Task Scheduler and is optional.
-- Media: HLS/DASH are detected, never downloaded; DRM is never touched.
-- Site Grabber: static HTML only (no JavaScript), no offline mirror.
-- The extension scheduler only runs while the browser runs.
-- Sound on completion plays only while the Download Manager page is open.
-- Optional-permission prompts are not clickable in automated tests: they were granted through the test manifest;
-  the prompts themselves were not exercised.
-- Edge and Opera not tested on this machine.
+- Browser downloads: one connection, the browser's own resume, no speed limit. Quotas count them by the minute.
+- Engine: Windows registration only; needs the .NET 10 runtime; files that need the browser's cookies stay with the browser;
+  passwords and request headers must be typed again after the engine or, for a download added paused, the browser restarts.
+- Streams: one part of at most 512 MB in memory (a DASH quality that is one large file above that is refused); several
+  periods are not joined.
+- FFmpeg joining is tested with WebM only (section 2).
+- Site Grabber: pages built by scripts are not seen; a scheduled run needs the browser to be running.
+- The sound on completion plays only while the Download Manager page is open.
+- Permission prompts cannot be clicked by the tests: the permissions were granted through the test copy of the manifest.
+- Edge is not tested (this computer's policy blocks unpacked extensions) and Opera is not installed. Both run the Chromium
+  code tested in Chrome and Brave.
 
 ## 22. Next steps
 
-1. Owner review; then commit (no Claude co-author), Chrome Web Store permission justifications, AMO submission.
-2. Signed engine installer (MSIX or signed NativeAOT exe), Linux/macOS registration.
-3. HLS (unencrypted) and static-site mirroring in the engine.
-4. Optional "send captured downloads to the engine" rule with automatic browser fallback.
-5. Proxy and per-site user-agent settings in the engine, if requested.
+See "Next task" in [CONTINUATION-STATE.md](CONTINUATION-STATE.md). Before a store release: permission justifications for
+`contextMenus`, `downloads`, `downloads.open` and `nativeMessaging`, and a signed engine installer.

@@ -18,6 +18,7 @@ const DownloadService = (() => {
     const samples = new Map();     // job id -> { t, bytes } for speed (memory only)
     const starting = new Map();    // url -> job id while chrome.downloads.download is in flight (tells our downloads from captured ones)
     let bypassUntil = 0;           // a modifier click asked the next browser download to be left alone
+    const secrets = new Map();     // job id -> { auth: { user, password }, headers } for the engine; memory only, never stored or sent to pages
     const HISTORY_MAX = 5000;
 
     const dl = () => globalThis.chrome && chrome.downloads;
@@ -26,7 +27,8 @@ const DownloadService = (() => {
 
     function mergeSettings(saved) {
         const d = C.DEFAULT_SETTINGS, s = saved && typeof saved === 'object' ? saved : {};
-        return { ...clone(d), ...s, intercept: { ...clone(d.intercept), ...(s.intercept || {}) }, native: { ...clone(d.native), ...(s.native || {}) } };
+        return { ...clone(d), ...s, intercept: { ...clone(d.intercept), ...(s.intercept || {}) }, native: { ...clone(d.native), ...(s.native || {}) },
+            keys: { ...clone(d.keys), ...(s.keys || {}) }, askInfo: { ...clone(d.askInfo), ...(s.askInfo || {}) }, ui: { ...clone(d.ui), ...(s.ui || {}) } };
     }
 
     function load() {
@@ -39,8 +41,10 @@ const DownloadService = (() => {
             S.categories = [...C.DEFAULT_CATEGORIES.map(d => ({ ...clone(d), ...(cats.find(c => c.id === d.id) || {}), builtin: true })), ...cats.filter(c => !c.builtin && !C.DEFAULT_CATEGORIES.some(d => d.id === c.id))];
             if (!queues.length) await DownloadStore.put('queues', S.queues);
             const qids = new Set(S.queues.map(q => q.id));
-            jobs.forEach(j => { if (!qids.has(j.queueId)) j.queueId = 'main'; S.jobs.set(j.id, j); });
+            jobs.forEach(j => { if (!qids.has(j.queueId)) j.queueId = 'main'; S.jobs.set(j.id, j); lastStatus.set(j.id, j.status); });
+            usage = (await DownloadStore.kvGet('usage')) || {};
             await reconcile();
+            setTimeout(() => checkQuota().catch(e => console.warn('Download quota:', e)), 0); // after loading: it uses the controls
             await syncSchedule().catch(() => {});
             // Native downloads keep running in the engine while the worker sleeps: catch up with them.
             if (typeof NativeBridge !== 'undefined' && S.settings.native.enabled && jobs.some(j => j.backend === 'native' && live(j))) NativeBridge.connect().catch(() => {});
@@ -52,7 +56,17 @@ const DownloadService = (() => {
     const dirty = new Set();
     let pushTimer = null, writeTimer = null;
     // commit: state changes go to IndexedDB at once; progress (touch) at most every 2 s.
-    async function commit(job) { S.jobs.set(job.id, job); dirty.add(job.id); schedulePush(); await DownloadStore.put('jobs', job); }
+    // Every change of state is written to the job's own history (shown in its properties), at most 30 entries.
+    const lastStatus = new Map();
+    const STATE_WORDS = { queued: 'Queued', scheduled: 'Scheduled', active: 'Started', paused: 'Paused', completed: 'Completed', failed: 'Failed', canceled: 'Cancelled' };
+    function log(job, what) { job.history = [...(job.history || []), { t: Date.now(), what: String(what).slice(0, 200) }].slice(-30); }
+    async function commit(job) {
+        if (lastStatus.get(job.id) !== job.status) {
+            log(job, `${STATE_WORDS[job.status] || job.status}${job.status === 'failed' && job.error ? `: ${job.error.message}` : ''}${job.status === 'active' ? ` (${job.backend === 'native' ? 'native engine' : 'browser'})` : ''}${job.pausedBy === 'quota' && job.status === 'paused' ? ' by the download quota' : ''}`);
+            lastStatus.set(job.id, job.status);
+        }
+        S.jobs.set(job.id, job); dirty.add(job.id); schedulePush(); await DownloadStore.put('jobs', job);
+    }
     function touch(job) {
         dirty.add(job.id); schedulePush();
         writeTimer ||= setTimeout(() => { writeTimer = null; DownloadStore.put('jobs', [...S.jobs.values()].filter(j => j.status === 'active')).catch(() => {}); }, 2000);
@@ -128,6 +142,10 @@ const DownloadService = (() => {
         job.target = targetPath(job, named);
         job.position = Date.now() + Math.random();
         if (req.paused) { job.status = 'paused'; job.pausedBy = 'user'; } // "Add paused": waits until the user resumes it
+        const extra = C.parseHeaders(req.headers);
+        if (extra.error) return { ok: false, error: extra.error };
+        const auth = req.auth && req.auth.user ? { user: String(req.auth.user).slice(0, 255), password: String(req.auth.password || '').slice(0, 1024) } : undefined;
+        if (auth || Object.keys(extra.headers).length) secrets.set(job.id, { auth, headers: extra.headers });
         await commit(job);
         pump();
         return { ok: true, job };
@@ -168,6 +186,7 @@ const DownloadService = (() => {
                     let inQueue = jobs.filter(j => j.queueId === q.id && j.status === 'active').length;
                     const waiting = jobs.filter(j => j.queueId === q.id && j.status === 'queued').sort((a, b) => b.priority - a.priority || (a.position ?? a.createdAt) - (b.position ?? b.createdAt));
                     for (const j of waiting) {
+                        if (j.backend !== 'native' && quotaNow()) continue; // waits until the download quota allows more
                         if (active >= S.settings.maxActive || inQueue >= Math.max(1, q.concurrency || 1)) break;
                         if (await start(j)) { active++; inQueue++; }
                     }
@@ -202,6 +221,37 @@ const DownloadService = (() => {
         } finally { starting.delete(job.url); }
     }
 
+    // ---------- browser backend: download quotas ----------
+    // Bytes the browser downloaded for Marquis, per minute, kept for a day. A quota that is used up pauses these downloads
+    // and starts no new ones; an alarm looks every minute until they may continue. The engine counts its own, exactly.
+    let usage = {}, usageSaved = 0;
+    const quotaNow = () => C.quotaHit(usage, S.settings.quotas);
+    function countBytes(bytes) {
+        if (!(bytes > 0) || !S.settings.quotas.length) return;
+        const minute = Math.floor(Date.now() / 60000);
+        usage[minute] = (usage[minute] || 0) + bytes;
+        if (Date.now() - usageSaved < 5000) return;
+        usageSaved = Date.now();
+        Object.keys(usage).forEach(m => { if (Number(m) < minute - 1441) delete usage[m]; });
+        DownloadStore.kvSet('usage', usage).catch(() => {});
+    }
+    async function checkQuota() {
+        const hit = !!quotaNow(), mine = [...S.jobs.values()].filter(j => j.backend === 'browser' && j.browserId != null);
+        if (hit) {
+            chrome.alarms.create('dlquota', { periodInMinutes: 1 });
+            for (const j of mine.filter(j => j.status === 'active')) {
+                try { await dl().pause(j.browserId); } catch { continue; } // it just ended
+                Object.assign(j, { status: 'paused', pausedBy: 'quota', speed: 0, eta: null });
+                await commit(j);
+            }
+            await DownloadStore.kvSet('usage', usage);
+            return pump(); // engine downloads follow the engine's own count
+        }
+        await chrome.alarms.clear('dlquota');
+        for (const j of mine.filter(j => j.status === 'paused' && j.pausedBy === 'quota')) { j.pausedBy = ''; await control(j.id, 'resume'); }
+        pump();
+    }
+
     // ---------- browser backend: progress ----------
     let pollTimer = null;
     function ensurePoll() { pollTimer ||= setInterval(poll, 1000); }
@@ -214,6 +264,7 @@ const DownloadService = (() => {
             const item = byId.get(j.browserId) || (await dl().search({ id: j.browserId }).catch(() => []))[0];
             if (item) await applyItem(j, item); else await fail(j, 'LOST', 'The browser no longer lists this download.');
         }
+        if (quotaNow()) await checkQuota();
     }
 
     const REASONS = {
@@ -236,6 +287,7 @@ const DownloadService = (() => {
             job.speed = job.speed ? job.speed * 0.6 + inst * 0.4 : inst;
         }
         if (!s || now - s.t >= 500) samples.set(job.id, { t: now, bytes: item.bytesReceived });
+        countBytes(item.bytesReceived - job.received);
         Object.assign(job, { received: item.bytesReceived, finalUrl: item.finalUrl || job.finalUrl, path: item.filename || job.path, mime: item.mime || job.mime });
         if (total) {
             if (job.size && job.size !== total && item.state !== 'complete') job.warning = `The server first announced ${C.fmtBytes(job.size)}, the download reports ${C.fmtBytes(total)}.`;
@@ -277,7 +329,11 @@ const DownloadService = (() => {
     function queueDone(qid) {
         const q = S.queues.find(x => x.id === qid);
         const rest = [...S.jobs.values()].filter(j => j.queueId === qid);
-        if (!q || rest.some(j => j.status === 'active' || j.status === 'queued') || S.settings.silent) return;
+        if (!q || rest.some(j => j.status === 'active' || j.status === 'queued')) return;
+        const last = rest.filter(j => j.status === 'completed').sort((a, b) => b.completedAt - a.completedAt)[0];
+        if (q.onDone && q.onDone.next) queueRun(q.onDone.next, true).catch(() => {});
+        if (q.onDone && q.onDone.reveal && last) control(last.id, 'show').catch(() => {});
+        if (S.settings.silent) return;
         const done = rest.filter(j => j.status === 'completed' && j.completedAt > Date.now() - 6 * 3600e3).length;
         const failed = rest.filter(j => j.status === 'failed').length;
         if (done + failed > 1) notifyFn({ id: `dlq_${qid}`, source: 'downloads', level: failed ? 'error' : 'success', title: `Queue ${q.name} finished`,
@@ -302,7 +358,11 @@ const DownloadService = (() => {
 
     const queueBusy = (qid) => [...S.jobs.values()].some(j => j.queueId === qid && (j.status === 'active' || j.status === 'queued'));
     // Finished records keep no signed or token parameters (the address has done its job).
-    function redact(job) { job.url = C.redactUrl(job.url) || job.url; job.originalUrl = C.redactUrl(job.originalUrl) || job.originalUrl; job.finalUrl = job.finalUrl ? C.redactUrl(job.finalUrl) : ''; }
+    function redact(job) {
+        const clean = (v) => (v ? C.redactUrl(v) || v : v);
+        Object.assign(job, { url: clean(job.url), originalUrl: clean(job.originalUrl), finalUrl: job.finalUrl ? C.redactUrl(job.finalUrl) : '', referrer: clean(job.referrer) });
+        if (job.stream) job.stream = { ...job.stream, manifest: clean(job.stream.manifest), video: clean(job.stream.video), audio: clean(job.stream.audio) };
+    }
     const notifyFn = (e) => { if (typeof notify === 'function') notify(e); };
 
     async function trimHistory() {
@@ -354,6 +414,14 @@ const DownloadService = (() => {
         await load();
         if (starting.has(item.url) || starting.has(item.finalUrl) || [...S.jobs.values()].some(j => j.browserId === item.id && j.backend === 'browser')) return;
         if (Date.now() < bypassUntil) { bypassUntil = 0; return; }
+        // Firefox does not know the size yet when a download is created: the size rules wait for it (up to 3 s).
+        const rules = S.settings.intercept;
+        for (let i = 0; i < 10 && rules.enabled && (rules.minSizeKB > 0 || rules.maxSizeKB > 0) && !(item.totalBytes > 0); i++) {
+            await new Promise(r => setTimeout(r, 300));
+            const [now] = await dl().search({ id: item.id }).catch(() => []);
+            if (!now) return;
+            item = { ...now, totalBytes: now.totalBytes > 0 ? now.totalBytes : now.fileSize };
+        }
         if (!C.intercepts(item, S.settings)) return;
         const { job, error } = C.createJob({ url: item.finalUrl || item.url, mime: item.mime, size: item.totalBytes > 0 ? item.totalBytes : null, referrer: item.referrer, source: 'intercept' },
             { categories: S.categories, settings: S.settings });
@@ -361,20 +429,63 @@ const DownloadService = (() => {
         const name = String(item.filename || '').split(/[\\/]/).pop();
         Object.assign(job, { backend: 'browser', browserId: item.id, status: 'active', startedAt: Date.now(), position: Date.now(), filename: name || job.filename });
         job.category = C.classify(job, S.categories);
+        if (S.settings.intercept.engine && typeof NativeBridge !== 'undefined' && NativeBridge.ready()) {
+            const waiting = await dl().pause(item.id).then(() => true, () => false); // a small file may be finished already
+            if (waiting) {
+                Object.assign(job, { backend: 'native', browserId: null, handover: item.id, startedAt: null }); // stays "active": the queue must not start it a second time
+                await commit(job);
+                if (!(await NativeBridge.start(job))) await handover(job, false);
+                return;
+            }
+        }
+        await commit(job);
+        ensurePoll();
+    }
+    // The engine takes a captured download over only when it has really started the same file: until then the browser's
+    // copy waits, and it continues when the engine cannot have the file (it may need the browser's sign-in).
+    async function handover(job, taken) {
+        const id = job.handover;
+        if (id == null) return;
+        job.handover = null;
+        if (taken) {
+            await dl()?.cancel(id).catch(() => {});
+            await dl()?.erase({ id }).catch(() => {});
+            log(job, 'Taken over by the native engine');
+            return commit(job);
+        }
+        await NativeBridge.control(job, 'remove');
+        Object.assign(job, { backend: 'browser', browserId: id, status: 'active', received: 0, segments: [], error: null, checksum: null, warning: 'The engine could not have this file (it may need your sign-in), so the browser continued.' });
+        await dl()?.resume(id).catch(() => {});
         await commit(job);
         ensurePoll();
     }
 
     // ---------- controls ----------
+    // Engine downloads. One the engine does not have (added paused, cancelled before, or its list was cleared) starts
+    // again from this record; everything else is the engine's to do.
+    async function nativeControl(job, cmd) {
+        const start = cmd === 'resume' || cmd === 'retry';
+        const again = async () => {
+            if (NativeBridge.ready()) await NativeBridge.control(job, 'remove');
+            Object.assign(job, { status: 'queued', startedAt: null, completedAt: null, received: 0, segments: [], items: null, error: null, pausedBy: '' });
+            await commit(job); pump();
+            return { ok: true, restarted: true };
+        };
+        if (start && (job.startedAt == null || job.status === 'canceled')) return again();
+        if (cmd === 'cancel' && job.startedAt == null) { if (live(job)) await finishCanceled(job); return { ok: true }; }
+        const r = await NativeBridge.control(job, cmd);
+        return !r.ok && start && r.code === 'NO_JOB' ? again() : r;
+    }
     async function control(id, cmd) {
         await load();
         const job = S.jobs.get(id);
         if (!job) return { ok: false, error: 'No such download' };
-        if (job.backend === 'native' && typeof NativeBridge !== 'undefined' && ['pause', 'resume', 'cancel', 'retry', 'show'].includes(cmd) && job.status !== 'queued') return NativeBridge.control(job, cmd);
+        if (job.backend === 'native' && typeof NativeBridge !== 'undefined' && ['pause', 'resume', 'cancel', 'retry', 'show'].includes(cmd) && job.status !== 'queued') return nativeControl(job, cmd);
         const d = dl();
         try {
             if (cmd === 'pause') {
                 if (job.status === 'queued') { job.status = 'paused'; await commit(job); return { ok: true }; }
+                if (job.status === 'paused' && job.pausedBy === 'quota') { job.pausedBy = 'user'; await commit(job); return { ok: true }; }
                 if (job.status !== 'active') return { ok: false, error: 'Only a running download can be paused' };
                 await d.pause(job.browserId);
                 Object.assign(job, { status: 'paused', speed: 0, eta: null, pausedBy: 'user' });
@@ -382,6 +493,7 @@ const DownloadService = (() => {
                 return { ok: true };
             }
             if (cmd === 'resume' || cmd === 'retry') {
+                if (quotaNow() && job.pausedBy === 'quota') return { ok: false, error: 'The download quota is used up: this download continues by itself when it allows more.' };
                 if (job.status === 'paused' && job.browserId == null) { job.status = 'queued'; await commit(job); pump(); return { ok: true }; }
                 const [item] = job.browserId != null && d ? await d.search({ id: job.browserId }) : [];
                 // Resume continues the partial file; Retry always starts over (a server without Range support
@@ -451,7 +563,35 @@ const DownloadService = (() => {
             const expected = job.checksum?.expected || '';
             job.checksum = { algo: 'sha256', expected, actual: String(patch.actual), verified: expected ? expected === patch.actual : null, file: String(patch.file || '').slice(0, 200), size: Number(patch.size) || null };
         }
+        if (patch.limitKBps !== undefined) job.limitKBps = Math.max(0, Math.min(10485760, Math.round(Number(patch.limitKBps) || 0)));
+        if (typeof patch.userAgent === 'string') job.userAgent = patch.userAgent.replace(/[\r\n]/g, '').slice(0, 400);
+        if (['balanced', 'max', 'low', ''].includes(patch.profile)) job.profile = patch.profile;
+        // Address, name and folder change what is downloaded and where: never while the transfer runs, and a download that
+        // already has data starts over (the page asks first and sends reset: true).
+        const transfer = ['url', 'filename', 'subdir', 'referrer'].filter(k => patch[k] !== undefined);
+        if (transfer.length) {
+            if (job.status === 'active') return { ok: false, error: 'Pause or stop the download before changing its address, name or folder' };
+            if (job.status === 'completed') return { ok: false, error: 'A finished download keeps its address, name and folder' };
+            if ((job.received > 0 || job.browserId != null) && !patch.reset) return { ok: false, confirm: true, error: 'This download has data already: changing it starts it over.' };
+            if (patch.url !== undefined) {
+                const u = C.checkUrl(patch.url);
+                if (u.error) return { ok: false, error: u.error };
+                Object.assign(job, { url: u.url, originalUrl: u.url, finalUrl: '', dedupeKey: C.dedupeKey(u.url) });
+            }
+            if (patch.filename !== undefined) { const n = C.sanitizeName(patch.filename); if (!n) return { ok: false, error: 'Give the file a name' }; job.filename = n; job.ext = C.extOf(n); }
+            if (patch.subdir !== undefined) job.subdir = C.safeSubdir(patch.subdir);
+            if (patch.referrer !== undefined) job.referrer = patch.referrer ? C.redactUrl(patch.referrer) : '';
+            const hadData = job.received > 0 || job.browserId != null;
+            if (job.browserId != null && dl()) { await dl().cancel(job.browserId).catch(() => {}); await dl().erase({ id: job.browserId }).catch(() => {}); }
+            // The engine forgets its copy without a "canceled" event (that would mark this record cancelled).
+            if (job.backend === 'native' && typeof NativeBridge !== 'undefined' && NativeBridge.ready()) await NativeBridge.control(job, 'remove').catch(() => {});
+            job.target = targetPath(job, true);
+            // Starting over is what the user confirmed: it queues again (a download without data keeps its state).
+            Object.assign(job, { browserId: null, startedAt: null, received: 0, segments: [], items: null, error: null, status: hadData || job.status === 'failed' || job.status === 'canceled' ? 'queued' : job.status });
+            log(job, `Changed ${transfer.join(', ')}${job.received ? '' : ''}: starts over`);
+        }
         await commit(job);
+        pump();
         return { ok: true, job };
     }
 
@@ -479,25 +619,48 @@ const DownloadService = (() => {
 
     async function setSettings(patch = {}) {
         await load();
-        const s = mergeSettings({ ...S.settings, ...patch, intercept: { ...S.settings.intercept, ...(patch.intercept || {}) }, native: { ...S.settings.native, ...(patch.native || {}) } });
+        const s = mergeSettings({ ...S.settings, ...patch, intercept: { ...S.settings.intercept, ...(patch.intercept || {}) }, native: { ...S.settings.native, ...(patch.native || {}) },
+            keys: { ...S.settings.keys, ...(patch.keys || {}) }, askInfo: { ...S.settings.askInfo, ...(patch.askInfo || {}) }, ui: { ...S.settings.ui, ...(patch.ui || {}) } });
         s.maxActive = clampInt(s.maxActive, 1, 10, 3);
         s.conflict = ['uniquify', 'overwrite'].includes(s.conflict) ? s.conflict : 'uniquify';
         s.duplicate = ['ask', 'skip', 'allow'].includes(s.duplicate) ? s.duplicate : 'ask';
         s.backend = s.backend === 'native' && typeof NativeBridge !== 'undefined' && NativeBridge.ready() ? 'native' : 'browser';
         s.floatingExclude = hosts(s.floatingExclude);
         s.intercept.exts = [...new Set((Array.isArray(s.intercept.exts) ? s.intercept.exts : String(s.intercept.exts).split(/[\s,]+/)).map(e => String(e).toLowerCase().replace(/^\./, '')).filter(e => /^[a-z0-9]{1,10}$/.test(e)))].slice(0, 200);
+        s.intercept.engine = !!s.intercept.engine;
         s.intercept.minSizeKB = clampInt(s.intercept.minSizeKB, 0, 10485760, 0);
         s.intercept.excludeSites = hosts(s.intercept.excludeSites);
         s.intercept.excludeUrls = (Array.isArray(s.intercept.excludeUrls) ? s.intercept.excludeUrls : String(s.intercept.excludeUrls || '').split(/\n/)).map(x => String(x).trim()).filter(Boolean).slice(0, 200);
         s.native.limitKBps = clampInt(s.native.limitKBps, 0, 10485760, 0);
         s.native.maxPerServer = clampInt(s.native.maxPerServer, 1, 16, 8);
         s.native.profile = ['balanced', 'max', 'low'].includes(s.native.profile) ? s.native.profile : 'balanced';
+        const chord = (v) => [...new Set(String(v || '').toLowerCase().split('+').map(x => x.trim()).filter(x => ['ctrl', 'shift', 'alt', 'meta'].includes(x)))].join('+');
+        s.keys = { force: chord(s.keys.force), bypass: chord(s.keys.bypass) };
+        if (s.keys.force && s.keys.force === s.keys.bypass) s.keys.bypass = '';
+        s.askInfo = { manual: !!s.askInfo.manual, capture: !!s.askInfo.capture };
+        s.quotas = (Array.isArray(s.quotas) ? s.quotas : []).map(q => ({ mb: clampInt(q && q.mb, 0, 10000000, 0), seconds: clampInt(q && q.seconds, 60, 86400, 3600) })).filter(q => q.mb > 0).slice(0, 4);
+        s.intercept.mimes = (Array.isArray(s.intercept.mimes) ? s.intercept.mimes : String(s.intercept.mimes || '').split(/[\s,]+/)).map(x => String(x).trim().toLowerCase()).filter(x => /^[a-z]+\/[a-z0-9.+-]*$/.test(x)).slice(0, 100);
+        s.intercept.maxSizeKB = clampInt(s.intercept.maxSizeKB, 0, 1073741824, 0);
+        const COLS = ['name', 'type', 'category', 'status', 'progress', 'percent', 'bytes', 'size', 'speed', 'avgSpeed', 'eta', 'connections', 'site', 'queue', 'added', 'completed', 'location', 'resume', 'checksum', 'backend'];
+        s.ui = { columns: (Array.isArray(s.ui.columns) ? s.ui.columns : []).filter(c => COLS.includes(c)).filter((c, i, a) => a.indexOf(c) === i), sort: { key: COLS.includes(s.ui.sort && s.ui.sort.key) ? s.ui.sort.key : 'added', dir: s.ui.sort && s.ui.sort.dir === 'asc' ? 'asc' : 'desc' }, tree: s.ui.tree !== false };
+        if (!s.ui.columns.includes('name')) s.ui.columns.unshift('name');
+        const n = s.native;
+        Object.assign(n, { maxConnections: clampInt(n.maxConnections, 1, 128, 32), retries: clampInt(n.retries, 0, 20, 5), retryDelayMs: clampInt(n.retryDelayMs, 100, 60000, 500),
+            connectTimeoutS: clampInt(n.connectTimeoutS, 3, 120, 15), readTimeoutS: clampInt(n.readTimeoutS, 5, 600, 30), segmentKB: clampInt(n.segmentKB, 256, 65536, 1024),
+            proxyMode: ['system', 'none', 'http', 'socks5'].includes(n.proxyMode) ? n.proxyMode : 'system', proxyHost: String(n.proxyHost || '').trim().replace(/[^a-z0-9.:\-[\]]/gi, '').slice(0, 255),
+            proxyPort: clampInt(n.proxyPort, 0, 65535, 0), proxyUser: String(n.proxyUser || '').slice(0, 255), scan: n.scan === 'defender' ? 'defender' : 'none', ffmpegPath: String(n.ffmpegPath || '').trim().slice(0, 500) });
+        const servers = {};
+        for (const [h, v] of Object.entries(n.servers && typeof n.servers === 'object' ? n.servers : {}).slice(0, 100)) {
+            const host = C.hostOf(/^https?:/.test(h) ? h : `https://${h}`);
+            if (host) servers[host] = { maxConnections: clampInt(v && v.maxConnections, 0, 32, 0), limitKBps: clampInt(v && v.limitKBps, 0, 10485760, 0) };
+        }
+        n.servers = servers;
         S.settings = s;
         await DownloadStore.kvSet('settings', s);
         await applySideEffects();
         if (typeof NativeBridge !== 'undefined' && NativeBridge.ready()) NativeBridge.pushSettings(s).catch(() => {});
         post(stateMsg());
-        pump();
+        await checkQuota();
         return { ok: true, settings: s };
     }
 
@@ -510,12 +673,17 @@ const DownloadService = (() => {
         if (q.schedule || next.kind === 'scheduled' || existing?.schedule) {
             const sc = { ...(existing?.schedule || {}), ...(q.schedule || {}) };
             const hm = (v, d) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v)) ? String(v) : d);
-            next.schedule = { enabled: !!sc.enabled, start: hm(sc.start, '02:00'), stop: sc.stop ? hm(sc.stop, '') : '', days: (Array.isArray(sc.days) ? sc.days : [0, 1, 2, 3, 4, 5, 6]).map(Number).filter(d => d >= 0 && d <= 6) };
+            next.schedule = { enabled: !!sc.enabled, start: hm(sc.start, '02:00'), stop: sc.stop ? hm(sc.stop, '') : '', days: (Array.isArray(sc.days) ? sc.days : [0, 1, 2, 3, 4, 5, 6]).map(Number).filter(d => d >= 0 && d <= 6),
+                mode: sc.mode === 'once' ? 'once' : 'daily', date: /^\d{4}-\d{2}-\d{2}$/.test(String(sc.date || '')) ? sc.date : '' };
         }
         if (typeof q.running === 'boolean') next.running = q.running;
+        // When the queue runs out of work: start another queue, and/or show the last finished file.
+        if (q.onDone) next.onDone = { next: S.queues.some(x => x.id === q.onDone.next && x.id !== next.id) ? q.onDone.next : '', reveal: !!q.onDone.reveal };
+        if (q.limitKBps !== undefined) next.limitKBps = clampInt(q.limitKBps, 0, 10485760, 0); // enforced by the engine for its downloads
         S.queues = existing ? S.queues.map(x => (x.id === next.id ? next : x)) : [...S.queues, next];
         await DownloadStore.put('queues', next);
         await syncSchedule();
+        if (q.limitKBps !== undefined && typeof NativeBridge !== 'undefined' && NativeBridge.ready()) NativeBridge.pushSettings(S.settings).catch(() => {}); // queue limits are engine "groups"
         post(stateMsg());
         pump();
         return { ok: true, queue: next };
@@ -601,7 +769,7 @@ const DownloadService = (() => {
         for (const q of S.queues) {
             const sc = q.schedule;
             if (!sc || !sc.enabled) continue;
-            const start = C.nextAt(sc.start, sc.days), stop = sc.stop ? C.nextAt(sc.stop, [0, 1, 2, 3, 4, 5, 6]) : null;
+            const start = C.nextStart(sc), stop = sc.stop ? C.nextAt(sc.stop, [0, 1, 2, 3, 4, 5, 6], sc.mode === 'once' && start ? start : Date.now()) : null;
             if (start) want.set(`dlq_start_${q.id}`, start);
             if (stop) want.set(`dlq_stop_${q.id}`, stop);
         }
@@ -611,6 +779,29 @@ const DownloadService = (() => {
             if (a && (a.scheduledTime <= Date.now() + 1000 || Math.abs(a.scheduledTime - when) < 1000)) continue; // due now, or unchanged
             chrome.alarms.create(name, { when });
         }
+    }
+    // Site Grabber projects that run again on a schedule: the alarm opens the grabber page, which crawls (the crawl
+    // needs a page: it parses HTML with DOMParser). Daily schedules are set again; a one-time schedule then ends.
+    function grabberNext(sc, from = Date.now()) {
+        if (!sc || !/^([01]\d|2[0-3]):[0-5]\d$/.test(sc.time || '')) return null;
+        if (sc.mode === 'daily') return C.nextAt(sc.time, [0, 1, 2, 3, 4, 5, 6], from);
+        if (sc.mode === 'once' && /^\d{4}-\d{2}-\d{2}$/.test(sc.date || '')) { const t = new Date(`${sc.date}T${sc.time}:00`).getTime(); return t > from ? t : null; }
+        return null;
+    }
+    async function grabberSchedule(id) {
+        const pid = String(id || '').replace(/[^a-z0-9_]/gi, '');
+        const rec = await DownloadStore.get('projects', pid).catch(() => null);
+        const when = rec && grabberNext(rec.schedule);
+        if (when) chrome.alarms.create(`sg_${pid}`, { when }); else await chrome.alarms.clear(`sg_${pid}`);
+        return { ok: true, next: when || null };
+    }
+    async function onGrabberAlarm(alarm) {
+        const id = alarm.name.slice(3);
+        const rec = await DownloadStore.get('projects', id).catch(() => null);
+        if (!rec || !rec.schedule) return;
+        await chrome.tabs.create({ url: chrome.runtime.getURL(`site_grabber.html#run=${id}`), active: false });
+        if (rec.schedule.mode === 'once') { rec.schedule = null; await DownloadStore.put('projects', rec); }
+        await grabberSchedule(id);
     }
     async function onAlarm(alarm) {
         const m = /^dlq_(start|stop)_(.+)$/.exec(alarm.name);
@@ -665,6 +856,15 @@ const DownloadService = (() => {
     }
 
     async function captureOne(req) {
+        // Setting "show File Information before adding": the manager opens with the dialog filled in; nothing starts yet.
+        if (S.settings.askInfo && S.settings.askInfo.capture && dl()) {
+            const u = C.checkUrl(req.url);
+            if (u.error) return { ok: false, error: u.error };
+            const key = `i${Date.now().toString(36)}`;
+            await chrome.storage.session.set({ [`dlInfo_${key}`]: { ...req, url: u.url, at: Date.now() } });
+            await openPage(`download_manager.html#info=${key}`);
+            return { ok: true, asked: true };
+        }
         const res = await add({ ...req, interactive: false });
         if (!res.ok) notifyFn({ id: 'dl_capture', source: 'downloads', level: res.needsPermission ? 'error' : 'info', title: res.needsPermission ? 'Downloads not allowed yet' : 'Not downloaded', message: res.error });
         return res;
@@ -691,6 +891,85 @@ const DownloadService = (() => {
         await chrome.storage.session.set({ [`dlPick_${key}`]: { links, referrer, source, pageUrl, at: Date.now() } });
         return openPage(`download_manager.html#pick=${key}`);
     }
+    // A stream (HLS or DASH) chosen in the Media panel: the manifest is read again here and turned into ordered segment
+    // lists for the engine (unencrypted, finished presentations only). The record keeps only the manifest address and the
+    // choice; the segment list is rebuilt when the engine takes it (it may be signed or expire).
+    async function streamTracks(stream) {
+        const get = async (url) => { const r = await fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(15000) }); if (!r.ok) throw new Error(`The manifest answered ${r.status}`); return r.text(); };
+        if (stream.kind === 'hls') {
+            const media = async (url) => {
+                const p = C.parseHls(await get(url), url);
+                if (p.error || p.type !== 'media') throw new Error('Not a media playlist');
+                if (p.encrypted) throw new Error('This stream is encrypted: Marquis does not download it');
+                if (!p.endlist) throw new Error('This is a live stream: only finished recordings can be downloaded');
+                if (p.maps > 1) throw new Error('This stream changes its format on the way: its parts do not join into one file');
+                return p;
+            };
+            const list = (p) => [...(p.map ? [p.map] : []), ...p.segments];
+            const video = await media(stream.video), tracks = [list(video)];
+            tracks.fmp4 = !!video.map; // #EXT-X-MAP = fragmented MP4, else MPEG-TS
+            if (stream.audio) tracks.push(list(await media(stream.audio)));
+            return tracks;
+        }
+        const d = C.parseMpd(await get(stream.manifest), stream.manifest);
+        if (d.error) throw new Error(d.error);
+        if (d.protected) throw new Error('This stream is protected (DRM): Marquis does not download it');
+        if (d.live) throw new Error('This is a live stream: only finished recordings can be downloaded');
+        if (d.periods > 1) throw new Error('This stream is made of several parts that do not join into one file');
+        const v = d.video.find(r => r.id === stream.video), a = d.audio.find(r => r.id === stream.audio);
+        if (!v || (stream.audio && !a)) throw new Error('The chosen quality is not offered any more: choose it again on its page');
+        return a ? [v.urls, a.urls] : [v.urls];
+    }
+    // What a stream offers, read from its manifest (no cookies): qualities and audio to choose from, or why it cannot
+    // be downloaded (encrypted, DRM, live). Nothing is labelled downloadable before this check.
+    async function streamInfo(url, kind) {
+        const u = C.checkUrl(url);
+        if (u.error) return { ok: false, error: u.error };
+        const get = async (x) => { const r = await fetch(x, { credentials: 'omit', signal: AbortSignal.timeout(15000) }); if (!r.ok) throw new Error(`The manifest answered ${r.status}`); return (await r.text()).slice(0, 4000000); };
+        const kb = (b) => (b ? `${Math.round(b / 1000)} kbit/s` : '');
+        try {
+            if (kind === 'dash') {
+                const d = C.parseMpd(await get(u.url), u.url);
+                if (d.error) return { ok: false, error: d.error };
+                if (d.protected) return { ok: true, blocked: 'This stream is protected (DRM). Marquis does not download protected media.' };
+                if (d.live) return { ok: true, blocked: 'This is a live stream. Only finished recordings can be downloaded.' };
+                if (d.periods > 1) return { ok: true, blocked: 'This stream is made of several parts (often with advertisements between them) that do not join into one file.' };
+                if (!d.video.length) return { ok: true, blocked: 'No video in this manifest could be read in full.' };
+                return { ok: true, kind: 'dash', manifest: u.url, duration: d.duration, containers: ['mp4'],
+                    video: d.video.sort((a, b) => b.bandwidth - a.bandwidth).map(r => ({ value: r.id, label: [r.height ? `${r.width}x${r.height}` : '', kb(r.bandwidth), r.codecs].filter(Boolean).join(' · '), parts: r.urls.length })),
+                    audio: d.audio.sort((a, b) => b.bandwidth - a.bandwidth).map(r => ({ value: r.id, label: [r.lang, kb(r.bandwidth), r.codecs].filter(Boolean).join(' · ') || r.id })) };
+            }
+            const p = C.parseHls(await get(u.url), u.url);
+            if (p.error) return { ok: false, error: p.error };
+            let fmp4 = false;
+            const check = async (x) => { const m = x === u.url ? p : C.parseHls(await get(x), x); fmp4 = !!m.map; return m.error ? `The stream could not be read (${m.error}).` : m.encrypted ? 'This stream is encrypted. Marquis does not download it.' : !m.endlist ? 'This is a live stream. Only finished recordings can be downloaded.' : m.type !== 'media' ? 'Not a media playlist.' : m.maps > 1 ? 'This stream changes its format on the way: its parts do not join into one file.' : ''; };
+            // fMP4 parts join into an MP4; MPEG-TS parts stay .ts unless FFmpeg copies them into an MP4.
+            const containers = () => (fmp4 ? ['mp4'] : (typeof NativeBridge !== 'undefined' && (NativeBridge.state().capabilities || {}).ffmpeg) ? ['mp4', 'ts'] : ['ts']);
+            if (p.type === 'media') {
+                const why = await check(u.url);
+                return why ? { ok: true, blocked: why } : { ok: true, kind: 'hls', manifest: u.url, duration: p.duration, containers: containers(), video: [{ value: u.url, label: `One quality · ${p.segments.length} parts` }], audio: [] };
+            }
+            const why = await check(p.variants[0].url); // the best quality stands for the others (same packaging)
+            if (why) return { ok: true, blocked: why };
+            return { ok: true, kind: 'hls', manifest: u.url, containers: containers(),
+                video: p.variants.map(v => ({ value: v.url, label: [v.resolution, kb(v.bandwidth), v.codecs].filter(Boolean).join(' · '), group: v.audio })),
+                audio: p.audios.filter(a => a.url).map(a => ({ value: a.url, label: [a.name, a.lang].filter(Boolean).join(' · ') || 'Audio', group: a.group, default: a.default })) };
+        } catch (e) { return { ok: false, error: e.message }; }
+    }
+    async function addStream(req) {
+        await load();
+        if (!(typeof NativeBridge !== 'undefined' && (NativeBridge.ready() || (S.settings.native.enabled && (await NativeBridge.connect()).status === 'connected')))) return { ok: false, error: 'Stream downloads need the Marquis Download Engine (Settings > Native engine).' };
+        const stream = { kind: req.kind === 'dash' ? 'dash' : 'hls', manifest: String(req.manifest || ''), video: String(req.video || ''), audio: String(req.audio || ''), container: req.container === 'ts' ? 'ts' : 'mp4' };
+        // HLS names playlists by address; DASH names representations by id inside the manifest.
+        for (const u of (stream.kind === 'hls' ? [stream.manifest, stream.video, stream.audio].filter(Boolean) : [stream.manifest])) if (C.checkUrl(u).error) return { ok: false, error: 'The stream address cannot be used' };
+        let tracks;
+        try { tracks = await streamTracks(stream); } catch (e) { return { ok: false, error: e.message }; } // checked now, rebuilt when it starts
+        // MPEG-TS parts joined without FFmpeg are a .ts file: never name them .mp4.
+        if (stream.kind === 'hls' && !tracks.fmp4 && !(NativeBridge.state().capabilities || {}).ffmpeg) stream.container = 'ts';
+        const name = C.sanitizeName(`${C.sanitizeName(String(req.title || '').replace(/\.(mp4|m4v|ts|mkv)$/i, '')) || 'video'}.${stream.container}`);
+        return add({ url: stream.manifest || stream.video, filename: name, referrer: req.referrer, source: 'media', backend: 'native', noProbe: true, interactive: true, stream, duplicate: req.duplicate });
+    }
+
     async function pendingLinks(key) {
         const k = `dlPick_${String(key).replace(/[^a-z0-9]/gi, '')}`;
         const v = (await chrome.storage.session.get(k))[k] || null;
@@ -728,6 +1007,24 @@ const DownloadService = (() => {
             return { url: location.href, title: document.title, media, loaded: [...new Set(loaded)].slice(0, 200) };
         }, args: [MEDIA_EXT.source] }).catch(e => ({ error: e.message }));
         if (frames.error) return { ok: false, error: `This page cannot be read (${frames.error}).` };
+        // Web players that keep their source address in their own state (JW Player, Video.js, Plyr, Shaka Player): read
+        // in the page's world, only addresses come back. Values a page sets are treated like any other address.
+        const players = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world: 'MAIN', func: () => {
+            const out = [];
+            const add = (u, via) => { try { const x = new URL(String(u), location.href); if (/^https?:$/.test(x.protocol)) out.push({ url: x.href, via }); } catch { /* not an address */ } };
+            try { if (typeof window.jwplayer === 'function') { const p = window.jwplayer(); for (const it of (p && p.getPlaylist && p.getPlaylist()) || []) for (const s of it.sources || [{ file: it.file }]) add(s.file, 'JW Player'); } } catch { /* player API changed */ }
+            try { if (window.videojs && window.videojs.getPlayers) for (const p of Object.values(window.videojs.getPlayers())) for (const s of (p && p.currentSources && p.currentSources()) || []) add(s.src, 'Video.js'); } catch { /* player API changed */ }
+            try { for (const v of document.querySelectorAll('video, audio')) if (v.plyr && v.plyr.source) add(v.plyr.source, 'Plyr'); } catch { /* player API changed */ }
+            try { if (window.shaka) for (const k of Object.keys(window).slice(0, 3000)) { const v = window[k]; if (v && typeof v.getAssetUri === 'function') add(v.getAssetUri(), 'Shaka Player'); } } catch { /* player API changed */ }
+            return out.slice(0, 50);
+        } }).catch(() => []);
+        const viaPlayer = new Map();
+        players.forEach((fr) => (fr && fr.result || []).forEach(({ url, via }) => {
+            if (!MEDIA_EXT.test((() => { try { return new URL(url).pathname; } catch { return ''; } })())) return;
+            viaPlayer.set(url, via);
+            const f = (frames.find(x => x.frameId === fr.frameId) || {}).result;
+            if (f && !f.loaded.includes(url)) f.loaded.push(url);
+        }));
         const items = [], seen = new Set();
         const push = (item) => { const key = item.url || `${item.type}:${items.length}`; if (seen.has(key)) return; seen.add(key); items.push(item); };
         const page = frames[0]?.result || { url: tab.url, title: tab.title };
@@ -742,16 +1039,23 @@ const DownloadService = (() => {
             for (const url of f.loaded) {
                 const ext = C.extOf(new URL(url).pathname);
                 if (ext === 'm3u8') push(await hlsInfo(url, f.title));
-                else if (ext === 'mpd') push({ type: 'dash', kind: 'video', url, title: f.title, label: 'DASH stream: Marquis does not download streams' });
+                else if (ext === 'mpd') push({ type: 'dash', kind: 'video', url, title: f.title, label: 'Stream (DASH): choose a quality to check whether it can be downloaded' });
                 else push({ type: 'file', kind: /^(mp3|m4a|aac|ogg|oga|opus|flac|wav)$/.test(ext) ? 'audio' : 'video', url, title: f.title, label: 'Downloadable file (loaded by the page)' });
             }
         }
         for (const it of items.filter(i => i.type === 'file').slice(0, 10)) { // size and type, once, without cookies
             const p = await probe(it.url);
-            if (p) Object.assign(it, { size: p.size, mime: p.mime });
+            if (p) Object.assign(it, { size: p.size, mime: p.mime, confirmed: true });
             it.filename = C.filenameFrom({ url: it.url, mime: it.mime, disposition: p && p.disposition });
         }
-        return { ok: true, page: { url: page.url, title: page.title, site: C.hostOf(page.url) }, items };
+        items.forEach(it => {
+            if (it.url && viaPlayer.has(it.url)) it.player = viaPlayer.get(it.url);
+            if (it.type === 'file' && !it.confirmed) it.label = 'Direct file: the server did not confirm it, so it may need your sign-in';
+        });
+        // YouTube serves its videos as protected streams to its own player and its terms do not allow downloading them.
+        const yt = /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/i.test(C.hostOf(page.url));
+        return { ok: true, page: { url: page.url, title: page.title, site: C.hostOf(page.url) }, items,
+            note: yt ? 'YouTube videos are not offered for download: YouTube does not provide them as files and its terms do not allow it.' : '' };
     }
     async function hlsInfo(url, title) {
         const base = { type: 'hls', kind: 'video', url, title };
@@ -761,7 +1065,7 @@ const DownloadService = (() => {
             if (!res.ok || !text.startsWith('#EXTM3U')) return { ...base, label: 'Stream (HLS) that could not be read' };
             if (/#EXT-X-(SESSION-)?KEY:[^\n]*METHOD=(?!NONE)/i.test(text)) return { ...base, type: 'protected', label: 'Encrypted stream: cannot be downloaded' };
             const variants = [...text.matchAll(/#EXT-X-STREAM-INF:([^\n]*)/g)].map(m => (/RESOLUTION=(\d+x\d+)/i.exec(m[1]) || [])[1]).filter(Boolean);
-            return { ...base, variants, label: `Stream (HLS${variants.length ? `, ${variants.length} qualities` : ''}): Marquis does not download streams yet` };
+            return { ...base, variants, label: `Stream (HLS${variants.length ? `, ${variants.length} qualities` : ''}): choose a quality to check whether it can be downloaded` };
         } catch { return { ...base, label: 'Stream (HLS) that could not be read' }; }
     }
 
@@ -779,7 +1083,7 @@ const DownloadService = (() => {
         catch (e) { console.warn('Download capture script:', e); }
     }
     // What the content script needs: which features are on (it is registered only on sites not excluded).
-    const captureConfig = () => ({ floating: !!S.settings.floating, modifiers: !!S.settings.modifiers, intercept: !!S.settings.intercept.enabled });
+    const captureConfig = () => ({ floating: !!S.settings.floating, modifiers: !!S.settings.modifiers, intercept: !!S.settings.intercept.enabled, keys: S.settings.keys });
 
     // ---------- messages ----------
     async function handle(req, sender) {
@@ -800,6 +1104,15 @@ const DownloadService = (() => {
             case 'move': return move(req);
             case 'edit': return edit(req.id, req.patch);
             case 'stats': return { ok: true, days: await DownloadStore.all('stats') };
+            case 'probe': { const u = C.checkUrl(req.url); if (u.error) return { ok: false, error: u.error }; const p = await probe(u.url); return { ok: true, url: u.url, info: p,
+                filename: C.filenameFrom({ url: u.url, disposition: p && p.disposition, mime: p && p.mime }), category: C.classify({ filename: C.filenameFrom({ url: u.url, disposition: p && p.disposition, mime: p && p.mime }), url: u.url, mime: p && p.mime }, S.categories) }; }
+            case 'pendingInfo': { const k = `dlInfo_${String(req.key).replace(/[^a-z0-9]/gi, '')}`; const v = (await chrome.storage.session.get(k))[k] || null; await chrome.storage.session.remove(k); return { ok: !!v, req: v }; }
+            case 'bulk': { const out = []; for (const id of (req.ids || []).slice(0, 5000)) out.push(req.cmd === 'move' ? await move({ id, queueId: req.queueId }) : await control(id, req.cmd)); return { ok: true, failed: out.filter(r => !r.ok).length }; }
+            case 'queueAll': { for (const q of S.queues) await queueRun(q.id, !!req.running); return { ok: true }; }
+            case 'addStream': return addStream(req);
+            case 'streamInfo': return streamInfo(req.url, req.kind);
+            case 'grabberSchedule': return grabberSchedule(req.id);
+            case 'engineSettings': return typeof NativeBridge !== 'undefined' && NativeBridge.ready() ? NativeBridge.pushSettings(S.settings, req.secret || {}).then(() => ({ ok: true }), e => ({ ok: false, error: e.message })) : { ok: false, error: 'The native engine is not connected' };
             case 'setSettings': return setSettings(req.patch);
             case 'saveQueue': return saveQueue(req.queue);
             case 'deleteQueue': return deleteQueue(req.id);
@@ -829,7 +1142,11 @@ const DownloadService = (() => {
             port.onDisconnect.addListener(() => ports.delete(port));
             snapshot().then(s => { try { port.postMessage({ type: 'snapshot', ...s }); } catch { /* closed */ } }).catch(() => {});
         });
-        chrome.alarms.onAlarm.addListener((a) => { if (a.name.startsWith('dlq_')) onAlarm(a).catch(e => console.warn('Download schedule:', e)); });
+        chrome.alarms.onAlarm.addListener((a) => {
+            if (a.name.startsWith('dlq_')) onAlarm(a).catch(e => console.warn('Download schedule:', e));
+            else if (a.name === 'dlquota') load().then(checkQuota).catch(e => console.warn('Download quota:', e));
+            else if (a.name.startsWith('sg_')) onGrabberAlarm(a).catch(e => console.warn('Site Grabber schedule:', e));
+        });
         if (chrome.contextMenus) chrome.contextMenus.onClicked.addListener((info, tab) => { if (String(info.menuItemId).startsWith('mqdl-')) onMenu(info, tab).catch(e => console.warn('Download menu:', e)); });
         chrome.permissions.onAdded.addListener(() => { attachBrowserListeners(); load().then(applySideEffects).catch(() => {}); });
         chrome.permissions.onRemoved.addListener(() => { load().then(applySideEffects).then(() => post({ type: 'permissions' })).catch(() => {}); });
@@ -839,5 +1156,6 @@ const DownloadService = (() => {
         load().then(pump).catch(e => console.warn('Download Manager load failed:', e));
     }
 
-    return { init, load, add, addMany, control, pump, commit, touchJob: touch, fail, complete, finishCanceled, setSettings, queueRun, menuClick: onMenu, state: () => S, post, stateMsg, live };
+    const takeSecret = (id) => { const s = secrets.get(id); secrets.delete(id); return s; };
+    return { init, load, add, addMany, control, pump, commit, touchJob: touch, fail, complete, finishCanceled, setSettings, queueRun, menuClick: onMenu, state: () => S, post, stateMsg, live, log, streamTracks, takeSecret, handover };
 })();

@@ -27,10 +27,15 @@ modes (inline picker or a tools window), chosen in Settings.
 - QA Testing Hub and a Device Simulator
 - CSS Inspector, SEO Spider & Audit
 - Bulk URL Opener
-- Download Manager (`download_manager.html`): queues and schedules, categories and folders, right-click and
-  floating capture, automatic capture rules, link picker, media panel, SHA-256 checks, history and insights;
-  Site Grabber (`site_grabber.html`) for the files a site offers. Optional desktop engine (`native/`) for
-  segmented, resumable downloads with speed limits and a scheduler that runs with the browser closed
+- Download Manager (`download_manager.html`): sortable list with chosen columns, category and queue tree, toolbar,
+  row menu, Properties (safe edits, history), Progress (segment graph), File Information before adding, ZIP contents
+  preview, queues with dated or daily schedules and "then start" chaining, categories and folders, right-click,
+  floating and key-chord capture, capture rules by extension, type, size, site and address, address list import and
+  export, link picker, media panel (HLS/DASH quality and audio choice, player detection), SHA-256 checks, history
+  and insights; Site Grabber (`site_grabber.html`): five-step wizard with templates, page assets, offline copy as a
+  ZIP, saved, duplicated, exported and scheduled projects. Optional desktop engine (`native/`) for segmented,
+  resumable downloads with per-download, per-server and per-queue speed limits, quotas, proxy and Basic/Digest
+  sign-in, stream downloads, an optional Defender scan and a scheduler that runs with the browser closed
 - Developer Toolkit (converters, calculator)
 - Text Extractor (OCR and PDF)
 - Multi-Highlighter, Design & Color Picker, Web Paint
@@ -118,7 +123,7 @@ the build stops if `background.js` imports a file that the Firefox manifest does
 | `platform/firefox/` | Firefox-only manifest and event-page shim (used by the Firefox build) |
 | `tools/build.js` | Builds `dist/chrome`, `dist/firefox` and the store zips |
 | `native/` | Marquis Download Engine (C#, .NET 10): optional desktop companion of the Download Manager; see `native/README.md` |
-| `docs/downloads/` | Download Manager design record and final report |
+| `docs/downloads/` | Download Manager design record, final reports (1.0 and 2.0) and the 2.0 parity audit |
 
 ## Tests
 

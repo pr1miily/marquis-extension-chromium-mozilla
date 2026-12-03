@@ -35,11 +35,17 @@ yourself.
 
 The Download Manager keeps its records in the extension's own database on this device: file names, addresses (with
 sign-in tokens and signatures removed once a download ends), sizes, dates, site names, categories, queues, saved Site
-Grabber projects and download counts by day (90 days). It never stores file contents, cookies or passwords. Files are
+Grabber projects and download counts by day (90 days); if you set a download quota, also the number of bytes
+downloaded per minute (one day). It never stores file contents, cookies or passwords. Files are
 saved by your browser or, if you install it, by the Marquis Download Engine on this computer. Its permissions are
 asked for only when you use it: "downloads" (manage downloads), "downloads.open" (open a finished file from the
 Download Manager) and "nativeMessaging" (talk to the engine on this computer). Pages are read for links, files or
 media only when you ask (right-click, Site Grabber, Media), and private-window downloads are never captured.
+A site or proxy password, or a request header, you type for the engine (Basic or Digest sign-in, proxy sign-in) is handed to the engine and
+kept only in its memory: neither the extension nor the engine writes it to disk, history or logs. The engine's own list
+of downloads keeps addresses with secrets removed once a download ends. The optional virus scan uses Microsoft
+Defender on this computer, and the optional FFmpeg is a program you install yourself; Marquis runs it only to join a
+video and its audio, on this computer.
 
 ## 3. Third-Party Couriers
 
@@ -61,8 +67,10 @@ These services are contacted only when you use the tool named:
   yours; like any download, the site sees your IP address. Built-in lists are never downloaded.
 - **Download Manager**: only the sites whose files you download, crawl (Site Grabber) or scan for media are
   contacted, by your browser or by the engine on this computer. Before a download starts, Marquis may ask that site
-  for the file's size and type once. The Site Grabber and these checks send no cookies and follow robots.txt when
-  crawling; like any download, the site sees your IP address.
+  for the file's size and type once, read the last part of a ZIP file to list its contents (when you ask), or read a
+  stream's playlist to show its qualities (when you ask). The Site Grabber (including an offline copy and a run you
+  scheduled) and these checks send no cookies and follow robots.txt when crawling; like any download, the site sees
+  your IP address. A proxy you set for the engine sees the engine's downloads.
 
 Tools that read a web page (SEO, QA, highlighter) do that work inside your browser.
 After uninstalling, the browser opens a short feedback page.

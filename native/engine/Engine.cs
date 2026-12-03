@@ -46,6 +46,20 @@ public sealed class Job
     public readonly object Lock = new();
     public CancellationTokenSource? Cts;
     public string StopReason = ""; // "pause" | "cancel" | "remove" while stopping
+    public string HeldBy = "";     // "quota": paused by the engine until the quota window allows
+    public long LimitBps;          // this download's own speed limit (0 = none)
+    public string Group = "";      // queue id, for queue speed limits
+    public int Retries;
+    public List<string> Errors = [];
+    public string Server = "", Notes = "", ScanResult = "";
+    public string Kind = "file", Container = "";                       // "list": media segment lists (HLS, DASH)
+    public List<List<string>> Tracks = [];
+    public List<int> TrackDone = [];
+    public List<long> TrackBytes = [];
+    public int ItemsDone, ItemsTotal;
+    public System.Net.NetworkCredential? Credential;                 // memory only: never written or sent back
+    public Dictionary<string, string>? Headers;                      // extra request headers, memory only, for the first address's site
+    public HttpClient? Client;                                       // own connections while it has a credential or headers
 
     public JsonObject ToJson(bool forState = false)
     {
@@ -59,11 +73,18 @@ public sealed class Job
             ["splits"] = Splits, ["restarts"] = Restarts, ["sha256"] = Sha256Actual, ["sha256Expected"] = Sha256Expected,
             ["error"] = ErrorCode == "" ? null : new JsonObject { ["code"] = ErrorCode, ["message"] = ErrorMessage },
             ["createdAt"] = CreatedAt, ["completedAt"] = CompletedAt == 0 ? null : CompletedAt, ["segments"] = segs,
+            ["held"] = HeldBy, ["limitKBps"] = LimitBps / 1024, ["group"] = Group, ["retries"] = Retries, ["server"] = Server, ["notes"] = Notes,
+            ["scan"] = ScanResult, ["kind"] = Kind, ["itemsDone"] = ItemsDone, ["itemsTotal"] = ItemsTotal, ["maxConnections"] = MaxConnections,
+            ["validators"] = new JsonObject { ["etag"] = Etag != "", ["lastModified"] = LastModified != "" },
         };
+        lock (Lock) o["errors"] = new JsonArray(Errors.Select(x => (JsonNode)x).ToArray());
         if (forState)
         {
             o["partPath"] = PartPath; o["referrer"] = Referrer; o["userAgent"] = UserAgent; o["conflict"] = Conflict; o["etag"] = Etag;
-            o["lastModified"] = LastModified; o["named"] = Named; o["maxConnections"] = MaxConnections;
+            o["lastModified"] = LastModified; o["named"] = Named; o["container"] = Container;
+            o["tracks"] = new JsonArray(Tracks.Select(t => (JsonNode)new JsonArray(t.Select(u => (JsonNode)u).ToArray())).ToArray());
+            o["trackDone"] = new JsonArray(TrackDone.Select(x => (JsonNode)x).ToArray());
+            o["trackBytes"] = new JsonArray(TrackBytes.Select(x => (JsonNode)x).ToArray());
         }
         return o;
     }
@@ -84,6 +105,12 @@ public sealed class Job
         if (o["error"] is JsonObject e) { j.ErrorCode = e["code"]?.GetValue<string>() ?? ""; j.ErrorMessage = e["message"]?.GetValue<string>() ?? ""; }
         if (o["segments"] is JsonArray segs)
             foreach (var s in segs.OfType<JsonArray>()) j.Segments.Add(new Seg { Start = s[0]!.GetValue<long>(), End = s[1]!.GetValue<long>(), Pos = s[2]!.GetValue<long>() });
+        (j.HeldBy, j.LimitBps, j.Group, j.Retries, j.Server, j.Notes, j.ScanResult) = (S("held"), (L("limitKBps") ?? 0) * 1024, S("group"), (int)(L("retries") ?? 0), S("server"), S("notes"), S("scan"));
+        (j.Kind, j.Container, j.ItemsDone, j.ItemsTotal) = (S("kind") is "list" ? "list" : "file", S("container"), (int)(L("itemsDone") ?? 0), (int)(L("itemsTotal") ?? 0));
+        if (o["errors"] is JsonArray errs) j.Errors = [.. errs.Select(x => x?.GetValue<string>() ?? "").Where(x => x != "").TakeLast(8)];
+        if (o["tracks"] is JsonArray tracks) j.Tracks = [.. tracks.OfType<JsonArray>().Select(t => t.Select(u => u?.GetValue<string>() ?? "").ToList())];
+        if (o["trackDone"] is JsonArray td) j.TrackDone = [.. td.Select(x => x?.GetValue<int>() ?? 0)];
+        if (o["trackBytes"] is JsonArray tb) j.TrackBytes = [.. tb.Select(x => x?.GetValue<long>() ?? 0)];
         return j;
     }
 }
@@ -113,9 +140,9 @@ public sealed class RateLimiter
     }
 }
 
-public sealed class Engine
+public sealed partial class Engine
 {
-    public const string Version = "1.0.0";
+    public const string Version = "1.1.0";
     public readonly string StateFile;
     string root = "";
     // The download folder comes from the install (config.json); the daemon re-reads it, so a new install applies at once.
@@ -125,7 +152,7 @@ public sealed class Engine
     public event Action<Job>? Changed;
     readonly Dictionary<string, Job> jobs = [];
     readonly object gate = new();
-    readonly HttpClient http;
+    volatile HttpClient http;
     readonly Dictionary<string, SemaphoreSlim> perHost = [];
     volatile bool dirty;
 
@@ -133,12 +160,7 @@ public sealed class Engine
     {
         Root = root;
         StateFile = stateFile;
-        http = new HttpClient(new SocketsHttpHandler
-        {
-            UseCookies = false, AllowAutoRedirect = true, MaxAutomaticRedirections = 10, ConnectTimeout = TimeSpan.FromSeconds(15),
-            PooledConnectionIdleTimeout = TimeSpan.FromSeconds(60), MaxConnectionsPerServer = 32, AutomaticDecompression = DecompressionMethods.None,
-            Credentials = null, PreAuthenticate = false,
-        }) { Timeout = Timeout.InfiniteTimeSpan };
+        http = BuildClient();
         Load();
     }
 
@@ -176,6 +198,24 @@ public sealed class Engine
         j.Named = j.FileName.Length > 0;
         if (!j.Named) j.FileName = Paths.NameFromUrl(u);
         j.Status = j.StartAt != null ? "scheduled" : "queued";
+        j.LimitBps = o["limitKBps"] is JsonValue lim && lim.TryGetValue<long>(out var kb) ? Math.Clamp(kb, 0, 10L << 20) * 1024 : 0;
+        j.Group = Str(o, "group") is { Length: > 0 and < 100 } grp ? grp : "";
+        // Media segment lists (HLS/DASH, built by the extension from an unencrypted manifest): each URL is checked like the main one.
+        if (o["tracks"] is JsonArray tracks)
+        {
+            j.Tracks = [.. tracks.OfType<JsonArray>().Take(2).Select(t => t.Select(x => x?.GetValue<string>() ?? "").ToList())];
+            if (j.Tracks.Count == 0 || j.Tracks.Any(t => t.Count is 0 or > 50000) || j.Tracks.SelectMany(t => t).Any(x => !Uri.TryCreate(Item(x).Url, UriKind.Absolute, out var tu) || tu.Scheme is not ("http" or "https") || tu.UserInfo != "" || x.Length > 8192))
+                throw new EngineException("BAD_REQUEST", "The media segment list is empty or has an address that cannot be used");
+            j.Kind = "list";
+            j.Resumable = true; // whole items are written in order; a resume continues after the last complete one
+            j.Container = Str(o, "container") is "ts" or "mp4" or "m4a" or "webm" ? Str(o, "container") : "mp4";
+        }
+        // Site sign-in for this download only (Basic or Digest, answered when the server asks). Kept in memory, never saved.
+        if (o["auth"] is JsonObject auth && Str(auth, "user") is { Length: > 0 and < 256 } user)
+        {
+            j.Credential = new System.Net.NetworkCredential(user, Str(auth, "password"));
+        }
+        if (o["headers"] is JsonObject headers && headers.Count > 0) j.Headers = CheckHeaders(headers);
         lock (gate)
         {
             if (jobs.TryGetValue(j.Id, out var old) && old.Status is "active" or "queued" or "scheduled") throw new EngineException("EXISTS", "This download is already in the engine");
@@ -189,8 +229,10 @@ public sealed class Engine
     {
         lock (j.Lock)
         {
+            var held = j.HeldBy != "";
+            j.HeldBy = ""; // the user's pause wins over a quota's: it does not continue by itself
             if (j.Status == "active") { j.StopReason = "pause"; j.Cts?.Cancel(); return; }
-            if (j.Status is not ("queued" or "scheduled")) return;
+            if (j.Status is not ("queued" or "scheduled") && !(held && j.Status == "paused")) return;
             j.Status = "paused";
         }
         Touch(j);
@@ -198,7 +240,7 @@ public sealed class Engine
     public void Resume(Job j)
     {
         if (j.Status is not ("paused" or "failed" or "canceled")) return;
-        j.ErrorCode = j.ErrorMessage = "";
+        j.ErrorCode = j.ErrorMessage = j.HeldBy = "";
         j.Status = j.StartAt > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() ? "scheduled" : "queued";
         Touch(j);
     }
@@ -211,12 +253,15 @@ public sealed class Engine
         Discard(j);
         if (remove) { lock (gate) jobs.Remove(j.Id); dirty = true; return; }
         if (j.Status != "completed") j.Status = "canceled";
+        Paths.Forget(j);
         Touch(j);
     }
     void Discard(Job j)
     {
         if (j.Status != "completed" && j.PartPath != "") try { File.Delete(j.PartPath); } catch { /* already gone */ }
-        lock (j.Lock) j.Segments.Clear();
+        if (j.Status != "completed" && j.Kind == "list" && j.Path != "")
+            for (var i = 0; i < Math.Max(j.TrackDone.Count, 2); i++) try { File.Delete($"{j.Path}.{j.Id[^Math.Min(8, j.Id.Length)..]}.t{i}.mqpart"); } catch { /* not there */ }
+        lock (j.Lock) { j.Segments.Clear(); j.TrackDone.Clear(); j.TrackBytes.Clear(); j.ItemsDone = 0; }
         j.Received = 0;
     }
     // Shows a finished file in Explorer with the file selected. Never opens or runs it.
@@ -241,7 +286,7 @@ public sealed class Engine
                 var active = jobs.Values.Count(j => j.Status == "active");
                 foreach (var j in jobs.Values.Where(j => j.Status == "queued").OrderBy(j => j.CreatedAt))
                 {
-                    if (active >= MaxActive) break;
+                    if (active >= MaxActive || QuotaHit != "") break; // nothing new starts while a quota is used up
                     j.Status = "active"; active++; start.Add(j);
                 }
             }
@@ -253,6 +298,7 @@ public sealed class Engine
                 j.WindowAt = t;
                 Changed?.Invoke(j);
             }
+            CheckQuotas();
             if (dirty && lastSave.ElapsedMilliseconds > 2000) { Save(); lastSave.Restart(); }
             await Task.Delay(500, stop).ContinueWith(_ => { });
         }
@@ -269,14 +315,14 @@ public sealed class Engine
         {
             for (var attempt = 0; ; attempt++)
             {
-                try { await DownloadOnce(j, j.Cts.Token); break; }
+                try { if (j.Kind == "list") await DownloadList(j, j.Cts.Token); else await DownloadOnce(j, j.Cts.Token); break; }
                 catch (SourceChangedException) when (attempt < 2) { j.Restarts++; Discard(j); j.Resumable = false; j.Size = null; }
             }
         }
         catch (OperationCanceledException) when (j.Cts.IsCancellationRequested)
         {
             if (j.StopReason == "pause") j.Status = "paused";
-            else { Discard(j); j.Status = "canceled"; if (j.StopReason == "remove") lock (gate) jobs.Remove(j.Id); }
+            else { Discard(j); j.Status = "canceled"; Paths.Forget(j); if (j.StopReason == "remove") lock (gate) jobs.Remove(j.Id); }
         }
         catch (SourceChangedException e) { Fail(j, "CHANGED", e.Message); }
         catch (EngineException e) { Fail(j, e.Code, e.Message); }
@@ -309,11 +355,12 @@ public sealed class Engine
     async Task<HttpResponseMessage> Send(Job j, HttpRequestMessage req, CancellationToken ct)
     {
         Interlocked.Increment(ref j.Requests);
-        var res = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+        var res = await Exchange(j, req, ct);
         var code = (int)res.StatusCode;
         if (res.IsSuccessStatusCode) return res;
+        var retryAfter = res.Headers.RetryAfter?.Delta ?? (res.Headers.RetryAfter?.Date is { } d ? d - DateTimeOffset.UtcNow : null);
         res.Dispose();
-        throw code switch
+        Exception ex = code switch
         {
             401 or 403 or 407 => new EngineException("AUTH", $"The server refused the engine ({code}): the file may need the browser's sign-in, or the link expired"),
             404 or 410 => new EngineException("NOT_FOUND", $"The file is not on the server any more ({code})"),
@@ -321,6 +368,28 @@ public sealed class Engine
             429 or 503 => new HttpRequestException($"The server asked to slow down ({code})", null, res.StatusCode),
             _ => new HttpRequestException($"The server answered {code}", null, res.StatusCode),
         };
+        if (retryAfter is { } ra && ra > TimeSpan.Zero) ex.Data["retryAfter"] = ra;
+        throw ex;
+    }
+
+    // The first request of a download, retried like any other (busy servers, dropped connections), honouring Retry-After.
+    async Task<HttpResponseMessage> SendRetry(Job j, Func<HttpRequestMessage> make, CancellationToken ct)
+    {
+        for (var tries = 0; ; tries++)
+        {
+            try { return await Send(j, make(), ct); }
+            catch (Exception e) when ((e is HttpRequestException or IOException or TimeoutException || e is TaskCanceledException && !ct.IsCancellationRequested) && tries < Retries)
+            {
+                Note(j, e.Message);
+                await Task.Delay(Backoff(tries, e), ct);
+            }
+        }
+    }
+    TimeSpan Backoff(int tries, Exception e)
+    {
+        var ms = Math.Min(30000, RetryDelayMs * Math.Pow(2, tries)) * (0.75 + Random.Shared.NextDouble() / 2);
+        if (e.Data["retryAfter"] is TimeSpan ra && ra.TotalMilliseconds > ms) ms = Math.Min(ra.TotalMilliseconds, 120000);
+        return TimeSpan.FromMilliseconds(ms);
     }
 
     sealed class Run(Job job, Microsoft.Win32.SafeHandles.SafeFileHandle file, CancellationToken ct)
@@ -344,14 +413,14 @@ public sealed class Engine
             Seg? next;
             lock (j.Lock) next = j.Segments.Where(s => s.Left > 0).OrderBy(s => s.Pos).FirstOrDefault();
             if (next == null) { await Finish(j, ct); return; }
-            first = await Send(j, Request(j, next.Pos, next.End, true), ct);
+            first = await SendRetry(j, () => Request(j, next.Pos, next.End, true), ct);
             if (first.StatusCode != HttpStatusCode.PartialContent || !RangeMatches(first, next.Pos, j.Size)) { first.Dispose(); throw new SourceChangedException(); }
             firstSeg = next;
         }
         else
         {
             Discard(j);
-            first = await Send(j, Request(j, 0, null, false), ct);
+            first = await SendRetry(j, () => Request(j, 0, null, false), ct);
             j.FinalUrl = first.RequestMessage?.RequestUri?.AbsoluteUri ?? j.Url;
             if (!Uri.TryCreate(j.FinalUrl, UriKind.Absolute, out var fu) || (fu.Scheme != "http" && fu.Scheme != "https")) { first.Dispose(); throw new EngineException("BAD_URL", "Redirected to an unsupported address"); }
             var cr = first.Content.Headers.ContentRange;
@@ -362,6 +431,9 @@ public sealed class Engine
             j.LastModified = first.Content.Headers.LastModified?.ToString("R") ?? "";
             j.Resumable = j.Ranges && (j.Etag != "" || j.LastModified != "");
             j.Mime = first.Content.Headers.ContentType?.MediaType ?? "";
+            // What the server said, for the progress view: status, range support, validators, server software.
+            j.Server = string.Join(" · ", new[] { $"HTTP {(int)first.StatusCode}", j.Ranges ? "ranges" : "no ranges", j.Etag != "" ? "strong ETag" : etag != null ? "weak ETag (not used)" : "no ETag",
+                j.LastModified != "" ? "Last-Modified" : "", first.Headers.Server.ToString() }.Where(x => x != ""));
             if (!j.Named)
             {
                 var cd = first.Content.Headers.ContentDisposition;
@@ -404,12 +476,12 @@ public sealed class Engine
     }
 
     static bool RangeMatches(HttpResponseMessage r, long from, long? size) => r.Content.Headers.ContentRange is { } cr && cr.From == from && (size == null || cr.Length == size);
-    static long MinSplit(Job j) => j.Profile == "max" ? 512 * 1024 : 1024 * 1024;
+    long MinSplit(Job j) => (j.Profile == "max" ? SegmentKB / 2 : SegmentKB) * 1024L;
     int Cap(Job j)
     {
         var cap = j.Profile switch { "max" => 16, "low" => 1, _ => 4 };
         if (j.MaxConnections > 0) cap = Math.Min(cap, j.MaxConnections);
-        return Math.Max(1, Math.Min(cap, MaxPerServer));
+        return Math.Max(1, Math.Min(cap, ServerCap(new Uri(j.FinalUrl != "" ? j.FinalUrl : j.Url).Host)));
     }
 
     // Adds a connection while the last one paid off (>= 10 % more throughput), never past the cap.
@@ -438,7 +510,7 @@ public sealed class Engine
 
     // An unread part (left by a connection that stopped, or saved for a resume) is taken whole; otherwise the largest
     // part still being read is halved and the new half starts where the old one will now end.
-    static Seg? Split(Job j)
+    Seg? Split(Job j)
     {
         lock (j.Lock)
         {
@@ -459,14 +531,14 @@ public sealed class Engine
     SemaphoreSlim HostGate(Job j)
     {
         var host = new Uri(j.FinalUrl != "" ? j.FinalUrl : j.Url).Host;
-        lock (perHost) return perHost.TryGetValue(host, out var s) ? s : perHost[host] = new SemaphoreSlim(MaxPerServer, MaxPerServer);
+        lock (perHost) return perHost.TryGetValue(host, out var s) ? s : perHost[host] = new SemaphoreSlim(ServerCap(host), ServerCap(host)); // shortcut: a changed per-server cap applies to hosts not yet contacted
     }
 
     async Task Worker(Run run, Seg seg, HttpResponseMessage? res)
     {
         var j = run.Job;
         var hostGate = HostGate(j);
-        try { await hostGate.WaitAsync(run.Ct); }
+        try { await hostGate.WaitAsync(run.Ct); await EnterConnection(run.Ct); }
         catch { res?.Dispose(); lock (j.Lock) seg.Owned = false; throw; }
         Interlocked.Increment(ref run.Workers);
         j.Connections = run.Workers;
@@ -496,13 +568,14 @@ public sealed class Engine
                     {
                         res?.Dispose(); res = null;
                         if (!j.Ranges && seg.Pos > 0) lock (j.Lock) { j.Received -= seg.Pos; seg.Pos = 0; } // no ranges: only a restart from 0 is correct
-                        if (++tries > 5) throw new EngineException("NETWORK", e.Message);
+                        Note(j, e.Message);
+                        if (++tries > Retries) throw new EngineException("NETWORK", e.Message);
                         if (e is HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable })
                         {
                             run.Cap = Math.Max(1, Math.Min(run.Cap, run.Workers - 1)); run.Frozen = true;
                             if (run.Workers > 1) return; // this connection goes away; its unread part is taken by another (Split)
                         }
-                        await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(16000, 500 * Math.Pow(2, tries - 1)) * (0.75 + Random.Shared.NextDouble() / 2)), run.Ct);
+                        await Task.Delay(Backoff(tries - 1, e), run.Ct);
                     }
                 }
                 lock (j.Lock) seg.Owned = false;
@@ -519,6 +592,7 @@ public sealed class Engine
             Interlocked.Decrement(ref run.Workers);
             j.Connections = run.Workers;
             hostGate.Release();
+            LeaveConnection();
         }
     }
 
@@ -536,16 +610,16 @@ public sealed class Engine
                 int n;
                 using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(run.Ct))
                 {
-                    timeout.CancelAfter(TimeSpan.FromSeconds(30));
+                    timeout.CancelAfter(TimeSpan.FromSeconds(ReadTimeoutS));
                     try { n = await stream.ReadAsync(buf.AsMemory(0, want), timeout.Token); }
-                    catch (OperationCanceledException) when (!run.Ct.IsCancellationRequested) { throw new TimeoutException("No data for 30 seconds"); }
+                    catch (OperationCanceledException) when (!run.Ct.IsCancellationRequested) { throw new TimeoutException($"No data for {ReadTimeoutS} seconds"); }
                 }
                 if (n == 0)
                 {
                     lock (j.Lock) if (seg.End == long.MaxValue) { seg.End = seg.Pos - 1; j.Size = j.Received; return; } // unknown size: the end of the stream is the end
                     throw new IOException("The connection closed before the end of its part");
                 }
-                await Limiter.WaitAsync(n, run.Ct);
+                await Throttle(j, new Uri(j.FinalUrl != "" ? j.FinalUrl : j.Url).Host, n, run.Ct);
                 long at;
                 lock (j.Lock) { if (seg.Left <= 0) return; n = (int)Math.Min(n, seg.Left); at = seg.Pos; } // the part may have been split meanwhile
                 await RandomAccess.WriteAsync(run.File, buf.AsMemory(0, n), at, run.Ct);
@@ -571,8 +645,11 @@ public sealed class Engine
         }
         var target = j.Conflict == "overwrite" ? j.Path : Paths.Unique(j.Path);
         File.Move(j.PartPath, target, j.Conflict == "overwrite");
+        j.Path = target;
+        await ScanFile(j);
         j.Path = target; j.FileName = System.IO.Path.GetFileName(target);
         j.Status = "completed"; j.CompletedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        Paths.Forget(j);
         lock (j.Lock) j.Segments.Clear();
     }
 
@@ -589,14 +666,17 @@ public sealed class Engine
                 var j = Job.FromState(o);
                 if (j.Id == "") continue;
                 if (j.Status == "active") { j.Status = "queued"; if (!j.Resumable) Discard(j); } // interrupted: continue only what can be verified
+                if (j.Status is "completed" or "canceled") Paths.Forget(j); // state written by older versions kept signed addresses
                 jobs[j.Id] = j;
             }
         }
         catch (Exception e) { Console.Error.WriteLine($"State file unreadable, starting empty: {e.Message}"); }
     }
     readonly object saveLock = new();
+    public Func<bool>? Installed; // the daemon stops writing its list once it was uninstalled
     public void Save()
     {
+        if (Installed?.Invoke() == false) return;
         lock (saveLock)
         {
             dirty = false;
@@ -607,12 +687,18 @@ public sealed class Engine
             File.Move(tmp, StateFile, true);
         }
     }
-    public JsonObject Settings() => new() { ["maxActive"] = MaxActive, ["maxPerServer"] = MaxPerServer, ["limitKBps"] = Limiter.Rate / 1024 };
+    public JsonObject Settings()
+    {
+        var o = MoreSettings();
+        o["maxActive"] = MaxActive; o["maxPerServer"] = MaxPerServer; o["limitKBps"] = Limiter.Rate / 1024;
+        return o;
+    }
     public void ApplySettings(JsonObject s)
     {
         if (s["maxActive"] is JsonValue a && a.TryGetValue<int>(out var ma)) MaxActive = Math.Clamp(ma, 1, 10);
         if (s["maxPerServer"] is JsonValue p && p.TryGetValue<int>(out var mp)) MaxPerServer = Math.Clamp(mp, 1, 16);
         if (s["limitKBps"] is JsonValue l && l.TryGetValue<long>(out var kb)) Limiter.Rate = Math.Clamp(kb, 0, 10L * 1024 * 1024) * 1024;
+        ApplyMoreSettings(s);
         dirty = true;
     }
 }
@@ -653,6 +739,21 @@ public static class Paths
             throw new EngineException("BAD_PATH", "The folder is outside the engine's download folder");
         return dir;
     }
+    // Privacy: a finished or cancelled job keeps no credentials, tokens or signatures in its addresses (the same
+    // parameter list as DownloadCore.redactUrl in the extension). Running, paused and failed jobs keep the transfer
+    // address until they end, because resuming or retrying needs it.
+    static readonly System.Text.RegularExpressions.Regex Secret = new("^(token|access_token|id_token|refresh_token|auth|authorization|key|apikey|api_key|sig|signature|password|pass|secret|session|sessionid|sid|policy|key-pair-id|hmac|x-amz-[a-z-]+|x-goog-[a-z-]+|se|sp|sv|sr|st|skoid|sktid|hdnea|hdnts|hdntl|jwt|ticket|wmsauthsign|auth_key|auth_token|x-oss-[a-z-]+|x-cos-[a-z-]+|code)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    public static string Redact(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u)) return "";
+        var keep = u.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
+            .Where(p => !Secret.IsMatch(Uri.UnescapeDataString(p.Split('=')[0])));
+        var b = new UriBuilder(u) { UserName = "", Password = "", Query = string.Join('&', keep) };
+        return b.Uri.AbsoluteUri;
+    }
+    // A download that ended keeps no signed addresses (its own, its stream's parts) and no sign-in.
+    public static void Forget(Job j) { j.Tracks = []; j.Credential = null; j.Headers = null; j.Client = null; j.Url = Redact(j.Url); j.FinalUrl = j.FinalUrl == "" ? "" : Redact(j.FinalUrl); j.Referrer = j.Referrer == "" ? "" : Redact(j.Referrer); }
+
     public static string Unique(string path)
     {
         if (!File.Exists(path)) return path;

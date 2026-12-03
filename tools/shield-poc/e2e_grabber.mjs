@@ -31,6 +31,10 @@ const SITE = {
 };
 const t = await start(which, (u, req, res) => {
     if (req.headers.cookie) cookies.push(u.pathname);
+    // robots.txt answer classes (RFC 9309) on their own hosts: 404 = no rules, 500 / dropped = unreachable
+    if (u.pathname === '/robots.txt' && u.hostname === 'r404.test') { res.statusCode = 404; res.end('none'); return; }
+    if (u.pathname === '/robots.txt' && u.hostname === 'r500.test') { res.statusCode = 503; res.end('busy'); return; }
+    if (u.pathname === '/robots.txt' && u.hostname === 'rdown.test') { req.socket.destroy(); return; }
     if (u.pathname === '/set-cookie') { res.setHeader('set-cookie', 'sid=secret; Path=/; SameSite=None; Secure'); res.end(page('cookie set')); return; }
     if (u.pathname === '/private.html') { res.statusCode = 403; res.end('no'); return; }
     if (u.pathname === '/account') { res.statusCode = 302; res.setHeader('location', '/login'); res.end(); return; }
@@ -146,6 +150,18 @@ try {
     await g.evaluate(() => { location.hash = 'files'; }); await sleep(1000);
     const many = await g.evaluate(() => ({ rows: document.querySelectorAll('.mdl-table tbody tr').length, text: document.getElementById('sgMain').innerText.match(/(\d[\d,]*) shown of (\d[\d,]*)/)?.[0] }));
     check('Large result set: 3000 files found, 300 rows drawn at a time', many.rows === 300 && /3,?000 shown of 3,?000/.test(many.text || ''), { ...many, ms: Date.now() - t0 });
+    // robots.txt classes: 4xx allows crawling, 5xx and network failure allow nothing.
+    for (const [host, allowed] of [['r404.test', true], ['r500.test', false], ['rdown.test', false]]) {
+        await g.evaluate(() => { location.hash = 'crawl'; }); await sleep(500);
+        await click(g, 'New crawl'); await sleep(400);
+        await setField(g, 'Start address', `https://${host}:8766/`); await setField(g, 'Depth', '1');
+        await click(g, 'Start crawling');
+        await until(async () => /Finished|Page limit/.test(await state(g)), 30000);
+        const pages = t.hits.filter(h => h.startsWith(host) && h !== `${host}/robots.txt`).length;
+        const note = await g.evaluate(() => document.getElementById('sgMain').innerText);
+        check(`robots.txt ${host.slice(1, 4) === '404' ? '404' : host === 'r500.test' ? '503' : 'network failure'}: ${allowed ? 'crawl allowed' : 'nothing crawled'}`,
+            allowed ? pages >= 3 : pages === 0 && /could not be read/.test(note), { pages, state: await state(g) });
+    }
     check('No script errors', errors.length === 0, errors);
 } catch (e) {
     check('harness', false, String(e && e.stack || e));

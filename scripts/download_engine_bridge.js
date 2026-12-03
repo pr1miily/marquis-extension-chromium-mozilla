@@ -94,8 +94,17 @@ const NativeBridge = (() => {
         const S = svc().state();
         const job = S.jobs.get(ej.id);
         if (!job || job.backend !== 'native') return;
+        if (job.handover != null) { // a captured download: is the engine getting the same file the browser was?
+            const html = /html/i.test(ej.mime || '') && !/html/i.test(job.mime || ''), same = !html && (!job.size || !ej.size || ej.size === job.size);
+            if (ej.status === 'failed' || (ej.received > 0 && !same)) return svc().handover(job, false);
+            if (ej.received > 0 || ej.status === 'canceled') await svc().handover(job, true);
+        }
         Object.assign(job, { received: ej.received || 0, speed: ej.speed || 0, connections: ej.connections || 0, finalUrl: ej.finalUrl || job.finalUrl,
-            path: ej.path || job.path, mime: ej.mime || job.mime });
+            path: ej.path || job.path, mime: ej.mime || job.mime, segments: (ej.segments || []).slice(0, 64), server: ej.server || job.server || '',
+            retries: ej.retries || 0, errors: (ej.errors || []).slice(-8), notes: ej.notes || '', scan: ej.scan || '', maxConnections: ej.maxConnections || 0,
+            items: ej.kind === 'list' ? { done: ej.itemsDone || 0, total: ej.itemsTotal || 0 } : null,
+            pausedBy: ej.held === 'quota' ? 'quota' : job.pausedBy === 'quota' ? '' : job.pausedBy });
+        if (ej.validators) job.resume = { ...job.resume, etag: ej.validators.etag ? 'strong' : '', lastModified: ej.validators.lastModified ? 'yes' : '' };
         if (ej.size) job.size = ej.size;
         if (ej.fileName) { job.filename = ej.fileName; job.ext = DownloadCore.extOf(ej.fileName); }
         job.eta = job.speed > 0 && job.size ? (job.size - job.received) / job.speed : null;
@@ -135,9 +144,12 @@ const NativeBridge = (() => {
         const cat = S.categories.find(c => c.id === job.category);
         const subdir = [S.settings.categoryFolders && cat ? DownloadCore.safeSubdir(cat.folder || cat.name) : '', job.subdir].filter(Boolean).join('/');
         try {
-            await request({ cmd: 'add', job: { id: job.id, url: job.url, fileName: job.target ? job.filename : '', subdir, profile: S.settings.native.profile,
+            const tracks = job.stream ? await svc().streamTracks(job.stream) : undefined; // rebuilt now: segment addresses may be signed or expire
+            const { auth, headers } = svc().takeSecret(job.id) || {};
+            await request({ cmd: 'add', job: { id: job.id, url: job.url, fileName: job.target || job.stream ? job.filename : '', subdir, profile: job.profile || S.settings.native.profile,
                 startAt: job.scheduledAt || undefined, sha256: job.checksum?.expected || undefined, referrer: job.referrer || undefined, conflict: job.conflict,
-                userAgent: navigator.userAgent } });
+                userAgent: job.userAgent || navigator.userAgent, limitKBps: job.limitKBps || 0, group: job.queueId, maxConnections: job.maxConnections || undefined,
+                tracks, container: job.stream ? job.stream.container : undefined, auth, headers } }, 30000);
         } catch (e) {
             await svc().fail(job, e.code || 'ENGINE', e.message);
             return false;
@@ -151,14 +163,27 @@ const NativeBridge = (() => {
     async function control(job, cmd) {
         if (!ready()) await connect();
         if (!ready()) return { ok: false, error: 'The native engine is not connected' };
-        const map = { pause: 'pause', resume: 'resume', retry: 'resume', cancel: 'cancel', show: 'reveal' };
+        const map = { pause: 'pause', resume: 'resume', retry: 'resume', cancel: 'cancel', show: 'reveal', remove: 'remove' };
         try { await request({ cmd: map[cmd], jobId: job.id }); scheduleIdle(); return { ok: true }; }
-        catch (e) { return { ok: false, error: e.message }; }
+        catch (e) { return { ok: false, error: e.message, code: e.code }; }
     }
 
-    function pushSettings(s) {
+    // Every engine option from Settings, plus queue speed limits ("groups") and quotas. A proxy password is passed only
+    // when the user types it (secret); it lives in the engine's memory and is never stored by the extension.
+    function pushSettings(s, secret = {}) {
         if (!port) return Promise.resolve();
-        return request({ cmd: 'settings', settings: { limitKBps: s.native.limitKBps, maxPerServer: s.native.maxPerServer, maxActive: s.maxActive } });
+        const n = s.native, groups = {};
+        svc().state().queues.forEach(q => { if (q.limitKBps > 0) groups[q.id] = q.limitKBps; });
+        const settings = { limitKBps: n.limitKBps, maxPerServer: n.maxPerServer, maxActive: s.maxActive, maxConnections: n.maxConnections, retries: n.retries,
+            retryDelayMs: n.retryDelayMs, connectTimeoutS: n.connectTimeoutS, readTimeoutS: n.readTimeoutS, segmentKB: n.segmentKB, servers: n.servers || {},
+            proxyMode: n.proxyMode, proxyHost: n.proxyHost, proxyPort: n.proxyPort, scan: n.scan, ffmpegPath: n.ffmpegPath, groups, quotas: s.quotas || [] };
+        if (secret.proxyPassword !== undefined) Object.assign(settings, { proxyUser: n.proxyUser || '', proxyPassword: String(secret.proxyPassword) });
+        return request({ cmd: 'settings', settings }).then((r) => {
+            // The engine keeps an FFmpeg path only if the file exists: report what it accepted.
+            const ffmpeg = !!(r && r.settings && r.settings.ffmpegPath);
+            if (r && r.settings) { const changed = ffmpeg !== !!(st.capabilities && st.capabilities.ffmpeg); st = { ...st, settings: r.settings, capabilities: { ...st.capabilities, ffmpeg } }; if (changed) publish(); }
+            return r;
+        });
     }
 
     async function command(req) {

@@ -7,15 +7,53 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import net from 'node:net';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { fileRoute, expected, stats, overrides } from '../../tools/shield-poc/dl_fixtures.mjs';
+import { fileRoute, expected, stats, overrides, bytes } from '../../tools/shield-poc/dl_fixtures.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DLL = path.resolve(HERE, '../../dist/native/engine/MarquisDownloadEngine.dll');
 const WORK = fs.mkdtempSync(path.join(os.tmpdir(), 'marquis-engine-test-'));
 const PORT = 8790, B = `http://127.0.0.1:${PORT}/files`;
-const server = http.createServer((req, res) => { const u = new URL(req.url, `http://${req.headers.host}`); if (fileRoute(u, req, res) === false) { res.statusCode = 404; res.end(); } }).listen(PORT);
+// Site sign-in fixtures: /auth/basic/* and /auth/digest/* need user "ann", password "s3cret".
+const md5 = (s) => crypto.createHash('md5').update(s).digest('hex');
+function authRoute(u, req, res) {
+    const a = req.headers.authorization || '';
+    if (u.pathname.startsWith('/auth/basic/')) {
+        if (a !== 'Basic ' + Buffer.from('ann:s3cret').toString('base64')) { res.writeHead(401, { 'www-authenticate': 'Basic realm="files"' }); res.end(); return true; }
+    } else if (u.pathname.startsWith('/auth/digest/')) {
+        const p = Object.fromEntries([...a.matchAll(/(\w+)=(?:"([^"]*)"|([^,\s]*))/g)].map(m => [m[1], m[2] ?? m[3]]));
+        const ok = a.startsWith('Digest ') && p.username === 'ann' && p.nonce === 'n0nce' &&
+            p.response === md5(`${md5('ann:files:s3cret')}:${p.nonce}:${p.nc}:${p.cnonce}:${p.qop}:${md5(`${req.method}:${p.uri}`)}`);
+        if (!ok) { res.writeHead(401, { 'www-authenticate': 'Digest realm="files", qop="auth", nonce="n0nce", algorithm=MD5' }); res.end(); return true; }
+    } else return false;
+    u.pathname = '/files/' + u.pathname.split('/').pop();
+    return fileRoute(u, req, res) !== false;
+}
+const keys = []; // [host, path, X-Api-Key] of requests that carry the test header
+const server = http.createServer((req, res) => { if (req.headers['x-api-key']) keys.push([req.headers.host, req.url.split('?')[0], req.headers['x-api-key']]); const u = new URL(req.url, `http://${req.headers.host}`); if (!authRoute(u, req, res) && fileRoute(u, req, res) === false) { res.statusCode = 404; res.end(); } }).listen(PORT);
+// HTTP forward proxy (optional Basic proxy sign-in) and a minimal SOCKS5 proxy, both counting what goes through them.
+const via = { http: 0, socks: 0 };
+let proxyAuth = '';
+const httpProxy = http.createServer((req, res) => {
+    if (proxyAuth && req.headers['proxy-authorization'] !== 'Basic ' + Buffer.from(proxyAuth).toString('base64')) { res.writeHead(407, { 'proxy-authenticate': 'Basic realm="proxy"' }); return res.end(); }
+    via.http++;
+    const t = new URL(req.url);
+    const up = http.request({ host: t.hostname, port: t.port, path: t.pathname + t.search, method: req.method, headers: { ...req.headers, host: t.host } }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
+    up.on('error', () => res.destroy()); req.pipe(up);
+}).listen(8791);
+const socks = net.createServer((c) => {
+    c.once('data', () => {
+        c.write(Buffer.from([5, 0]));
+        c.once('data', (d) => {
+            const port = d.readUInt16BE(d.length - 2);
+            const host = d[3] === 1 ? [...d.subarray(4, 8)].join('.') : d.subarray(5, 5 + d[4]).toString();
+            const up = net.connect(port, host, () => { via.socks++; c.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0])); up.pipe(c); c.pipe(up); });
+            up.on('error', () => c.destroy()); c.on('error', () => up.destroy());
+        });
+    });
+}).listen(8792);
 const results = [];
 let failed = 0;
 const check = (name, ok, detail) => { results.push({ name, ok: !!ok, detail }); if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail !== undefined ? '  ' + JSON.stringify(detail) : ''}`); };
@@ -77,8 +115,9 @@ try {
     r = await get(`${B}/novalid.bin?size=${3 * MB}&rate=${1 * MB}&etag=none`, { 'pause-after': MB });
     const id7 = `job${n}`;
     check('No validators: not resumable, partial data not kept', r.status === 'paused' && !r.resumable && r.received === 0, { resumable: r.resumable, received: r.received });
+    const before7 = reqsFor('novalid.bin').length;
     const r7 = await engine(['resume', '--state', r.state, '--id', id7, '--dir', r.dir]);
-    const after = reqsFor('novalid.bin').slice(-1)[0];
+    const after = reqsFor('novalid.bin').slice(before7)[0]; // the first request of the resumed run
     check('No validators: resume restarts from byte 0 and completes', r7.status === 'completed' && r7.sha256 === expected(3 * MB) && after && /^bytes=0-/.test(after.range), { last: after && after.range, status: r7.status });
 
     // 8. Integrity: wrong expected SHA-256 fails and keeps the data.
@@ -109,6 +148,80 @@ try {
     r = await get(`${B}/big.bin?size=${256 * MB}`, { profile: 'max' });
     check('256 MB file: correct, peak working set stays small (< 150 MB)', r.status === 'completed' && r.sha256 === expected(256 * MB) && r.peakWorkingSetMB < 150, { peakMB: r.peakWorkingSetMB, ms: r.ms });
 
+    // 13b. Privacy: no signed address stays in the engine's state after the end, also for state from older versions.
+    r = await get(`${B}/priv.bin?size=1000&token=abc123&X-Amz-Signature=zzz9&v=2`);
+    const st = fs.readFileSync(r.state, 'utf8');
+    check('Finished job: state file keeps no token or signature (other parameters stay)', r.status === 'completed' && !/abc123|zzz9/.test(st) && /v=2/.test(st), r.url);
+    const legacy = path.join(WORK, 'legacy.json');
+    fs.writeFileSync(legacy, JSON.stringify({ version: 1, jobs: [{ id: 'old', url: `${B}/x.bin?sig=OLDSIG`, finalUrl: `${B}/x.bin?sig=OLDSIG`, status: 'completed', referrer: 'https://site.test/?session=OLDSESSION' }] }));
+    await engine(['get', `${B}/n.bin?size=100`, '--dir', path.join(WORK, 'legacy'), '--state', legacy, '--id', 'new1']);
+    check('State from an older version: finished jobs are cleaned when loaded', !/OLDSIG|OLDSESSION/.test(fs.readFileSync(legacy, 'utf8')));
+
+    // 2.0 engine features.
+    const S = (o) => ({ settings: JSON.stringify(o) });
+    r = await get(`${B}/busy503.bin?size=${MB}&errs=2&id=b1`);
+    check('503 with Retry-After: retried, completes; retries and errors recorded', r.status === 'completed' && r.sha256 === expected(MB) && r.retries >= 2 && r.errors.length >= 2, { retries: r.retries, errors: r.errors });
+    check('Server facts recorded for the progress view', /HTTP 206/.test(r.server) && /strong ETag/.test(r.server), r.server);
+    r = await get(`${B}/jl.bin?size=${MB}`, { 'limit-job': 256 });
+    check('Per-download limit 256 KB/s: 1 MB takes about 4 s', r.status === 'completed' && r.ms >= 3400 && r.ms <= 7000, { ms: r.ms });
+    r = await get(`${B}/hl.bin?size=${2 * MB}&rate=${MB}`, { profile: 'max', ...S({ servers: { '127.0.0.1': { maxConnections: 2, limitKBps: 512 } } }) });
+    check('Server override (2 connections, 512 KB/s): both enforced', r.status === 'completed' && r.peakConnections <= 2 && r.ms >= 3400, { peak: r.peakConnections, ms: r.ms });
+    r = await get(`${B}/quota.bin?size=${3 * MB}&rate=${MB}`, { profile: 'low', ...S({ quotas: [{ mb: 1, seconds: 4 }] }) });
+    check('Rolling quota 1 MB per 4 s: downloads are held and continue by themselves, file exact', r.status === 'completed' && r.sha256 === expected(3 * MB) && r.ms >= 6000, { ms: r.ms, requests: r.requests });
+
+    via.http = 0;
+    r = await get(`${B}/viaproxy.bin?size=${MB}`, S({ proxyMode: 'http', proxyHost: '127.0.0.1', proxyPort: 8791 }));
+    check('HTTP proxy: the download goes through it', r.status === 'completed' && r.sha256 === expected(MB) && via.http > 0, { via: via.http, error: r.error });
+    proxyAuth = 'pu:pp';
+    r = await get(`${B}/viaproxy2.bin?size=1000`, S({ proxyMode: 'http', proxyHost: '127.0.0.1', proxyPort: 8791 }));
+    check('Proxy that needs sign-in, none given: refused', r.status === 'failed', r.error);
+    r = await get(`${B}/viaproxy3.bin?size=1000`, S({ proxyMode: 'http', proxyHost: '127.0.0.1', proxyPort: 8791, proxyUser: 'pu', proxyPassword: 'pp' }));
+    check('Proxy sign-in (Basic): accepted, and not written to the state file', r.status === 'completed' && !/"pp"/.test(fs.readFileSync(r.state, 'utf8')), r.error);
+    proxyAuth = '';
+    r = await get(`${B}/viasocks.bin?size=${MB}`, S({ proxyMode: 'socks5', proxyHost: '127.0.0.1', proxyPort: 8792 }));
+    check('SOCKS5 proxy: the download goes through it', r.status === 'completed' && r.sha256 === expected(MB) && via.socks > 0, { via: via.socks, error: r.error });
+
+    r = await get(`http://127.0.0.1:${PORT}/auth/basic/b.bin?size=${MB}`);
+    check('Basic sign-in needed, none given: AUTH', r.status === 'failed' && r.error.code === 'AUTH', r.error);
+    r = await get(`http://127.0.0.1:${PORT}/auth/basic/b.bin?size=${MB}`, { user: 'ann', pass: 's3cret' });
+    check('Basic sign-in: completes, password not in the state file', r.status === 'completed' && r.sha256 === expected(MB) && !/s3cret/.test(fs.readFileSync(r.state, 'utf8')), r.error);
+    r = await get(`http://127.0.0.1:${PORT}/auth/digest/d.bin?size=${MB}`, { user: 'ann', pass: 's3cret' });
+    check('Digest sign-in: completes', r.status === 'completed' && r.sha256 === expected(MB), r.error);
+
+    // Extra request headers: they reach the site they were typed for, not the one it redirects to, and are never saved
+    const other = encodeURIComponent(`http://localhost:${PORT}/files/away.bin?size=${MB}`);
+    r = await get(`${B}/keyed.bin?redirect=${other}`, { headers: JSON.stringify({ 'X-Api-Key': 'k3y-value' }) });
+    check('Request header: sent to the first site only, download follows the redirect, not in the state file', r.status === 'completed' && r.sha256 === expected(MB) && keys.some(k => k[1].endsWith('/keyed.bin')) && keys.every(k => k[0] === `127.0.0.1:${PORT}`)
+        && stats.requests.some(x => /away\.bin/.test(x.path)) && !/k3y-value/.test(fs.readFileSync(r.state, 'utf8') + JSON.stringify(r)), { status: r.status, error: r.error, keys });
+
+    // Segment lists (HLS/DASH as built by the extension): order, two tracks without FFmpeg, resume.
+    const seg = (n, seed) => `${B}/s${seed}_${n}.ts?size=${200000 + n * 1000}&seed=${seed}`;
+    const concat = (seed, count) => crypto.createHash('sha256').update(Buffer.concat(Array.from({ length: count }, (_, n) => bytes(200000 + n * 1000, seed)))).digest('hex');
+    const tracks1 = path.join(WORK, 'tracks1.json'); fs.writeFileSync(tracks1, JSON.stringify([Array.from({ length: 20 }, (_, n) => seg(n, 11))]));
+    r = await get(`${B}/show.m3u8`, { tracks: tracks1, container: 'ts', name: 'show.ts' });
+    check('Segment list (20 items): one file, bytes exactly the items in order', r.status === 'completed' && r.sha256 === concat(11, 20) && r.itemsDone === 20, { status: r.status, items: r.itemsDone, error: r.error });
+    const tracks2 = path.join(WORK, 'tracks2.json'); fs.writeFileSync(tracks2, JSON.stringify([Array.from({ length: 6 }, (_, n) => seg(n, 21)), Array.from({ length: 4 }, (_, n) => seg(n, 22))]));
+    r = await get(`${B}/show.mpd`, { tracks: tracks2, container: 'mp4', name: 'show.mp4' });
+    const vid = r.path, aud = r.path && path.join(path.dirname(r.path), 'show.audio.m4a');
+    check('Two tracks without FFmpeg: separate video and audio files, each exact', r.status === 'completed' && /show\.video\.mp4$/.test(vid || '') && fs.existsSync(aud) &&
+        crypto.createHash('sha256').update(fs.readFileSync(aud)).digest('hex') === concat(22, 4) && r.sha256 === concat(21, 6), { path: r.path, notes: r.notes });
+    // Byte ranges of one file (HLS BYTERANGE, DASH mediaRange): parts in order make the exact file; a server that ignores Range is refused
+    const ranged = (name, q) => Array.from({ length: 8 }, (_, k) => `${k * 100000}-${(k + 1) * 100000 - 1} ${B}/${name}?size=800000${q}`);
+    const tracksR = path.join(WORK, 'tracksR.json'); fs.writeFileSync(tracksR, JSON.stringify([ranged('ranged.bin', '')]));
+    r = await get(`${B}/ranged.m3u8`, { tracks: tracksR, container: 'mp4', name: 'ranged.mp4' });
+    check('Segment list of byte ranges: joined into the exact file', r.status === 'completed' && r.sha256 === expected(800000) && reqsFor('ranged.bin').every(x => x.range), { status: r.status, error: r.error });
+    const tracksN = path.join(WORK, 'tracksN.json'); fs.writeFileSync(tracksN, JSON.stringify([ranged('unranged.bin', '&ranges=0')]));
+    r = await get(`${B}/unranged.m3u8`, { tracks: tracksN, container: 'mp4', name: 'unranged.mp4' });
+    check('Byte ranges the server ignores: refused, never joined from whole files', r.status === 'failed' && r.error.code === 'RANGE', r.error);
+    const tracks3 = path.join(WORK, 'tracks3.json'); fs.writeFileSync(tracks3, JSON.stringify([Array.from({ length: 12 }, (_, n) => `${seg(n, 31)}&rate=${MB}`)]));
+    r = await get(`${B}/slow.m3u8`, { tracks: tracks3, container: 'ts', name: 'slow.ts', 'pause-after': 600000, profile: 'low' });
+    const idL = `job${n}`;
+    const rl = await engine(['resume', '--state', r.state, '--id', idL, '--dir', r.dir]);
+    check('Segment list paused and resumed in a new process: continues after the last whole item, exact', r.status === 'paused' && r.itemsDone >= 1 && rl.status === 'completed' && rl.sha256 === concat(31, 12), { paused: r.itemsDone, status: rl.status, error: rl.error });
+
+    r = await get(`${B}/scan.bin?size=4000`, S({ scan: 'defender' }));
+    check('Optional Microsoft Defender scan reports the result (never runs the file)', r.status === 'completed' && /Clean|Threat|failed|not found/.test(r.scan), r.scan);
+
     // 14. Throughput per concurrency. Per-connection throttle 1 MB/s (servers that cap each connection) vs. no throttle.
     const table = [];
     for (const conns of [1, 2, 4, 8]) {
@@ -131,7 +244,7 @@ try {
 } catch (e) {
     check('test run', false, String(e && e.stack || e));
 }
-server.close();
+server.close(); httpProxy.close(); socks.close();
 fs.writeFileSync(path.join(HERE, 'results.json'), JSON.stringify(results, null, 1));
 fs.rmSync(WORK, { recursive: true, force: true });
 console.log(failed ? `${failed} FAILED` : 'all passed');

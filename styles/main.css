@@ -1928,9 +1928,10 @@ body,
 .mdl-search { flex: 1 1 8rem; max-width: 14rem; }
 .mdl-filters .shd-ctl { width: 8.5rem !important; }
 .mdl-table-wrap { max-height: none; }
-.mdl-table td { padding-top: 0.375rem; padding-bottom: 0.375rem; }
+.mdl-table td, .mdl-table th { padding: 0.375rem 0.5rem; }
+.mdl-table tr > :first-child { padding-left: 1rem; }
 .mdl-table .mdl-check { width: 2.25rem; padding-right: 0; }
-.mdl-name-cell { max-width: 0; width: 42%; }
+.mdl-name-cell { width: 100%; min-width: 11rem; max-width: 11rem; }
 .mdl-name {
     display: flex;
     align-items: center;
@@ -1957,14 +1958,14 @@ body,
 .mdl-name-text { min-width: 0; display: flex; flex-direction: column; }
 .mdl-file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--mq-text); }
 .mdl-size { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.mdl-progress-wrap { display: flex; align-items: center; gap: 0.5rem; min-width: 8rem; }
+.mdl-progress-wrap { display: flex; align-items: center; gap: 0.375rem; min-width: 5.5rem; }
 .mdl-progress { flex: 1; height: 0.375rem; border-radius: 999px; overflow: hidden; background: var(--mq-surface-2); }
 .mdl-progress-bar { height: 100%; border-radius: 999px; background: color-mix(in srgb, var(--mdl-tone, var(--mq-accent)) 85%, var(--mq-text)); transition: width 400ms linear; }
 .mdl-tone-info .mdl-progress-bar { background: var(--mq-accent); }
 .mdl-indeterminate { animation: mdl-slide 1.2s ease-in-out infinite; }
 @keyframes mdl-slide { 0% { margin-left: -30%; } 100% { margin-left: 100%; } }
 @media (prefers-reduced-motion: reduce) { .mdl-indeterminate { animation: none; } .mdl-progress-bar { transition: none; } }
-.mdl-pct { min-width: 3rem; font-size: var(--mq-fs-xs); font-variant-numeric: tabular-nums; color: var(--mq-text-2); text-align: right; }
+.mdl-pct { min-width: 2.25rem; font-size: var(--mq-fs-xs); font-variant-numeric: tabular-nums; color: var(--mq-text-2); text-align: right; }
 .mdl-actions { display: inline-flex; flex-wrap: nowrap; justify-content: flex-end; align-items: center; gap: 0.125rem; }
 .mdl-table tr:not(.mdl-detail-row) > td:last-child { width: 1%; white-space: nowrap; }
 .mdl-table .mdl-sub { white-space: nowrap; max-width: 14rem; }
@@ -2018,3 +2019,94 @@ body,
 .mdl-pop-list > li { display: flex; align-items: center; gap: 0.625rem; padding: 0.5rem var(--mq-pad); border-top: 1px solid var(--mq-divider); }
 .mdl-pop-list .mdl-name-text { flex: 1; }
 .mdl-pop-list .mdl-progress { margin-top: 0.25rem; }
+
+/* Download Manager 2.0: toolbar, category/queue tree, sortable columns, menus, dialogs, segment graph, options nav.
+   Nothing here changes size or position on hover. */
+.mdl-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; padding: 0.625rem 0.75rem; border-bottom: 1px solid var(--mq-divider); }
+.mdl-toolbar .btn { display: inline-flex; align-items: center; gap: 0.25rem; padding-inline: 0.4375rem; white-space: nowrap; }
+.mdl-toolbar .shd-ctl { width: 6.75rem !important; }
+.mdl-toolbar-gap { flex: 1 1 auto; }
+.mdl-split { display: flex; align-items: stretch; min-width: 0; }
+.mdl-split-main { flex: 1 1 auto; min-width: 0; }
+.mdl-tree { flex: 0 0 12rem; display: flex; flex-direction: column; gap: 0.125rem; padding: 0.625rem 0.5rem; border-right: 1px solid var(--mq-divider); background: var(--mq-sunken); }
+.mdl-tree-closed { flex-basis: 2.75rem; align-items: center; }
+.mdl-tree-head { display: flex; align-items: center; justify-content: space-between; padding: 0 0.25rem 0.25rem 0.5rem; font-size: var(--mq-fs-xs); font-weight: 600; color: var(--mq-text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.mdl-tree-group { margin-top: 0.5rem; padding: 0.25rem 0.5rem; font-size: var(--mq-fs-xs); font-weight: 600; color: var(--mq-text-muted); }
+.mdl-tree-item { display: flex; align-items: center; gap: 0.5rem; width: 100%; min-height: 1.875rem; padding: 0.25rem 0.5rem; border: 0; border-radius: var(--mq-radius); background: transparent; color: var(--mq-text-2); font-size: var(--mq-fs-sm); text-align: left; cursor: pointer; }
+.mdl-tree-item:hover { background: var(--mq-hover); color: var(--mq-text); }
+.mdl-tree-item.active { background: var(--mq-selected); color: var(--mq-text); font-weight: 600; }
+.mdl-tree-item:focus-visible { outline: 2px solid var(--mq-focus-ring); outline-offset: -2px; }
+.mdl-tree-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 900px) { .mdl-split { flex-direction: column; } .mdl-tree { flex-basis: auto; flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--mq-divider); } .mdl-tree-item { width: auto; } .mdl-tree-group { width: 100%; margin-top: 0.25rem; } }
+.mdl-sort { display: inline-flex; align-items: center; gap: 0.25rem; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.mdl-sort:focus-visible { outline: 2px solid var(--mq-focus-ring); outline-offset: 2px; border-radius: var(--mq-radius); }
+.mdl-sort .bi { font-size: 0.625rem; color: var(--mq-accent); }
+.mdl-table td[class^="mdl-col-"] { white-space: nowrap; font-size: var(--mq-fs-sm); font-variant-numeric: tabular-nums; }
+.mdl-cell-path { display: inline-block; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; font-family: var(--bs-font-monospace); font-size: var(--mq-fs-xs); }
+.mdl-menu { position: fixed; z-index: 1080; min-width: 13rem; max-height: calc(100vh - 16px); overflow: auto; padding: 0.25rem; border: 1px solid var(--mq-border-subtle); border-radius: var(--mq-radius-lg); background: var(--mq-surface); box-shadow: var(--mq-shadow-2); }
+.mdl-menu hr { margin: 0.25rem 0; border-color: var(--mq-divider); opacity: 1; }
+.mdl-menu-item { display: flex; align-items: center; gap: 0.625rem; width: 100%; min-height: 1.875rem; padding: 0.25rem 0.625rem; border: 0; border-radius: var(--mq-radius); background: transparent; color: var(--mq-text); font-size: var(--mq-fs-sm); text-align: left; cursor: pointer; }
+.mdl-menu-item:hover, .mdl-menu-item:focus-visible { background: var(--mq-hover); outline: none; }
+.mdl-menu-item:disabled { color: var(--mq-text-muted); cursor: default; background: transparent; }
+.mdl-columns { width: 16.25rem; padding: 0.625rem; }
+.mdl-col-row { display: flex; align-items: center; gap: 0.25rem; min-height: 1.875rem; font-size: var(--mq-fs-sm); }
+.mdl-col-row .form-check { flex: 1; display: flex; align-items: center; gap: 0.375rem; padding-left: 0; }
+.mdl-col-row .form-check-input { margin: 0; }
+.mdl-dialog { width: min(34rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); padding: 0; border: 1px solid var(--mq-border-subtle); border-radius: var(--mq-radius-lg); background: var(--mq-surface); color: var(--mq-text); box-shadow: var(--mq-shadow-2); }
+.mdl-dialog-wide { width: min(52rem, calc(100vw - 2rem)); }
+.mdl-dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+.mdl-dialog[open] { display: flex; flex-direction: column; }
+.mdl-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.75rem 1rem; border-bottom: 1px solid var(--mq-divider); }
+.mdl-dialog-head h2 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--mq-fs-base); font-weight: 600; }
+.mdl-dialog-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 1rem; }
+.mdl-dialog-foot .btn, .mdl-dialog-body > .btn { display: inline-flex; align-items: center; gap: 0.375rem; }
+.mdl-dialog :is(.form-control, .form-select):disabled { background-color: var(--mq-sunken); color: var(--mq-text-muted); border-style: dashed; }
+.mdl-dialog-foot { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 0.5rem; padding: 0.75rem 1rem; border-top: 1px solid var(--mq-divider); }
+.mdl-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0.625rem 1rem; margin-bottom: 0.75rem; }
+.mdl-form-grid[hidden] { display: none; }
+.mdl-field { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
+.mdl-field-label { font-size: var(--mq-fs-xs); font-weight: 600; color: var(--mq-text-2); }
+.mdl-field .mdl-sub { white-space: normal; }
+.mdl-field input[hidden] { display: none; }
+.mdl-field > div > .form-control:not([hidden]) { margin-top: 0.375rem; }
+.mdl-history { margin-top: 0.75rem; }
+.mdl-history ol { max-height: 10rem; overflow: auto; margin: 0.25rem 0 0; padding-left: 0; list-style: none; font-size: var(--mq-fs-sm); }
+.mdl-history li { display: flex; gap: 0.75rem; padding: 0.125rem 0; }
+.mdl-history li .mdl-sub { flex: none; width: 11rem; }
+.mdl-seg-bar { position: relative; height: 1.125rem; margin-bottom: 0.375rem; overflow: hidden; border-radius: var(--mq-radius); background: var(--mq-surface-2); }
+.mdl-seg-done { position: absolute; top: 0; bottom: 0; background: var(--mq-accent); transition: width 400ms linear; }
+.mdl-seg-edge { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--mq-text); }
+@media (prefers-reduced-motion: reduce) { .mdl-seg-done { transition: none; } }
+.mdl-zip { max-height: 14rem; overflow: auto; margin: 0.25rem 0 0.75rem; padding: 0; list-style: none; font-size: var(--mq-fs-sm); }
+.mdl-zip li { display: flex; align-items: center; gap: 0.375rem; padding: 0.125rem 0; }
+.mdl-zip li .mdl-sub { margin-left: auto; }
+.mdl-optnav { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 0.375rem; margin-bottom: 1rem; padding: 0.5rem 0; background: var(--bs-body-bg); }
+.shd-panel[id^="opt-"] { scroll-margin-top: 3.5rem; }
+
+/* Site Grabber 2.0: wizard steps, file types, project schedule. Nothing moves on hover. */
+.sg-steps { display: flex; flex-wrap: wrap; gap: 0.25rem; margin: 0; padding: 0.75rem 1rem; list-style: none; counter-reset: none; }
+.sg-steps li button { display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0.75rem 0.25rem 0.25rem; border: 1px solid var(--mq-border-subtle); border-radius: 999px; background: transparent; color: var(--mq-text-2); font-size: var(--mq-fs-sm); cursor: pointer; }
+.sg-steps li button:hover { background: var(--mq-hover); color: var(--mq-text); }
+.sg-steps li button:focus-visible { outline: 2px solid var(--mq-focus-ring); outline-offset: 2px; }
+.sg-steps li.active button { border-color: var(--mq-accent); color: var(--mq-text); font-weight: 600; }
+.sg-step-n { display: inline-flex; align-items: center; justify-content: center; width: 1.375rem; height: 1.375rem; border-radius: 999px; background: var(--mq-surface-2); font-size: var(--mq-fs-xs); font-variant-numeric: tabular-nums; }
+.sg-steps li.active .sg-step-n { background: var(--mq-accent); color: var(--bs-body-bg); }
+.sg-steps li.done .sg-step-n { background: color-mix(in srgb, var(--mq-accent) 30%, var(--mq-surface-2)); color: var(--mq-text); }
+.sg-sections > [hidden] { display: none; }
+.sg-types { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
+.sg-types .form-check { margin: 0; }
+.sg-wizard-foot { border-top: 1px solid var(--mq-divider); }
+.sg-sched { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; min-width: 14rem; }
+.sg-sched .form-select, .sg-sched .form-control { width: auto; }
+.mdl-wide { max-width: 110rem; }
+/* The row's actions stay in view when many columns make the table scroll sideways. */
+.mdl-table tr:not(.mdl-detail-row) > :last-child { position: sticky; right: 0; }
+.mdl-table tbody tr:not(.mdl-detail-row) > :last-child { background: var(--bs-tertiary-bg); }
+.mdl-table tbody tr:not(.mdl-detail-row):hover > :last-child { background: linear-gradient(var(--mq-hover), var(--mq-hover)), var(--bs-tertiary-bg); }
+.mdl-table tbody tr.mdl-open > :last-child { background: linear-gradient(var(--mq-selected), var(--mq-selected)), var(--bs-tertiary-bg); }
+.mdl-table .mdl-col-status .mdl-sub { max-width: 7.5rem; }
+.mdl-actions .mq-icon-btn { min-width: 1.75rem; min-height: 1.75rem; }
+.mdl-toolbar .mq-icon-btn { min-width: 1.75rem; }
+.mdl-split-main { container-type: inline-size; }
+@container (max-width: 60rem) { .mdl-detail-controls { grid-template-columns: auto minmax(0, 1fr); max-width: 30rem; } }
+.mdl-details { position: sticky; left: 0; max-width: 100cqi; }

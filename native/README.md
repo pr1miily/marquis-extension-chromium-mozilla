@@ -5,8 +5,10 @@ the browser's own download system). With it, Marquis can download one file over 
 allows it, resume only when the server proves the file is unchanged, enforce a real speed limit, and run scheduled
 downloads while the browser is closed.
 
-C# on .NET 10, no third-party packages. Source: `engine/Engine.cs` (downloads), `engine/Program.cs` (modes, host,
-install). Tests: `test/engine_test.mjs` (engine alone), `tools/shield-poc/e2e_native.mjs` (extension + engine).
+C# on .NET 10, no third-party packages. Source: `engine/Engine.cs` (downloads), `engine/EngineMore.cs` (limits,
+quotas, proxy and sign-in, media segment lists, virus scan), `engine/Program.cs` (modes, host, install). Tests:
+`test/engine_test.mjs` (engine alone), `tools/shield-poc/e2e_native.mjs` and `e2e_v2_native.mjs` (extension + engine),
+`e2e_join.mjs` (joining real video and audio with FFmpeg).
 
 ## Build
 
@@ -60,23 +62,50 @@ reply has the same `id` and `ok`, plus `error` and `code` on failure.
 
 | Request | Reply |
 |---|---|
-| `{ cmd: 'hello' }` | `version, protocol: 1, root, settings, capabilities { segmented, resume, bandwidth, scheduler, checksum, reveal }` |
-| `{ cmd: 'add', job: { id, url, fileName?, subdir?, profile?, maxConnections?, startAt?, sha256?, referrer?, conflict?, userAgent? } }` | `job` |
+| `{ cmd: 'hello' }` | `version, protocol: 1, root, settings, capabilities { segmented, resume, bandwidth, scheduler, checksum, reveal, proxy, auth: 'basic,digest', quotas, segmentLists, ffmpeg, defender }` |
+| `{ cmd: 'add', job: { id, url, fileName?, subdir?, profile?, maxConnections?, startAt?, sha256?, referrer?, conflict?, userAgent?, limitKBps?, group?, auth?: { user, password }, headers?: { name: value }, tracks?: [[url…], [url…]], container?: 'mp4'\|'ts' } }` | `job` |
 | `{ cmd: 'pause' \| 'resume' \| 'cancel' \| 'remove' \| 'reveal', jobId }` | |
 | `{ cmd: 'list' }` | `jobs` (newest 500) |
-| `{ cmd: 'settings', settings: { limitKBps?, maxActive?, maxPerServer? } }` | `settings` |
+| `{ cmd: 'settings', settings: { … } }` (any subset, see below) | `settings` (the values in force; never a password) |
+
+Settings: `limitKBps` (all downloads), `maxActive`, `maxPerServer`, `maxConnections` (per file, 1–128), `retries`
+(0–20), `retryDelayMs` (first retry; doubles with jitter up to 60 s; `Retry-After` wins), `connectTimeoutS`,
+`readTimeoutS`, `segmentKB` (smallest part), `servers { host: { maxConnections, limitKBps } }`, `groups { name: KBps }`
+(queue limits: a job's `group`), `quotas [{ mb, seconds }]` (rolling windows up to one day), `proxyMode`
+(`system`\|`none`\|`http`\|`socks5`), `proxyHost`, `proxyPort`, `proxyUser` + `proxyPassword` (only sent when the user
+types it; kept in memory, never written), `scan` (`none`\|`defender`), `ffmpegPath` (accepted only if that file exists,
+is named ffmpeg / ffmpeg.exe, and is neither in the download folder nor on a network share).
+
+`tracks` makes a segment-list job (HLS media playlists, DASH representations): at most two tracks (video, audio) of at
+most 50,000 http(s) items; an item `"from-to address"` is a byte range of a larger file (refused with `RANGE` when the
+server ignores ranges). Items are fetched up to six at a time and written strictly in order, so a stopped job
+continues at the first unwritten item. With an FFmpeg path, two tracks are joined with `-c copy` (no re-encoding);
+without it, or when joining fails, they are saved side by side as `<name>.video.<ext>` and `<name>.audio.<ext>`. The
+format is read from the first bytes and given to FFmpeg, which may open local files only. Item addresses are kept only
+until the job ends.
 
 Events: `{ event: 'job', job }` on every change and twice a second while a download runs. Engine job fields: `id,
 status (queued|scheduled|active|paused|completed|failed|canceled), url, finalUrl, fileName, path, size, received,
-speed, connections, ranges, resumable, segments [[start, end, pos]], requests, splits, restarts, sha256,
+speed, connections, maxConnections, ranges, resumable, validators { etag, lastModified }, segments [[start, end,
+pos]], requests, splits, restarts, retries, errors (last 8, timed), server (status, ranges, validators), notes, held
+('quota' while a quota holds it), limitKBps, group, kind (file|list), itemsDone, itemsTotal, scan, sha256,
 sha256Expected, startAt, error { code, message }`. Error codes: `AUTH` (refused: the extension falls back to the
-browser), `NOT_FOUND`, `NETWORK`, `CHANGED`, `CHECKSUM`, `SIZE`, `INCOMPLETE`, `BAD_URL`, `BAD_PATH`.
+browser), `NOT_FOUND`, `NETWORK`, `CHANGED`, `CHECKSUM`, `SIZE`, `INCOMPLETE`, `TOO_LARGE` (one media item over
+512 MB), `RANGE`, `GONE` (a finished stream's addresses were removed: choose it again), `BAD_URL`, `BAD_PATH`, `BAD_REQUEST`, `NO_JOB`.
 
 ## Rules
 
-- http and https only; addresses with a user name or password are refused; no cookies, no stored credentials.
+- http and https only; addresses with a user name or password are refused; no cookies, no stored credentials. Site
+  and proxy passwords (Basic, Digest) and extra request headers live only in the engine's memory: never in `jobs.json`,
+  events or logs. Extra headers go only to the site of the download's own address, never to one it redirects to.
+- Finished and cancelled jobs keep only a redacted address in `jobs.json` (sign-in tokens, signatures and secrets
+  removed); older lists are cleaned the same way when loaded.
+- A quota pauses engine downloads (`held: 'quota'`) and continues them when its window allows.
+- The optional Microsoft Defender scan runs `MpCmdRun.exe -Scan -ScanType 3 -File <file> -DisableRemediation` after a
+  download finishes and reports the result; Marquis removes nothing.
 - Files are written only below the download folder (sub-folders are cleaned; `..`, drives and rooted paths are dropped).
 - Resume only with a strong ETag or Last-Modified, sent as If-Range; a 200 answer means the file changed and the
   download restarts from zero. Without validators an interruption restarts from zero.
-- More connections are added only while each one raises throughput by 10 % or more; 429/503 lower the cap.
+- More connections are added only while each one raises throughput by 10 % or more; 429/503 lower the cap. Network
+  errors and 5xx answers are retried (setting `retries`), honouring `Retry-After`.
 - `reveal` shows a finished file in Explorer. The engine never opens or runs a downloaded file.

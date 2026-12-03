@@ -104,14 +104,17 @@
     document.addEventListener('fullscreenchange', hide);
 
     // Modifier clicks act only on the user's explicit chord; every other click goes to the page untouched.
+    // Chords come from Settings (default Shift+Alt = download with Marquis, Alt = leave to the browser); exact modifier set.
+    const chord = (spec, e) => { const want = new Set(String(spec || '').split('+').filter(Boolean)); return want.size > 0 && ['ctrl', 'shift', 'alt', 'meta'].every(k => want.has(k) === !!e[`${k}Key`]); };
     document.addEventListener('click', (e) => {
-        if (!e.isTrusted || !e.altKey || e.button !== 0) return; // a page's own synthetic click must never start a download
+        if (!e.isTrusted || e.button !== 0 || !(e.altKey || e.ctrlKey || e.shiftKey || e.metaKey)) return; // a page's own synthetic click must never start a download
         const a = e.target && e.target.closest && e.target.closest('a[href]');
         const url = a && httpUrl(a.href);
         if (!url) return;
-        if (e.shiftKey && cfg.modifiers) {
+        const keys = cfg.keys || { force: 'shift+alt', bypass: 'alt' };
+        if (cfg.modifiers && chord(keys.force, e)) {
             e.preventDefault(); e.stopImmediatePropagation();
             ask({ op: 'capture', url, text: (a.textContent || '').trim().slice(0, 200), source: 'modifier' });
-        } else if (!e.shiftKey && cfg.intercept) ask({ op: 'bypass' });
+        } else if (cfg.intercept && chord(keys.bypass, e)) ask({ op: 'bypass' });
     }, true);
 })();

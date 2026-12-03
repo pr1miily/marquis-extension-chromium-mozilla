@@ -48,12 +48,33 @@ try {
             await p.screenshot({ path: f });
             (shots[area] ||= []).push([theme, f]);
         }
+        // 2.0: row menu, Properties, Progress, File Information, column chooser
+        await p.goto(`${t.base}/download_manager.html#downloads`, { waitUntil: 'load' }); await sleep(1300);
+        const extra = async (name, fn) => {
+            try { await fn(); await sleep(700); const f = path.join(out, `dm_${name}_${theme}.png`); await p.screenshot({ path: f }); (shots[name] ||= []).push([theme, f]); } catch (e) { console.warn(name, theme, e.message); }
+            await p.keyboard.press('Escape'); await sleep(300);
+        };
+        const rowEvt = (text, type) => p.evaluate((text, type) => { const tr = [...document.querySelectorAll('.mdl-table tbody tr')].find(r => r.innerText.includes(text)); const b = tr.getBoundingClientRect(); tr.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: b.left + 260, clientY: b.top + 12 })); }, text, type);
+        await extra('menu', () => rowEvt('Quarterly', 'contextmenu'));
+        await extra('props', () => rowEvt('Quarterly', 'dblclick'));
+        await extra('progress', async () => { await rowEvt('big-video', 'contextmenu'); await sleep(200); await p.evaluate(() => [...document.querySelectorAll('.mdl-menu [role=menuitem]')].find(b => b.textContent.trim() === 'Progress…').click()); });
+        await extra('info', async () => {
+            await p.evaluate(() => document.getElementById('dmAddBtn').click()); await sleep(400);
+            await p.type('#dmAddText', 'https://files.test:8766/files/setup-2.zip?size=40000'); await sleep(200);
+            await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'More options…').click()); await sleep(1200);
+        });
+        await extra('columns', () => p.evaluate(() => document.querySelector('button[aria-label="Choose columns"]').click()));
         await p.goto(`${t.base}/site_grabber.html`, { waitUntil: 'load' }).catch(() => {});
         await sleep(1200);
         if (await p.evaluate(() => !!document.getElementById('sgMain')).catch(() => false)) {
             const f = path.join(out, `sg_${theme}.png`);
             await p.screenshot({ path: f });
             (shots.grabber ||= []).push([theme, f]);
+            await p.evaluate(() => { for (let i = 0; i < 2; i++) [...document.querySelectorAll('#sgMain button')].find(b => b.textContent.trim() === 'Next').click(); });
+            await sleep(500);
+            const w = path.join(out, `sg_wizard_${theme}.png`);
+            await p.screenshot({ path: w });
+            (shots.grabber_wizard ||= []).push([theme, w]);
         }
         const pop = await t.browser.newPage();
         await pop.setViewport({ width: 600, height: 600 });

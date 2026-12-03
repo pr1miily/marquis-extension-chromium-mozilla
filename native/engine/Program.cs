@@ -156,7 +156,7 @@ static class Program
         using var single = new Mutex(true, @"Local\MarquisDownloadEngine", out var first);
         if (!first) return 0; // already running
         var cfg = Config.Load();
-        var engine = new Engine(cfg.Root, StateFile);
+        var engine = new Engine(cfg.Root, StateFile) { Installed = () => File.Exists(ConfigFile) };
         var clients = new List<Client>();
         var stop = new CancellationTokenSource();
         engine.Changed += job =>
@@ -210,7 +210,9 @@ static class Program
             {
                 case "hello":
                     reply["version"] = Engine.Version; reply["protocol"] = 1; reply["root"] = engine.Root; reply["settings"] = engine.Settings();
-                    reply["capabilities"] = new JsonObject { ["segmented"] = true, ["resume"] = true, ["bandwidth"] = true, ["scheduler"] = true, ["checksum"] = true, ["reveal"] = true };
+                    reply["capabilities"] = new JsonObject { ["segmented"] = true, ["resume"] = true, ["bandwidth"] = true, ["scheduler"] = true, ["checksum"] = true, ["reveal"] = true,
+                        ["proxy"] = true, ["auth"] = "basic,digest", ["quotas"] = true, ["segmentLists"] = true,
+                        ["ffmpeg"] = engine.FfmpegPath != "" && File.Exists(engine.FfmpegPath), ["defender"] = Engine.DefenderPath() != null };
                     break;
                 case "add": reply["job"] = engine.Add(req["job"] as JsonObject ?? throw new EngineException("BAD_REQUEST", "No job")).ToJson(); break;
                 case "pause": engine.Pause(Need()); break;
@@ -303,30 +305,39 @@ static class Program
         var dir = Opt(a, "--dir") ?? throw new ArgumentException("--dir is required");
         var state = Opt(a, "--state") ?? Path.Combine(Path.GetTempPath(), $"marquis-engine-{Guid.NewGuid():n}.json");
         var engine = new Engine(dir, state);
-        if (Opt(a, "--limit") is { } lim) engine.ApplySettings(new JsonObject { ["limitKBps"] = long.Parse(lim) });
-        engine.MaxPerServer = int.TryParse(Opt(a, "--per-server"), out var ps) ? ps : 16;
+        // Engine settings, as the extension sends them (see native/README.md), plus test shortcuts.
+        var set = Opt(a, "--settings") is { } js ? (JsonNode.Parse(js) as JsonObject ?? []) : new JsonObject();
+        if (Opt(a, "--limit") is { } lim) set["limitKBps"] = long.Parse(lim);
+        set["maxPerServer"] = int.TryParse(Opt(a, "--per-server"), out var ps) ? ps : 16;
+        engine.ApplySettings(set);
         Job job;
         if (a[0] == "resume") { job = engine.Get(Opt(a, "--id") ?? "") ?? throw new ArgumentException("No such job in the state file"); engine.Resume(job); }
         else
         {
             var o = new JsonObject { ["id"] = Opt(a, "--id") ?? "cli", ["url"] = a[1], ["profile"] = Opt(a, "--profile") ?? "balanced", ["sha256"] = Opt(a, "--sha256"), ["fileName"] = Opt(a, "--name") };
             if (Opt(a, "--connections") is { } c) o["maxConnections"] = int.Parse(c);
+            if (Opt(a, "--limit-job") is { } lj) o["limitKBps"] = long.Parse(lj);
+            if (Opt(a, "--user") is { } user) o["auth"] = new JsonObject { ["user"] = user, ["password"] = Opt(a, "--pass") ?? "" };
+            if (Opt(a, "--headers") is { } hd) o["headers"] = JsonNode.Parse(hd);
+            if (Opt(a, "--tracks") is { } tf) { o["tracks"] = JsonNode.Parse(File.ReadAllText(tf)); o["container"] = Opt(a, "--container") ?? "mp4"; }
             job = engine.Add(o);
         }
         var pauseAfter = long.TryParse(Opt(a, "--pause-after"), out var pa) ? pa : -1;
         var peak = 0;
         var sw = Stopwatch.StartNew();
-        var watch = Task.Run(async () =>
+        // The real scheduler loop runs the job (queue, quotas and their automatic hold/resume included). It ends when the
+        // job finishes, or is paused by the user (a quota hold keeps waiting for its window).
+        using var stop = new CancellationTokenSource();
+        var loop = engine.RunAsync(stop.Token);
+        while (!(job.Status is "completed" or "failed" or "canceled" || job.Status == "paused" && job.HeldBy == "" && job.Cts?.IsCancellationRequested != false))
         {
-            while (job.Status is "queued" or "active")
-            {
-                peak = Math.Max(peak, job.Connections);
-                if (pauseAfter >= 0 && job.Received >= pauseAfter && job.Status == "active") engine.Pause(job);
-                await Task.Delay(20);
-            }
-        });
-        await engine.RunJob(job);
-        await watch;
+            peak = Math.Max(peak, job.Connections);
+            if (pauseAfter >= 0 && job.Received >= pauseAfter && job.Status == "active") engine.Pause(job);
+            await Task.Delay(20);
+        }
+        await Task.Delay(100);
+        stop.Cancel();
+        await loop;
         var r = job.ToJson();
         r["ms"] = sw.ElapsedMilliseconds; r["peakConnections"] = peak; r["state"] = state; r["peakWorkingSetMB"] = Process.GetCurrentProcess().PeakWorkingSet64 / (1024 * 1024);
         Console.WriteLine(r.ToJsonString());

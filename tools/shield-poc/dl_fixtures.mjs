@@ -33,6 +33,9 @@ export function fileRoute(u, req, res) {
     stats.requests.push({ path: u.pathname + u.search, range: req.headers.range || '', ifRange: req.headers['if-range'] || '', method: req.method });
     if (q.get('redirect') && !q.has('r')) { res.writeHead(302, { location: `${q.get('redirect')}${q.get('redirect').includes('?') ? '&' : '?'}r=1` }); return void res.end(); }
     if (q.get('status')) { res.writeHead(Number(q.get('status')), { 'content-type': 'text/plain' }); return void res.end('no'); }
+    // errs=N: the first N requests for this URL+id answer 503 with Retry-After: 1 (a server that is briefly busy)
+    const errKey = 'e' + u.pathname + (q.get('id') || '');
+    if (Number(q.get('errs') || 0) > (drops.get(errKey) || 0)) { drops.set(errKey, (drops.get(errKey) || 0) + 1); res.writeHead(503, { 'retry-after': '1' }); return void res.end('busy'); }
     const ov = overrides.get(u.pathname) || {};
     if (q.get('limitconn') && (running.get(u.pathname) || 0) >= Number(q.get('limitconn'))) { res.writeHead(429, { 'retry-after': '1' }); return void res.end(); }
     const size = Number(q.get('size') || 65536), seed = Number(ov.seed || q.get('seed') || 7);

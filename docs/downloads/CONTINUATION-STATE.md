@@ -1,0 +1,62 @@
+# Download Manager 2.0: continuation state (2026-12-03)
+
+For the next session: read this file. What exists and how it was tested is in [FINAL-REPORT.md](FINAL-REPORT.md) (section 2
+is the comparison with IDM). No new audit is needed.
+
+## Repository
+
+- 1.0 is commit `ac96f09`; all of 2.0 is the commit after it ("Download Manager 2.0"), both on `main`.
+- `Marquis Store Images/` stays untracked.
+- New files: `native/engine/EngineMore.cs`, `scripts/timer_worker.js`, `docs/downloads/V2-PARITY-AUDIT.md`, this file, and
+  in `tools/shield-poc/`: `e2e_v2.mjs`, `e2e_v2_native.mjs`, `e2e_v2_grabber.mjs`, `e2e_join.mjs`.
+
+## Done and tested
+
+| Area | Where |
+|---|---|
+| List, toolbar, tree, columns, menus, Properties, Progress, File information, ZIP preview, options, queues | `scripts/download_manager.js`, `.mdl-*` in `styles/main.css` |
+| Job model, capture rules, HLS/DASH/ZIP readers, quotas, redaction, ZIP writer | `scripts/download_core.js` |
+| Service: quotas for browser downloads, takeover of captured downloads by the engine (`handover`), streams, schedules | `scripts/download_service.js`, `download_engine_bridge.js` |
+| Engine: limits, quotas, proxy, sign-in, stream parts, byte ranges, FFmpeg joining, Defender | `native/engine/` |
+| Site Grabber: wizard, templates, page assets, offline ZIP, projects, scheduled runs | `scripts/site_grabber.js` |
+
+The two critical issues are fixed and have tests: signed addresses are removed from finished records (extension and engine,
+including stream addresses and tokens in paths), and robots.txt errors follow RFC 9309.
+
+## Test results
+
+All suites pass: the table is in FINAL-REPORT.md section 17. Commands, from `tools/shield-poc`, after
+`node tools/build.js` and `dotnet build native/engine -c Release -o dist/native/engine`:
+`node e2e_v2.mjs chrome` (or `firefox`, `brave`), same for the other `e2e_*.mjs`; `node e2e_join.mjs`;
+`node native/test/engine_test.mjs`; `node tests/download_core.selftest.js`. One run at a time: they share ports 8765 and 8766.
+
+## Partly done
+
+- **Joining video and audio** is tested with WebM only. MP4 and MPEG-TS take the same path; no FFmpeg that reads them is on
+  this computer.
+- **Player detection:** JW Player and Video.js were tested with stand-ins that have their interface; Plyr and Shaka are
+  written but not tested.
+- **"Show the last file" when a queue is empty** is written but not tested (it opens a folder window).
+- **Site Grabber in a background tab** uses worker timers so the browser does not slow it down; the tests cannot show that,
+  because automated browsers switch the slowing off.
+
+## Limits that stay
+
+No DRM, encrypted or live streams, no YouTube, no FTP, no downloads of other desktop programs, no shutdown action. Streams in
+several periods are refused. Edge (policy) and Opera (not installed) are untested.
+
+## Requirements
+
+Node, .NET 10 SDK, Chrome, Firefox and Brave. The device policy blocks new unsigned programs, so the engine runs as
+`dotnet MarquisDownloadEngine.dll`. Stop test engines by program name (`dotnet.exe`), not by command line alone.
+
+## Next task
+
+Nothing in the 2.0 specification is left half-built except what "Partly done" lists. In order of value:
+
+1. **Test joining MP4 and MPEG-TS** once an FFmpeg that reads them is installed: `FFMPEG=<path> node e2e_join.mjs` covers WebM;
+   add an H.264/AAC pair (`Extension` and `Join` in `native/engine/EngineMore.cs` choose the format and the file name).
+2. **Large single-file DASH qualities:** `FetchItem` holds one part (at most 512 MB) in memory. Give a track of one address to
+   the normal segmented download (`DownloadOnce`) and join afterwards.
+3. **DASH in several periods:** refused today (`periods` in `parseMpd`). Joining them needs FFmpeg's concat, one output per period.
+4. Before a store release: permission justifications and a signed engine installer.
