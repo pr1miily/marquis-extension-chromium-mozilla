@@ -128,6 +128,9 @@ try {
     if (again) {
         await ev((w) => { w.document.querySelector('#shieldPopup details.shd-group').open = true; });
         await sleep(300);
+        const plain = await ev((w) => { const r = w.document.getElementById('shieldPopup'); return { rows: r.querySelectorAll('.shd-row').length, hints: r.querySelectorAll('.shd-row-hint').length, text: r.textContent }; });
+        check('Settings are names and controls only; the state and the blocked count stay', plain.rows === 8 && plain.hints === 0 && !/Default for all sites|Set for |blocked today/.test(plain.text)
+            && /up for this site/.test(plain.text) && /blocked on this page/.test(plain.text), plain);
         await ev((w) => w.document.getElementById('shdCosmetic').click());
         await sleep(1000);
         const prof = (await config()).sites['news.test'];

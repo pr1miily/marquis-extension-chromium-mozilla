@@ -8,7 +8,7 @@ import { start, sleep } from './harness.mjs';
 import { fileRoute } from './dl_fixtures.mjs';
 
 const which = process.argv[2] || 'chrome';
-const themes = (process.argv[3] || 'default,light,oled,cyber,dracula,neon,aqua,glass,ghost').split(',');
+const themes = (process.argv[3] || 'default,light,oled,cyber,dracula,neon,aqua,glass,custom-alpha').split(',');
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(HERE, 'shots', 'downloads');
 const DIR = path.join(HERE, 'profiles', `downloads-shots-${which}`);

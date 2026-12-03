@@ -1,5 +1,5 @@
 // My Downloads section of the toolbar popup (tmpl_downloadsSection in Marquis.html): what is downloading now,
-// a quick "add an address" field and the ways into the Download Manager (download_manager.html).
+// a quick "add an address" field and the way into My Downloads (download_manager.html).
 // Everything goes through the worker's DownloadService; live progress over the "downloads" port.
 (() => {
     const root = document.getElementById('downloadsPopup');
@@ -8,8 +8,7 @@
     const { h, icon, btn } = MarquisUI;
     const C = DownloadCore;
     const send = (op, extra = {}) => chrome.runtime.sendMessage({ action: 'dl', op, ...extra }).catch(e => ({ ok: false, error: e.message }));
-    const open = (hash) => send('open', { hash }); // the manager that is already open, or a new one
-    const S = { jobs: new Map(), permissions: {} };
+    const S = { jobs: new Map(), permissions: {}, today: 0 };
     let note = '';
 
     const input = h('input', { class: 'form-control form-control-sm', type: 'url', placeholder: 'Paste a link to a file', 'aria-label': 'Link to a file',
@@ -22,12 +21,12 @@
         if (r.ok) input.value = '';
         render();
     }
-    async function activeTab() { const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); return t; }
 
     function render() {
         const all = [...S.jobs.values()];
         const act = all.filter(j => j.status === 'active'), queued = all.filter(j => j.status === 'queued').length;
-        const today = all.filter(j => j.status === 'completed' && j.completedAt > new Date().setHours(0, 0, 0, 0)).length;
+        // The statistics keep what was cleared from the list; the list has what finished since the popup opened.
+        const today = Math.max(S.today, all.filter(j => j.status === 'completed' && j.completedAt > new Date().setHours(0, 0, 0, 0)).length);
         const recent = [...act, ...all.filter(j => j.status !== 'active').sort((a, b) => (b.completedAt || b.createdAt) - (a.completedAt || a.createdAt))].slice(0, 4);
         const item = (j) => {
             const p = j.size ? Math.min(100, Math.floor((j.received / j.size) * 100)) : null;
@@ -47,21 +46,7 @@
             note && h('div', { class: 'shd-hint', role: 'status', text: note }),
             recent.length ? h('ul', { class: 'mdl-pop-list' }, recent.map(item)) : null,
             h('div', { class: 'shd-links' },
-                h('button', { type: 'button', class: 'shd-link', onclick: () => open('downloads') }, icon('bi-box-arrow-up-right'), 'Open My Downloads'),
-                h('button', { type: 'button', class: 'shd-link', onclick: async () => {
-                    const t = await activeTab();
-                    if (!t || !/^https?:/.test(t.url || '')) { note = 'Open a web page first.'; return render(); }
-                    const r = await send('menu', { tabId: t.id, info: { menuItemId: 'mqdl-page', pageUrl: t.url } });
-                    if (r && r.ok === false) { note = r.error; render(); }
-                } }, icon('bi-list-check'), 'Page links'),
-                h('button', { type: 'button', class: 'shd-link', onclick: async () => {
-                    const t = await activeTab();
-                    open(`site-crawl${t && /^https?:/.test(t.url || '') ? `=${encodeURIComponent(t.url)}` : ''}`);
-                } }, icon('bi-diagram-3'), 'Website files'),
-                h('button', { type: 'button', class: 'shd-link', onclick: async () => {
-                    const t = await activeTab();
-                    open(`media${t && /^https?:/.test(t.url || '') ? `=${t.id}` : ''}`);
-                } }, icon('bi-film'), 'Videos & audio'))].filter(Boolean));
+                h('button', { type: 'button', class: 'shd-link', onclick: () => send('open', { hash: 'downloads' }) }, icon('bi-box-arrow-up-right'), 'Open My Downloads'))].filter(Boolean));
     }
 
     let renderTimer = 0;
@@ -77,4 +62,9 @@
         later();
     });
     render();
+    send('stats').then((r) => {
+        const day = new Date().toLocaleDateString('sv'); // yyyy-mm-dd, the key of the stored days
+        S.today = ((r.days || []).find(d => d.day === day) || {}).completed || 0;
+        if (S.today && document.activeElement !== input) render();
+    });
 })();

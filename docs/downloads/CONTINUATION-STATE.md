@@ -8,6 +8,9 @@ is the comparison with IDM). No new audit is needed.
 - On `main`: 1.0 is `ac96f09`, 2.0 is `2971133`, 2.1 is `aeb2eba` (player recognition, video control, right-click
   menus without the Downloads permission, Site Grabber inside the Download Manager). The commit after it is the interface
   refinement: layered light theme, plain wording, Advanced settings groups. It changed no download behaviour.
+- After that: My Downloads opens from the popup header, and the popup section links only to My Downloads. The list has an X on
+  every finished, failed and cancelled row and one **Clear list** (asks first). Both remove records only; the service refuses
+  to remove a download that still runs, waits, is paused or is scheduled. "Choose links from a page…" is in Add a download.
 - `Marquis Store Images/` stays untracked.
 - New files: `native/engine/EngineMore.cs`, `scripts/timer_worker.js`, `docs/downloads/V2-PARITY-AUDIT.md`, this file, and
   in `tools/shield-poc/`: `e2e_v2.mjs`, `e2e_v2_native.mjs`, `e2e_v2_grabber.mjs`, `e2e_join.mjs` (2.0); `e2e_players.mjs`, `live_players.mjs` and `scripts/site_grabber_redirect.js` (2.1);

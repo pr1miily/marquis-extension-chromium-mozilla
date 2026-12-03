@@ -187,13 +187,13 @@
         if (j.status === 'active') a.push(c('Pause', 'bi-pause-fill', 'pause'));
         if (j.status === 'paused' || (j.status === 'failed' && j.resume && j.resume.canResume)) a.push(c('Resume', 'bi-play-fill', 'resume'));
         if (j.status === 'failed' || j.status === 'canceled') a.push(c(j.backend === 'native' ? 'Try again (continues where it stopped when that is safe)' : 'Try again from the start', 'bi-arrow-clockwise', 'retry'));
-        if (live(j)) a.push(c('Cancel', 'bi-x-lg', 'cancel'));
+        if (live(j)) a.push(c('Cancel', 'bi-slash-circle', 'cancel'));
         if (j.status === 'completed' && j.backend === 'browser' && j.browserId != null) {
             if (j.category !== 'programs') a.push(iconBtn('Open file', 'bi-box-arrow-up-right', () => openFile(j)));
             a.push(c('Show in folder', 'bi-folder2-open', 'show'));
         }
         if (j.status === 'completed' && j.backend === 'native') a.push(c('Show in folder', 'bi-folder2-open', 'show'));
-        if (!live(j)) a.push(iconBtn('Remove from the list (the file stays)', 'bi-x-circle', () => send('control', { id: j.id, cmd: 'remove' })));
+        if (!live(j)) a.push(c('Remove from list (the file stays)', 'bi-x-lg', 'remove'));
         return h('div', { class: 'mdl-actions' }, a);
     }
 
@@ -323,9 +323,9 @@
         const each = async (cmd) => { for (const id of ids) await send('control', { id, cmd }); };
         bulkHost.replaceChildren(h('div', { class: 'shd-actions' }, h('strong', { class: 'small', text: `${ids.length} selected` }),
             btn('Resume', () => each('resume'), 'btn-outline-secondary', 'bi-play-fill'), btn('Pause', () => each('pause'), 'btn-outline-secondary', 'bi-pause-fill'),
-            btn('Try again', () => each('retry'), 'btn-outline-secondary', 'bi-arrow-clockwise'), btn('Cancel', () => each('cancel'), 'btn-outline-secondary', 'bi-x-lg'),
+            btn('Try again', () => each('retry'), 'btn-outline-secondary', 'bi-arrow-clockwise'), btn('Cancel', () => each('cancel'), 'btn-outline-secondary', 'bi-slash-circle'),
             ctl(sel([['', 'Move to queue…'], ...S.queues.map(q => [q.id, q.name])], '', async (v) => { if (!v) return; for (const id of ids) await send('move', { id, queueId: v }); }, 'Move to queue'), '10rem'),
-            btn('Remove from list', async () => { for (const id of ids) if (!live(S.jobs.get(id))) await send('control', { id, cmd: 'remove' }); view.selected.clear(); renderBulk(); }, 'btn-outline-secondary', 'bi-x-circle'),
+            btn('Remove from list', async () => { for (const id of ids) if (!live(S.jobs.get(id))) await send('control', { id, cmd: 'remove' }); view.selected.clear(); renderBulk(); }, 'btn-outline-secondary', 'bi-x-lg'),
             btn('Clear selection', () => { view.selected.clear(); renderList(); }, 'btn-link btn-sm')));
     }
 
@@ -364,15 +364,15 @@
         const sel_ = selectedJobs(), any = sel_.length > 0;
         const bulk = async (cmd, jobs) => { const r = await send('bulk', { ids: jobs.map(j => j.id), cmd }); if (r.failed) flash(`${r.failed} could not be changed.`); };
         const queueNow = view.queue || 'main', q = S.queues.find(x => x.id === queueNow);
-        // Remove = cancel what still runs, then take every selected record off the list (files on disk stay).
-        const del = twoStep('Remove', async () => {
+        // Takes the selected records off the list (files on disk stay); cancels first what still runs, and says so.
+        const del = twoStep(sel_.some(live) ? 'Cancel and remove' : 'Remove', async () => {
             await send('bulk', { ids: sel_.filter(live).map(j => j.id), cmd: 'cancel' });
             const r = await send('bulk', { ids: sel_.map(j => j.id), cmd: 'remove' });
             if (r.failed) flash(`${r.failed} still stopping: choose Remove again in a moment.`);
             view.selected.clear(); renderList();
-        }, 'btn-outline-secondary', 'bi-x-circle');
+        }, 'btn-outline-secondary', 'bi-x-lg');
         del.disabled = !any;
-        del.title = 'Cancel the selected downloads and remove them from the list (files on disk stay)';
+        del.title = 'Remove the selected downloads from the list (the files stay)';
         const b = (label, ic, fn, disabled, title) => btn(label, fn, 'btn-outline-secondary', ic, { disabled: disabled || null, title });
         return h('div', { class: 'mdl-toolbar', role: 'toolbar', 'aria-label': 'Download controls' },
             btn('Add', () => { view.addOpen = true; render(); setTimeout(() => $('dmAddText')?.focus(), 50); }, 'btn-primary', 'bi-plus-lg', { title: 'Add download', 'aria-label': 'Add download' }),
@@ -380,12 +380,19 @@
             b('Pause', 'bi-pause-fill', () => bulk('pause', sel_), !sel_.some(j => j.status === 'active' || j.status === 'queued'), 'Pause the selected downloads'),
             b('Pause all', 'bi-stop-fill', () => bulk('pause', [...S.jobs.values()].filter(j => j.status === 'active' || j.status === 'queued')), ![...S.jobs.values()].some(j => j.status === 'active' || j.status === 'queued')),
             del,
-            b('Clear finished', 'bi-check2-all', () => send('clearHistory'), ![...S.jobs.values()].some(j => j.status === 'completed' || j.status === 'canceled'), 'Remove finished downloads from the list (files stay)'),
+            b('Clear list', 'bi-eraser', clearList, [...S.jobs.values()].every(live), 'Remove finished, failed and cancelled downloads from the list (the files stay)'),
             ctl(sel([['', 'Move to queue…'], ...S.queues.map(x => [x.id, x.name])], '', async (v) => { if (v) await send('bulk', { ids: sel_.map(j => j.id), cmd: 'move', queueId: v }); }, 'Add selected to queue', { disabled: !any || null }), '10rem'),
             q && (q.running ? b('Stop queue', 'bi-stop-circle', () => send('queueRun', { id: q.id, running: false }), false, `Stop the queue ${q.name}`) : b('Start queue', 'bi-play-circle', () => send('queueRun', { id: q.id, running: true }), false, `Start the queue ${q.name}`)),
             h('span', { class: 'mdl-toolbar-gap' }),
             ...[['Download Queues', 'bi-calendar-week', '#queues'], ['Settings', 'bi-gear', '#settings'], ['Videos & Audio', 'bi-film', '#media'], ['Find Website Files', 'bi-diagram-3', '#site-crawl']].map(([label, ic, href]) =>
                 h('a', { class: 'mq-icon-btn', href, title: label }, icon(ic), h('span', { class: 'visually-hidden', text: label }))));
+    }
+
+    function clearList() {
+        const count = [...S.jobs.values()].filter(j => !live(j)).length;
+        const d = dialog('Clear list?', [h('p', { class: 'mb-1', text: `This removes ${count} finished, failed or cancelled download${count === 1 ? '' : 's'} from the list. The files stay on your device.` }),
+            h('p', { class: 'mdl-sub mb-0', text: 'Running, waiting, paused and scheduled downloads stay in the list.' })],
+        [btn('Keep the list', () => d.close()), btn('Clear list', async () => { d.close(); const r = await send('clearHistory'); if (!r.ok) flash(r.error); }, 'btn-primary', 'bi-eraser')]);
     }
 
     // Floating panel at a point (row menu, column chooser): closes on outside click, Escape, scroll; arrow keys move.
@@ -423,14 +430,14 @@
             (j.status === 'active' || j.pausedBy === 'quota') && item(j.pausedBy === 'quota' ? 'Keep paused' : 'Pause', 'bi-pause-fill', ctlr('pause')),
             (j.status === 'paused' || (j.status === 'failed' && j.resume.canResume)) && item('Resume', 'bi-play-fill', ctlr('resume')),
             (j.status === 'failed' || j.status === 'canceled') && item('Try again', 'bi-arrow-clockwise', ctlr('retry')),
-            live(j) && item('Cancel', 'bi-x-lg', ctlr('cancel')),
+            live(j) && item('Cancel', 'bi-slash-circle', ctlr('cancel')),
             h('hr'),
             item('Progress…', 'bi-activity', () => openProgress(id)),
             item('Properties…', 'bi-sliders', () => openProps(id)),
             item('Copy link', 'bi-clipboard', () => navigator.clipboard.writeText(j.url).then(() => flash('Link copied.', 'success'))),
             ...S.queues.filter(q => q.id !== j.queueId).map(q => item(`Move to ${q.name}`, 'bi-list-ol', () => send('move', { id, queueId: q.id }), done)),
             h('hr'),
-            !live(j) && item('Remove from list', 'bi-x-circle', ctlr('remove'))), x, y);
+            !live(j) && item('Remove from list', 'bi-x-lg', ctlr('remove'))), x, y);
     }
 
     function columnChooser(anchor) {
@@ -689,7 +696,8 @@
         const at = h('input', { type: 'datetime-local', class: 'form-control form-control-sm', style: 'width:13rem', title: 'Start at this time, even if the browser is closed', 'aria-label': 'Start at', hidden: backend !== 'native', onchange: (e) => { startAt = e.target.value; } });
         one.replaceChildren(name, note, sum, btn('More options…', details_, 'btn-outline-secondary', 'bi-info-circle', { title: 'See the size, and choose the folder, category and more' }));
         update();
-        return panel('Add a download', 'Paste a link to a file. You can also drop links anywhere on this page.', iconBtn('Close', 'bi-x-lg', () => { view.addOpen = false; render(); }),
+        return panel('Add a download', 'Paste a link to a file. You can also drop links anywhere on this page.',
+            [btn('Choose links from a page…', choosePage, 'btn-outline-secondary', 'bi-list-check', { title: 'Pick an open page and choose which of its links to download' }), iconBtn('Close', 'bi-x-lg', () => { view.addOpen = false; render(); })],
             body(ta, info,
                 h('div', { class: 'mdl-add-row' },
                     ctl(sel(S.queues.map(q => [q.id, q.name]), queue, (v) => { queue = v; }, 'Queue'), '9rem'),
@@ -710,6 +718,21 @@
                 btn('Rename…', () => { one.hidden = false; nameInput.focus(); showResult(h('div', { class: 'mdl-sub', text: 'Type the new name, then choose Download.' })); }, 'btn-outline-secondary'),
                 twoStep('Replace the existing file', () => again({ duplicate: 'allow', conflict: 'overwrite' }), 'btn-outline-danger', 'bi-arrow-repeat'));
         }
+    }
+
+    const webTabs = async () => (await chrome.tabs.query({})).filter(t => /^https?:/.test(t.url || ''));
+    const tabName = (t) => `${C.hostOf(t.url)}: ${(t.title || '').slice(0, 70)}`;
+    // An open page whose links go to the link picker below, like the right-click "Choose links on this page".
+    async function choosePage() {
+        const tabs = (await webTabs()).sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0)); // the page you came from first
+        if (!tabs.length) return flash('No web pages are open. Open the page in another tab, then come back.');
+        let tab = tabs[0];
+        const d = dialog('Choose links from a page', field('Open page', ctl(sel(tabs.map(t => [t.id, tabName(t)]), tab.id, (v) => { tab = tabs.find(t => t.id === Number(v)); }, 'Open page'), '100%')),
+            [btn('Cancel', () => d.close()), btn('Show links', async () => {
+                d.close();
+                const r = await send('menu', { tabId: tab.id, info: { menuItemId: 'mqdl-page', pageUrl: tab.url } });
+                if (r && r.ok === false) flash(r.error);
+            }, 'btn-primary', 'bi-list-check')]);
     }
 
     // Link picker: links from a page or a selection (right-click), chosen here, added in one go.
@@ -786,14 +809,14 @@
     // ---------- Media (scanned on request; streams and protected media are only labelled) ----------
     const mediaView = { tabId: null, result: null, busy: false };
     async function media() {
-        const tabs = (await chrome.tabs.query({})).filter(t => /^https?:/.test(t.url || ''));
+        const tabs = await webTabs();
         const scan = async () => { mediaView.busy = true; mediaView.result = null; render(); mediaView.result = await send('mediaScan', { tabId: mediaView.tabId }); mediaView.busy = false; render(); };
         const asked = /media=(\d+)/.exec(location.hash);
         if (asked) { mediaView.tabId = Number(asked[1]); history.replaceState(null, '', '#media'); setTimeout(scan, 0); }
         if (!tabs.some(t => t.id === mediaView.tabId)) mediaView.tabId = tabs.length ? (tabs.find(t => t.active) || tabs[0]).id : null;
         const picker = panel('Choose a page', 'Pick an open tab, then choose Find videos. If something cannot be downloaded, Marquis tells you why.',
             btn(mediaView.busy ? 'Looking…' : 'Find videos', scan, 'btn-primary', 'bi-search', { disabled: mediaView.busy || !tabs.length }),
-            tabs.length ? h('div', { class: 'shd-form' }, ctl(sel(tabs.map(t => [t.id, `${C.hostOf(t.url)}: ${(t.title || '').slice(0, 70)}`]), mediaView.tabId, (v) => { mediaView.tabId = Number(v); mediaView.result = null; render(); }, 'Tab'), '100%'))
+            tabs.length ? h('div', { class: 'shd-form' }, ctl(sel(tabs.map(t => [t.id, tabName(t)]), mediaView.tabId, (v) => { mediaView.tabId = Number(v); mediaView.result = null; render(); }, 'Tab'), '100%'))
                 : body(empty('No web pages are open. Open the page with the video in another tab, then come back.', 'bi-window')));
         const r = mediaView.result;
         if (!r) return picker;
@@ -949,8 +972,7 @@
         const since = Date.now() - 30 * 864e5;
         const recent = days.filter(d => new Date(`${d.day}T12:00:00`).getTime() >= since);
         const sum = (k) => recent.reduce((a, d) => a + (d[k] || 0), 0);
-        const done = [...S.jobs.values()].filter(j => j.status === 'completed' && j.startedAt && j.completedAt > since && j.size);
-        const avg = done.length ? done.reduce((a, j) => a + j.size, 0) / Math.max(1, done.reduce((a, j) => a + (j.completedAt - j.startedAt), 0) / 1000) : 0;
+        const avg = sum('ms') ? sum('bytes') / Math.max(1, sum('ms') / 1000) : 0; // from the stored days: clearing the list keeps it
         if (!recent.length) return panel('Nothing to show yet', 'Your numbers appear here once a download finishes. They stay on this device for 90 days.', null, body(empty('Nothing downloaded in the last 30 days.', 'bi-bar-chart')));
         const series = [];
         for (let i = 29; i >= 0; i--) { const key = DownloadStoreDay(Date.now() - i * 864e5); series.push({ day: key, value: (days.find(d => d.day === key) || {}).completed || 0 }); }
@@ -960,7 +982,7 @@
         return [h('div', { class: 'shd-tiles' },
             tile('bi-check2-circle', 'Completed', n(sum('completed')), 'last 30 days'),
             tile('bi-hdd', 'Downloaded', C.fmtBytes(sum('bytes')) || '0 B', 'last 30 days'),
-            tile('bi-speedometer', 'Average speed', avg ? C.fmtSpeed(avg) : 'n/a', done.length ? `over ${done.length} finished download${done.length === 1 ? '' : 's'}` : 'no finished downloads yet'),
+            tile('bi-speedometer', 'Average speed', avg ? C.fmtSpeed(avg) : 'n/a', avg ? 'last 30 days' : 'no finished downloads yet'),
             tile('bi-exclamation-octagon', 'Failed', n(sum('failed')), 'last 30 days')),
         panel('Completed downloads per day', 'Last 30 days.', null, body(chart(series, 'Completed downloads'))),
         h('div', { class: 'row g-3' },
@@ -1018,12 +1040,11 @@
             tag('opt-perm', panel('Permissions', 'Your browser asks before Marquis gets a permission. You can take it back here.', null,
                 perm('downloads', 'Manage downloads', 'Start, pause and resume downloads.', 'bi-download'),
                 perm('downloads.open', 'Open finished files from this page', 'Without it, use Show in folder. Programs are never opened from here.', 'bi-box-arrow-up-right'))),
-            tag('opt-data', panel('Your list', 'The list of your downloads stays in this browser. Clearing it does not delete your files.', null,
+            tag('opt-data', panel('Your list', 'The list of your downloads stays in this browser.', null,
                 h('div', { class: 'shd-actions' },
                     btn('Save as spreadsheet (CSV)', exportCsv, 'btn-outline-secondary', 'bi-filetype-csv'),
                     btn('Save links (text)', exportUrls, 'btn-outline-secondary', 'bi-file-earmark-text', { title: 'One link per line, to open in another browser. Private parts of the links are removed.' }),
-                    btn('Add links from a file…', importUrls, 'btn-outline-secondary', 'bi-upload', { title: 'A text file with one link per line. Nothing starts by itself.' }),
-                    twoStep('Clear finished downloads from the list', async () => { const r = await send('clearHistory'); flash(`Removed ${r.removed || 0} from the list. Your files stay.`, 'success'); }, 'btn-outline-danger', 'bi-trash')))),
+                    btn('Add links from a file…', importUrls, 'btn-outline-secondary', 'bi-upload', { title: 'A text file with one link per line. Nothing starts by itself.' })))),
             advanced('Automatic downloads, keyboard shortcuts, data limits and the download engine. Most people never need these.', { class: 'mdl-advanced', id: 'opt-advanced', open: view.advanced, ontoggle: (e) => { view.advanced = e.target.open; } },
                 nav('Advanced sections', [['opt-status', 'What works now'], ['opt-info', 'Before downloading'], ['opt-auto', 'Automatic and shortcuts'], ['opt-quota', 'Limits'], ['opt-engine', 'Download engine'],
                     ...(engineOn ? [['opt-conn', 'Connections'], ['opt-servers', 'Servers'], ['opt-proxy', 'Proxy'], ['opt-safety', 'Safety and media']] : [])]),

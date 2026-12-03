@@ -478,6 +478,8 @@ const DownloadService = (() => {
         if (start && (job.startedAt == null || job.status === 'canceled')) return again();
         if (cmd === 'cancel' && job.startedAt == null) { if (live(job)) await finishCanceled(job); return { ok: true }; }
         const r = await NativeBridge.control(job, cmd);
+        // The engine is gone or forgot this download: only the record is left to cancel.
+        if (cmd === 'cancel' && !r.ok && live(job) && (r.code === 'NO_JOB' || !NativeBridge.ready())) { await finishCanceled(job); return { ok: true }; }
         return !r.ok && start && r.code === 'NO_JOB' ? again() : r;
     }
     async function control(id, cmd) {
@@ -526,8 +528,7 @@ const DownloadService = (() => {
                 return { ok: true };
             }
             if (cmd === 'remove') {
-                if (live(job) && job.backend === 'native' && typeof NativeBridge !== 'undefined') await NativeBridge.control(job, 'cancel');
-                if (live(job) && job.browserId != null) await d.cancel(job.browserId).catch(() => {});
+                if (live(job)) return { ok: false, error: 'Cancel this download first, then remove it from the list.' };
                 S.jobs.delete(id);
                 await DownloadStore.del('jobs', id);
                 post({ type: 'removed', ids: [id] });
@@ -755,9 +756,10 @@ const DownloadService = (() => {
         return { ok: true };
     }
 
+    // Records only: no file is deleted, and a download that runs, waits, is paused or is scheduled stays.
     async function clearHistory() {
         await load();
-        const ids = [...S.jobs.values()].filter(j => j.status === 'completed' || j.status === 'canceled').map(j => j.id);
+        const ids = [...S.jobs.values()].filter(j => !live(j)).map(j => j.id);
         ids.forEach(id => S.jobs.delete(id));
         await DownloadStore.del('jobs', ids);
         post({ type: 'removed', ids });
@@ -870,7 +872,11 @@ const DownloadService = (() => {
             const selection = info.menuItemId === 'mqdl-selection';
             const links = await pageLinks(tab, info.frameId, selection).catch(() => null);
             const found = links && links.length ? links : (selection ? (typeof MarquisUrlList !== 'undefined' ? MarquisUrlList.extract(info.selectionText || '') : []).map(url => ({ url, text: '' })) : []);
-            if (!found.length) return notifyFn({ id: 'dl_nolinks', source: 'downloads', level: 'info', title: 'No downloadable links', message: selection ? 'The selection has no web links.' : 'This page has no web links.' });
+            if (!found.length) {
+                const error = selection ? 'The selection has no web links.' : 'This page has no web links.';
+                notifyFn({ id: 'dl_nolinks', source: 'downloads', level: 'info', title: 'No downloadable links', message: error });
+                return { ok: false, error };
+            }
             if (selection && found.length === 1) return captureOne({ url: found[0].url, referrer, source: 'selection' });
             return openPicker(found, referrer, selection ? 'selection' : 'links', info.pageUrl || '');
         }

@@ -28,10 +28,9 @@
     const select = (id, label, options, value, onchange) => h('div', { class: 'shd-ctl' },
         h('select', { class: 'form-select form-select-sm', id, 'aria-label': label, onchange: (e) => onchange(e.target.value) },
             options.map(([v, t]) => h('option', { value: v, selected: v === value, text: t }))));
-    // Setting row: icon, label (a <label> when the control is one input), optional hint, control.
-    const row = (iconName, label, control, hint, forId) => h('div', { class: 'shd-row' }, icon(iconName),
-        h('div', { class: 'shd-row-text' }, h(forId ? 'label' : 'div', { class: 'shd-row-label', for: forId, text: label }), hint && h('div', { class: 'shd-row-hint', text: hint })),
-        control);
+    // Setting row: icon, label (a <label> when the control is one input), control.
+    const row = (iconName, label, control, forId) => h('div', { class: 'shd-row' }, icon(iconName),
+        h('div', { class: 'shd-row-text' }, h(forId ? 'label' : 'div', { class: 'shd-row-label', for: forId, text: label })), control);
     const openPage = (hash, tabId) => chrome.tabs.create({ url: chrome.runtime.getURL(`shield.html${tabId ? `?tab=${tabId}` : ''}#${hash}`) });
     const CATEGORY = { ads: 'Ads', privacy: 'Trackers', malware: 'Malicious', annoyances: 'Annoyances', cookies: 'Cookie notices', compatibility: 'Site fixes',
         regional: 'Regional ads', video: 'Video ads', custom: 'Your filters', unattributed: 'Unidentified', other: 'Other' };
@@ -71,9 +70,8 @@
     async function render() {
         [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
         const site = tab && ShieldCore.hostOf(tab.url || '');
-        const [config, blocklist, stats] = await Promise.all([ShieldCore.load(), SiteBlocklist.load(), ShieldStats.load()]);
+        const [config, blocklist] = await Promise.all([ShieldCore.load(), SiteBlocklist.load()]);
         const state = !site ? 'none' : SiteBlocklist.match(blocklist, site) ? 'blocked' : !config.enabled ? 'off' : ShieldCore.siteOff(config, site) ? 'down' : 'on';
-        const today = Object.values(ShieldStats.summary(stats, 1).blocked).reduce((a, b) => a + b, 0);
         const matches = site ? ShieldCore.siteMatches(config, site) : [];
         const allowEntry = matches.find(s => s.off);
         const pending = matches.find(s => s.temp && s.temp.length && s.until);
@@ -102,27 +100,22 @@
             // Writes on this host only (never a parent, so other sites keep theirs); the inherited value removes the override.
             const set = (k, v) => ShieldCore.setProfile(site, { [k]: v === inherited(k) ? null : v });
             changed = OPTION_KEYS.some(k => matches.some(x => x.host === site && x[k] !== undefined));
-            const tag = (k) => eff(k).source === 'site' ? ` Set for ${eff(k).host}.` : ' Default for all sites.';
             const caps = ShieldPrivacy.caps();
             const ask = (permission) => permission ? chrome.permissions.request({ permissions: [permission] }).catch(() => false) : Promise.resolve(true);
             siteRows = [h('div', { class: 'shd-group-title', text: `Only on ${site}` }),
-                row('bi-eye-slash', 'Hide ad spaces', sw('shdCosmetic', 'Hide ad spaces', eff('cosmetic').value, (v) => set('cosmetic', v)),
-                    'Removes banners and empty ad frames.' + tag('cosmetic'), 'shdCosmetic'),
-                row('bi-code-slash', 'Anti-adblock fixes', sw('shdScriptlets', 'Anti-adblock fixes', eff('scriptlets').value, (v) => set('scriptlets', v)),
-                    'Small fixes from the filter lists that stop ad walls.' + tag('scriptlets'), 'shdScriptlets'),
-                row('bi-play-btn', 'Video ad protection', sw('shdVideo', 'Video ad protection', eff('video').value, (v) => set('video', v), { disabled: !config.video.enabled }),
-                    config.video.enabled ? 'Ad SDK stand-in and the player\'s own Skip button.' + tag('video') : 'Off for all sites (Marquis Shield, Video Protection).', 'shdVideo'),
+                row('bi-eye-slash', 'Hide ad spaces', sw('shdCosmetic', 'Hide ad spaces', eff('cosmetic').value, (v) => set('cosmetic', v)), 'shdCosmetic'),
+                row('bi-code-slash', 'Anti-adblock fixes', sw('shdScriptlets', 'Anti-adblock fixes', eff('scriptlets').value, (v) => set('scriptlets', v)), 'shdScriptlets'),
+                row('bi-play-btn', 'Video ad protection', sw('shdVideo', 'Video ad protection', eff('video').value, (v) => set('video', v), { disabled: !config.video.enabled }), 'shdVideo'),
                 row('bi-filetype-js', 'Block JavaScript', sw('shdJs', 'Block JavaScript', eff('js').value === 'block', async (v) => {
                     // The permission prompt must come straight from the click.
                     if (v && !(await ask(caps.js.permission))) return render();
                     set('js', v ? 'block' : 'allow');
-                }, { disabled: caps.js.level === 'unsupported' }), 'Many sites need JavaScript; turn it back on if this one breaks.' + tag('js'), 'shdJs'),
+                }, { disabled: caps.js.level === 'unsupported' }), 'shdJs'),
                 row('bi-clock-history', 'Forget me when I close this site', sw('shdForget', 'Forget me when I close this site', eff('forget').value, async (v) => {
                     if (v && !(await ask(caps.forget.permission))) return render();
                     set('forget', v);
-                }), 'Clears its cookies and storage after its last tab closes; you will be signed out.', 'shdForget'),
-                row('bi-layers', 'Hiding strength', select('shdLevel', 'Hiding strength', [['standard', 'Standard'], ['aggressive', 'Aggressive']], eff('level').value, (v) => set('level', v)),
-                    'Element hiding only.'),
+                }), 'shdForget'),
+                row('bi-layers', 'Hiding strength', select('shdLevel', 'Hiding strength', [['standard', 'Standard'], ['aggressive', 'Aggressive']], eff('level').value, (v) => set('level', v))),
                 row('bi-diagram-3', 'Third-party requests', select('shdBlock3p', 'Third-party requests', [['lists', 'As filter lists'], ['scripts', 'Block scripts'], ['all', 'Block all']], eff('block3p').value,
                     (v) => set('block3p', v))),
                 changed && h('div', { class: 'shd-actions' }, btn('Use the defaults on this site', 'bi-arrow-counterclockwise',
@@ -135,8 +128,7 @@
             row('bi-globe2', 'Shield on all sites',
                 h('div', { class: 'd-flex align-items-center gap-3' },
                     select('shieldMode', 'Blocking mode', [['standard', 'Standard'], ['aggressive', 'Aggressive'], ['adblock', 'Adblock-Only'], ['custom', 'Custom']], config.mode, (v) => ShieldCore.setMode(v)),
-                    sw('shieldOn', 'Shield on all sites', config.enabled, (v) => ShieldCore.update({ enabled: v }))),
-                `${n(today)} requests blocked today on this device.`),
+                    sw('shieldOn', 'Shield on all sites', config.enabled, (v) => ShieldCore.update({ enabled: v })))),
             h('div', { class: 'shd-links' },
                 h('button', { type: 'button', class: 'shd-link', onclick: () => openPage('statistics') }, icon('bi-bar-chart'), 'Statistics'),
                 h('button', { type: 'button', class: 'shd-link', onclick: () => openPage('sites') }, icon('bi-globe2'), 'Sites'),

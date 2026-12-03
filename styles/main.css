@@ -2137,7 +2137,7 @@ body,
 .mdl-actions .mq-icon-btn { min-width: 1.75rem; min-height: 1.75rem; }
 .mdl-toolbar .mq-icon-btn { min-width: 1.75rem; }
 .mdl-split-main { container-type: inline-size; }
-@container (max-width: 44rem) { .mdl-col-speed, .mdl-col-eta { display: none; } } /* the status stays in view */
+@container (max-width: 48rem) { .mdl-col-speed, .mdl-col-eta { display: none; } } /* the status stays in view */
 @container (max-width: 60rem) { .mdl-detail-controls { grid-template-columns: auto minmax(0, 1fr); max-width: 30rem; } }
 .mdl-details { position: sticky; left: 0; max-width: 100cqi; }
 

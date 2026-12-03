@@ -180,6 +180,21 @@ try {
         check('Picker adds the chosen links (source: page links)', await until(async () => (await jobs()).filter(j => j.source === 'links').length === 3));
     }
 
+    // The same picker from inside My Downloads: pick an open page first.
+    await page.evaluate(() => { location.hash = 'downloads'; });
+    await sleep(600);
+    await page.evaluate(() => document.getElementById('dmAddBtn').click());
+    await sleep(400);
+    await clickText(page, 'Choose links from a page…');
+    await sleep(500);
+    const offered = await page.evaluate((id) => { const s = document.querySelector('dialog select'); s.value = String(id); s.dispatchEvent(new Event('change')); return s.value === String(id); }, tabId);
+    await clickText(page, 'Show links', 'dialog');
+    const inside = await until(async () => {
+        for (const p of await t.browser.pages()) if (await p.evaluate(() => /download_manager\.html/.test(location.href) && /Choose links from site\.test/.test(document.body.innerText) && document.querySelectorAll('.mdl-pick-item').length === 3).catch(() => false)) return p;
+    });
+    check('My Downloads: "Choose links from a page" opens the picker for an open page', offered && !!inside);
+    if (inside) await inside.evaluate(() => [...document.querySelectorAll('.shd-panel')].find(x => /Choose links from site/.test(x.innerText)).querySelector('button[aria-label="Close"]').click());
+
     // Drag and drop of a link onto the page.
     await page.evaluate(() => { location.hash = 'downloads'; });
     await sleep(600);
@@ -202,18 +217,55 @@ try {
     await sleep(800);
     await page.evaluate(() => { const l = [...document.querySelectorAll('.shd-row')].find(r => r.innerText.startsWith('Button on videos')); l.querySelector('input').click(); });
     check('Settings: switching it on registers the page script again', await until(pageScript));
-    const before = (await jobs()).length;
-    await sleep(800);
-    await clickText(page, 'Clear finished downloads from the list');
-    await clickText(page, 'Click again: Clear finished downloads from the list');
-    check('Clear history (two-step) removes finished records', await until(async () => (await jobs()).length < before));
+
+    // The X on a row and Clear list take records off the list only: no file, no running download and no statistic changes.
+    await dl({ op: 'queueRun', id: 'priority', running: false });
+    const add = async (file, more = {}) => (await dl({ op: 'add', req: { url: `${F}/${file}`, ...more } })).job.id;
+    const status = async (id) => ((await jobs()).find(j => j.id === id) || {}).status;
+    const stay = { active: await add('runs.bin?size=9000000&rate=90000'), queued: await add('waits.bin?size=900', { queueId: 'priority' }), paused: await add('later.bin?size=900', { paused: true }) };
+    const failed = await add('bad.bin?status=404'), failed2 = await add('bad2.bin?status=404'), canceled = await add('stopped.bin?size=9000000&rate=90000');
+    await until(async () => (await status(canceled)) === 'active');
+    await dl({ op: 'control', id: canceled, cmd: 'cancel' });
+    await until(async () => (await status(failed)) === 'failed' && (await status(failed2)) === 'failed' && (await status(canceled)) === 'canceled' && (await status(stay.active)) === 'active');
+    await page.evaluate(() => { location.hash = 'downloads'; });
+    await sleep(1200);
+    const rowX = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.mdl-table tr[data-id]')].map(r => [r.dataset.id, /^Remove from list/.test(r.querySelector('.mdl-actions').lastChild.title)])));
+    const all = await jobs(), x = await rowX();
+    check('Row X: last on every finished, failed and cancelled row, on no other', all.every(j => x[j.id] === ['completed', 'failed', 'canceled'].includes(j.status)), all.map(j => [j.filename, j.status, x[j.id]]));
+    const named = all.find(j => j.filename === 'My file.bin' && j.status === 'completed').id;
+    const pressed = [];
+    for (const id of [named, failed, canceled]) {
+        await page.evaluate((id) => document.querySelector(`.mdl-table tr[data-id="${id}"] .mdl-actions`).lastChild.click(), id);
+        pressed.push(!!(await until(async () => !(await status(id)) && !(await page.evaluate((id) => !!document.querySelector(`.mdl-table tr[data-id="${id}"]`), id)), 5000)));
+    }
+    check('Row X: one click removes a finished, a failed and a cancelled record; the file stays', pressed.every(Boolean) && fs.existsSync(path.join(DIR, 'My file.bin')), pressed);
+    const refused = await dl({ op: 'control', id: stay.active, cmd: 'remove' });
+    check('Removing never cancels a running download', refused.ok === false && (await status(stay.active)) === 'active', refused);
+    const saved = async () => { const s = await dl({ op: 'snapshot' }); return JSON.stringify([(await dl({ op: 'stats' })).days, s.settings, s.queues]); };
+    const before = (await jobs()).length, kept = await saved(), files = fs.readdirSync(DIR).length;
+    await clickText(page, 'Clear list');
+    await sleep(400);
+    const ask = await page.evaluate(() => document.querySelector('dialog')?.innerText || '');
+    await clickText(page, 'Keep the list', 'dialog');
+    await sleep(400);
+    check('Clear list asks first and says the files stay', /files stay on your device/.test(ask) && (await jobs()).length === before, ask);
+    await clickText(page, 'Clear list');
+    await sleep(400);
+    await clickText(page, 'Clear list', 'dialog');
+    const left = await until(async () => { const js = await jobs(); return js.length === 3 && js; });
+    check('Clear list: finished, failed and cancelled records go; running, waiting and paused downloads stay as they are',
+        left && Object.entries(stay).every(([s, id]) => left.find(j => j.id === id)?.status === s), (await jobs()).map(j => [j.filename, j.status]));
+    check('Clear list: the page follows at once; files, statistics, settings and queues stay', await until(async () => Object.keys(await rowX()).length === 3, 5000) && (await saved()) === kept && fs.readdirSync(DIR).length === files);
 
     // Popup section.
     const popup = await openExt('/Marquis.html', errors);
     await popup.evaluate(() => { const s = document.getElementById('menuSelector'); s.value = 'downloadsSection'; s.dispatchEvent(new Event('change', { bubbles: true })); });
     await sleep(1500);
-    const pop = await popup.evaluate(() => document.getElementById('downloadsPopup')?.innerText || '');
-    check('Popup: section shows the count, the add field and the links', /downloads? running/.test(pop) && /Open My Downloads/.test(pop) && /Website files/.test(pop), pop.slice(0, 200));
+    const pop = await popup.evaluate(() => { const r = document.getElementById('downloadsPopup'); return { text: r?.innerText || '', input: !!r?.querySelector('input'), links: [...(r?.querySelectorAll('.shd-link') || [])].map(b => b.textContent.trim()), today: Number(r?.querySelector('.shd-split li:last-child b')?.textContent) }; });
+    check('Popup: the count, the add field and one link, Open My Downloads', /downloads? running/.test(pop.text) && pop.input && pop.links.join() === 'Open My Downloads', pop);
+    check('Popup: "done today" still counts what was cleared from the list', pop.today >= 5, pop.today);
+    const nav = await page.evaluate(() => document.body.innerText);
+    check('My Downloads still leads to Videos & Audio and Find Website Files', /Videos & Audio/.test(nav) && /Scan Website/.test(nav) && /Found Files/.test(nav));
     check('No script errors on the pages', errors.length === 0, errors);
 } catch (e) {
     check('harness', false, String(e && e.stack || e));

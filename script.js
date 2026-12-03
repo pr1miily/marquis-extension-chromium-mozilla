@@ -99,7 +99,7 @@ document.addEventListener("DOMContentLoaded", async function () {
         kanbanSection:          ['scripts/sortable.min.js', 'scripts/kanban_store.js', 'scripts/kanban.js'],
         workspaceSection:       ['scripts/workspace.js'],
         focusSection:           ['scripts/focus_timer.js', 'scripts/focus.js'],
-        shieldSection:          ['scripts/shield.js', 'scripts/site_blocklist.js', 'scripts/shield_stats.js', 'scripts/shield_privacy.js', 'scripts/shield_popup.js'],
+        shieldSection:          ['scripts/shield.js', 'scripts/site_blocklist.js', 'scripts/shield_privacy.js', 'scripts/shield_popup.js'],
         stickyNotesSection:     ['scripts/sticky_notes.js'],
         diffCheckerSection:     ['scripts/diffchecker.min.js', 'scripts/diffchecker.js'],
         weatherSection:         ['scripts/weather.js'],

@@ -89,8 +89,8 @@ try {
 
     // Toolbar
     const tb = await page.evaluate(() => [...document.querySelectorAll('.mdl-toolbar button, .mdl-toolbar a')].map(b => b.getAttribute('aria-label') || b.textContent.trim()));
-    check('Toolbar: Add download, Resume, Pause, Pause all, Remove, Clear finished, queue, Download Queues, Settings, Videos & Audio, Find Website Files',
-        ['Add download', 'Resume', 'Pause', 'Pause all', 'Remove', 'Clear finished', 'Download Queues', 'Settings', 'Videos & Audio', 'Find Website Files'].every(x => tb.includes(x)) && tb.some(x => /queue/.test(x)), tb);
+    check('Toolbar: Add download, Resume, Pause, Pause all, Remove, Clear list, queue, Download Queues, Settings, Videos & Audio, Find Website Files',
+        ['Add download', 'Resume', 'Pause', 'Pause all', 'Remove', 'Clear list', 'Download Queues', 'Settings', 'Videos & Audio', 'Find Website Files'].every(x => tb.includes(x)) && tb.some(x => /queue/.test(x)), tb);
     check('Toolbar: Resume and Pause are disabled with nothing selected', await page.evaluate(() => ['Resume', 'Pause'].every(l => [...document.querySelectorAll('.mdl-toolbar button')].find(b => b.textContent.trim() === l).disabled)));
 
     // Sorting by a column header (saved in settings), both directions
