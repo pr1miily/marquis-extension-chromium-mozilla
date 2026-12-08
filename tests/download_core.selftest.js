@@ -90,6 +90,19 @@ check('nextAt: bad input', D.nextAt('25:00', [1], base) === null && D.nextAt('10
 const S2 = { intercept: { enabled: true, exts: ['zip'], mimes: ['video/'], minSizeKB: 0, maxSizeKB: 100, excludeSites: [], excludeUrls: [] } };
 check('intercept: MIME rule matches a file with another extension', D.intercepts({ url: 'https://a.com/watch', filename: 'clip', mime: 'video/mp4', totalBytes: 5000 }, S2) === true);
 check('intercept: maximum size', D.intercepts({ url: 'https://a.com/f.zip', filename: 'f.zip', totalBytes: 200 * 1024 }, S2) === false);
+// v2 (2026-12-08): no file-type lists = every file type; the defaults capture; private windows never
+const ALL = { intercept: D.DEFAULT_SETTINGS.intercept };
+check('intercept v2: on by default, every file type', ALL.intercept.enabled === true && ['a.qzx9', 'b.exe', 'c', 'd.tar.gz', 'e.msi', 'f.jpg', 'g.mp3'].every(f => D.intercepts({ url: `https://a.com/dl/${f}`, filename: f, totalBytes: 1 }, ALL)));
+check('intercept v2: unknown content type and no ending in the address', D.intercepts({ url: 'https://a.com/getfile?id=7', filename: 'invoice.docx', mime: 'application/x-totally-unknown', totalBytes: 0 }, ALL));
+check('intercept v2: private-window downloads never, even with capture on', D.intercepts({ url: 'https://a.com/f.zip', filename: 'f.zip', incognito: true }, ALL) === false);
+const v1 = D.migrateSettings({ intercept: { enabled: false, exts: ['exe', 'msi', 'zip', 'rar', '7z', 'iso', 'dmg', 'pdf', 'mp4', 'mkv', 'mp3'], excludeSites: ['x.com'] }, floating: true });
+check('migrateSettings: v1 "off" kept, old default endings become every type, offer shown once', v1.v === 2 && v1.intercept.enabled === false && !v1.intercept.exts.length
+    && v1.intercept.asked === false && v1.intercept.excludeSites[0] === 'x.com' && v1.floating === true, v1);
+const v1on = D.migrateSettings({ intercept: { enabled: true, exts: ['pdf'] } });
+check('migrateSettings: v1 "on" with the user\'s own endings kept as they were, not asked again', v1on.intercept.enabled === true && v1on.intercept.exts.join() === 'pdf' && v1on.intercept.asked === true, v1on);
+const v2off = { v: 2, intercept: { enabled: false, asked: true, exts: [] } };
+check('migrateSettings: a v2 user who turned capture off stays off', D.migrateSettings(v2off).intercept.enabled === false && D.migrateSettings(v2off) !== v2off);
+check('migrateSettings: nothing saved (new user) adds nothing, so the defaults apply', JSON.stringify(D.migrateSettings(undefined)) === '{}');
 check('keyMatch: exact modifier set', D.keyMatch('shift+alt', { shiftKey: true, altKey: true }) && !D.keyMatch('shift+alt', { shiftKey: true, altKey: true, ctrlKey: true }) && !D.keyMatch('', { altKey: true }));
 check('nextStart: once on a date, never in the past', D.nextStart({ enabled: true, mode: 'once', date: '2026-12-05', start: '08:15' }, base) === new Date(2026, 11, 5, 8, 15).getTime()
     && D.nextStart({ enabled: true, mode: 'once', date: '2026-12-01', start: '08:15' }, base) === null);

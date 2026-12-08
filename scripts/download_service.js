@@ -7,7 +7,7 @@
 //   snapshot | add { req } | addMany { reqs, common } | control { id, cmd: pause|resume|cancel|retry|remove|removeFile|show }
 //   move { id, queueId?, priority?, before? } | setSettings { patch } | saveQueue { queue } | deleteQueue { id }
 //   queueRun { id, running } | saveCategory { category } | deleteCategory { id } | clearHistory | permissionsChanged
-//   pendingLinks { key } | native { cmd }
+//   pendingLinks { key } | native { cmd } | adoptSaved { browserId, filename, page, kind, size } (a file Videos & Audio made)
 // Messages (content scripts, see download_capture.js)  { action: 'dl', op: 'capture', url, ... } | { op: 'bypass' }
 // Live updates: runtime.connect({ name: 'downloads' }) gets { type: 'snapshot', ... } then { type: 'jobs', jobs }
 // (changed jobs, at most 4 pushes a second), { type: 'removed', ids }, { type: 'state', queues, categories, settings }.
@@ -28,7 +28,7 @@ const DownloadService = (() => {
     const isPage = (sender) => !!sender && String(sender.url || '').startsWith(chrome.runtime.getURL(''));
 
     function mergeSettings(saved) {
-        const d = C.DEFAULT_SETTINGS, s = saved && typeof saved === 'object' ? saved : {};
+        const d = C.DEFAULT_SETTINGS, s = C.migrateSettings(saved); // v1 -> v2: see migrateSettings
         return { ...clone(d), ...s, intercept: { ...clone(d.intercept), ...(s.intercept || {}) }, native: { ...clone(d.native), ...(s.native || {}) },
             keys: { ...clone(d.keys), ...(s.keys || {}) }, askInfo: { ...clone(d.askInfo), ...(s.askInfo || {}) }, ui: { ...clone(d.ui), ...(s.ui || {}) } };
     }
@@ -292,13 +292,18 @@ const DownloadService = (() => {
         }
         if (!s || now - s.t >= 500) samples.set(job.id, { t: now, bytes: item.bytesReceived });
         countBytes(item.bytesReceived - job.received);
-        Object.assign(job, { received: item.bytesReceived, finalUrl: item.finalUrl || job.finalUrl, path: item.filename || job.path, mime: item.mime || job.mime });
+        Object.assign(job, { received: item.bytesReceived, finalUrl: item.finalUrl || job.finalUrl, path: item.filename || job.path, mime: job.mime || item.mime }); // the server's type, not Chrome's guess from the name
         if (total) {
             if (job.size && job.size !== total && item.state !== 'complete') job.warning = `The server first announced ${C.fmtBytes(job.size)}, the download reports ${C.fmtBytes(total)}.`;
             job.size = total;
         }
         // The browser's final name (numbered, or from the server) once it has a file; a failed start keeps ours.
-        if (item.filename && (item.state === 'complete' || item.bytesReceived > 0)) { const base = item.filename.split(/[\\/]/).pop(); if (base) { job.filename = base; job.ext = C.extOf(base); } }
+        if (item.filename && (item.state === 'complete' || item.bytesReceived > 0)) {
+            const base = item.filename.split(/[\\/]/).pop(), ext = C.extOf(base);
+            // A captured download was sorted before the browser knew the server's name (Content-Disposition): sort it again.
+            if (base && job.source === 'intercept' && ext !== job.ext) job.category = C.classify({ ...job, filename: base }, S.categories);
+            if (base) { job.filename = base; job.ext = ext; }
+        }
         job.eta = job.speed > 0 && job.size ? (job.size - job.received) / job.speed : null;
         job.resume = { ...job.resume, canResume: !!item.canResume };
         if (item.state === 'complete') return complete(job, item);
@@ -414,35 +419,63 @@ const DownloadService = (() => {
     // A download the browser started on its own (a link the user clicked, a page's script). Marquis adopts it into
     // its list (queue, category, history, notifications) when the capture rules match; the transfer stays the
     // browser's, so nothing about it is restarted or redirected.
+    const capturing = new Set(); // browser download ids being looked at (an event delivered twice must not add two jobs)
+    const TAKEOVER_WAIT_MS = 20000; // engine takeover: no bytes by then, the browser continues
     async function onBrowserDownload(item) {
+        if (capturing.has(item.id)) return;
+        capturing.add(item.id);
+        try { await captureBrowserDownload(item); } finally { capturing.delete(item.id); }
+    }
+    async function captureBrowserDownload(item) {
         await load();
-        if (starting.has(item.url) || starting.has(item.finalUrl) || [...S.jobs.values()].some(j => j.browserId === item.id && j.backend === 'browser')) return;
+        // Marquis' own downloads (in flight or already recorded) and downloads a job is already following or taking over.
+        if (starting.has(item.url) || starting.has(item.finalUrl) || [...S.jobs.values()].some(j => live(j) && (j.browserId === item.id || j.handover === item.id))) return; // live only: Firefox numbers downloads anew after a restart
         if (Date.now() < bypassUntil) { bypassUntil = 0; return; }
-        // Firefox does not know the size yet when a download is created: the size rules wait for it (up to 3 s).
+        // When the download is created the browser may not know the size (Firefox) or the file name (Chrome, until the
+        // server's name is settled) yet: rules that need them wait for them, up to 3 s.
         const rules = S.settings.intercept;
-        for (let i = 0; i < 10 && rules.enabled && (rules.minSizeKB > 0 || rules.maxSizeKB > 0) && !(item.totalBytes > 0); i++) {
+        const needSize = () => (rules.minSizeKB > 0 || rules.maxSizeKB > 0) && !(item.totalBytes > 0);
+        const needName = () => ((rules.exts || []).length > 0 || (rules.mimes || []).length > 0) && !item.filename;
+        for (let i = 0; i < 10 && rules.enabled && (needSize() || needName()); i++) {
             await new Promise(r => setTimeout(r, 300));
             const [now] = await dl().search({ id: item.id }).catch(() => []);
             if (!now) return;
-            item = { ...now, totalBytes: now.totalBytes > 0 ? now.totalBytes : now.fileSize };
+            // Chrome swaps the server's content type for one guessed from the name once the name is settled: keep the server's.
+            item = { ...now, mime: item.mime || now.mime, totalBytes: now.totalBytes > 0 ? now.totalBytes : now.fileSize };
         }
         if (!C.intercepts(item, S.settings)) return;
-        const { job, error } = C.createJob({ url: item.finalUrl || item.url, mime: item.mime, size: item.totalBytes > 0 ? item.totalBytes : null, referrer: item.referrer, source: 'intercept' },
+        const original = /^https?:/i.test(item.url || '') ? item.url : item.finalUrl;
+        const { job, error } = C.createJob({ url: original, mime: item.mime, size: item.totalBytes > 0 ? item.totalBytes : null, referrer: item.referrer, source: 'intercept' },
             { categories: S.categories, settings: S.settings });
         if (error) return;
         const name = String(item.filename || '').split(/[\\/]/).pop();
-        Object.assign(job, { backend: 'browser', browserId: item.id, status: 'active', startedAt: Date.now(), position: Date.now(), filename: name || job.filename });
+        Object.assign(job, { backend: 'browser', browserId: item.id, status: 'active', startedAt: Date.parse(item.startTime) || Date.now(), position: Date.now(),
+            finalUrl: item.finalUrl && item.finalUrl !== original ? item.finalUrl : '', filename: name || job.filename });
+        job.ext = C.extOf(job.filename);
         job.category = C.classify(job, S.categories);
         if (S.settings.intercept.engine && typeof NativeBridge !== 'undefined' && NativeBridge.ready()) {
-            const waiting = await dl().pause(item.id).then(() => true, () => false); // a small file may be finished already
+            // Firefox cancels, rather than pauses, a download that has no bytes yet: let the first bytes arrive (up to 3 s).
+            for (let i = 0; i < 10 && !(item.bytesReceived > 0) && item.state === 'in_progress'; i++) {
+                await new Promise(r => setTimeout(r, 300));
+                const [now] = await dl().search({ id: item.id }).catch(() => []);
+                if (!now) break;
+                item = now;
+            }
+            const waiting = item.state === 'in_progress' && await dl().pause(item.id).then(() => true, () => false); // a small file may be finished already
             if (waiting) {
-                Object.assign(job, { backend: 'native', browserId: null, handover: item.id, startedAt: null }); // stays "active": the queue must not start it a second time
+                // stays "active": the queue must not start it a second time
+                Object.assign(job, { backend: 'native', browserId: null, handover: item.id, takeover: 'pending', startedAt: null });
                 await commit(job);
                 if (!(await NativeBridge.start(job))) await handover(job, false);
+                // An engine that accepted the file but gets no bytes must not leave the browser's copy paused for good.
+                else setTimeout(() => { const j = S.jobs.get(job.id); if (j && j.handover === item.id) handover(j, false).catch(() => {}); }, TAKEOVER_WAIT_MS);
                 return;
             }
         }
         await commit(job);
+        // The browser may be done already (a small file) or have failed: show where it really is now.
+        const [now] = await dl().search({ id: item.id }).catch(() => []);
+        if (now) await applyItem(job, now);
         ensurePoll();
     }
     // The engine takes a captured download over only when it has really started the same file: until then the browser's
@@ -454,14 +487,21 @@ const DownloadService = (() => {
         if (taken) {
             await dl()?.cancel(id).catch(() => {});
             await dl()?.erase({ id }).catch(() => {});
+            job.takeover = 'done';
             log(job, 'Taken over by the download engine');
             return commit(job);
         }
         await NativeBridge.control(job, 'remove');
-        Object.assign(job, { backend: 'browser', browserId: id, status: 'active', received: 0, segments: [], error: null, checksum: null, warning: 'The engine could not have this file (it may need your sign-in), so the browser continued.' });
-        await dl()?.resume(id).catch(() => {});
+        Object.assign(job, { backend: 'browser', browserId: id, status: 'active', received: 0, segments: [], error: null, checksum: null, takeover: 'fallback',
+            warning: 'The engine could not have this file (it may need your sign-in), so the browser continued.' });
+        if (!(await dl()?.resume(id).then(() => true, () => false))) {
+            // The browser's copy cannot continue (Firefox cancels a download paused before its first bytes): the browser
+            // starts it again. browserId is cleared first, so erasing the dead copy does not cancel this job.
+            Object.assign(job, { browserId: null, status: 'queued' });
+            await dl()?.erase({ id }).catch(() => {});
+        }
         await commit(job);
-        ensurePoll();
+        if (job.status === 'queued') pump(); else ensurePoll();
     }
 
     // ---------- controls ----------
@@ -499,6 +539,8 @@ const DownloadService = (() => {
                 return { ok: true };
             }
             if (cmd === 'resume' || cmd === 'retry') {
+                // A file made in My Downloads from a page's player has no address to fetch again.
+                if (job.stream && (job.stream.kind === 'mse' || job.stream.kind === 'blob') && (cmd === 'retry' || job.browserId == null)) return { ok: false, error: 'Capture this video again in Videos & Audio.' };
                 if (quotaNow() && job.pausedBy === 'quota') return { ok: false, error: 'You reached your download limit. This download continues by itself when the limit allows it.' };
                 if (job.status === 'paused' && job.browserId == null) { job.status = 'queued'; await commit(job); pump(); return { ok: true }; }
                 const [item] = job.browserId != null && d ? await d.search({ id: job.browserId }) : [];
@@ -634,6 +676,7 @@ const DownloadService = (() => {
         s.floatingExclude = hosts(s.floatingExclude);
         s.intercept.exts = [...new Set((Array.isArray(s.intercept.exts) ? s.intercept.exts : String(s.intercept.exts).split(/[\s,]+/)).map(e => String(e).toLowerCase().replace(/^\./, '')).filter(e => /^[a-z0-9]{1,10}$/.test(e)))].slice(0, 200);
         s.intercept.engine = !!s.intercept.engine;
+        s.intercept.enabled = !!s.intercept.enabled; s.intercept.asked = !!s.intercept.asked;
         s.intercept.minSizeKB = clampInt(s.intercept.minSizeKB, 0, 10485760, 0);
         s.intercept.excludeSites = hosts(s.intercept.excludeSites);
         s.intercept.excludeUrls = (Array.isArray(s.intercept.excludeUrls) ? s.intercept.excludeUrls : String(s.intercept.excludeUrls || '').split(/\n/)).map(x => String(x).trim()).filter(Boolean).slice(0, 200);
@@ -952,6 +995,16 @@ const DownloadService = (() => {
     }
     // What a stream offers, read from its manifest (no cookies): qualities and audio to choose from, or why it cannot
     // be downloaded (encrypted, DRM, live). Nothing is labelled downloadable before this check.
+    // A stream is offered for download only when its first part can really be fetched, without cookies (as the engine
+    // fetches it): a manifest alone does not prove the video can be downloaded. item: an address or "from-to address".
+    async function reachable(item) {
+        const m = /^(\d+)-(\d+) (.+)$/.exec(item || ''), url = m ? m[3] : item, from = m ? Number(m[1]) : 0;
+        try {
+            const r = await fetch(url, { credentials: 'omit', headers: { range: `bytes=${from}-${from}` }, signal: AbortSignal.timeout(10000) });
+            if (r.body) r.body.cancel().catch(() => {});
+            return r.ok ? '' : `The parts of this video could not be fetched (the website answered ${r.status}). It may only play while you are signed in there.`;
+        } catch { return 'The parts of this video could not be reached.'; }
+    }
     async function streamInfo(url, kind) {
         const u = C.checkUrl(url);
         if (u.error) return { ok: false, error: u.error };
@@ -966,6 +1019,9 @@ const DownloadService = (() => {
                 if (d.live) return { ok: true, blocked: 'This is a live stream. Only finished recordings can be downloaded.' };
                 if (d.periods > 1) return { ok: true, blocked: 'This stream is made of several parts (often with advertisements between them) that do not join into one file.' };
                 if (!d.video.length) return { ok: true, blocked: 'No video in this stream could be read in full.' };
+                d.video.sort((a, b) => b.bandwidth - a.bandwidth);
+                const cannot = await reachable(d.video[0].urls[0]) || (d.audio.length && await reachable(d.audio[0].urls[0]));
+                if (cannot) return { ok: true, blocked: cannot };
                 return { ok: true, kind: 'dash', manifest: u.url, duration: d.duration, containers: ['mp4'],
                     video: d.video.sort((a, b) => b.bandwidth - a.bandwidth).map(r => ({ value: r.id, label: [r.height ? `${r.width}x${r.height}` : '', kb(r.bandwidth), r.codecs].filter(Boolean).join(' · '), parts: r.urls.length })),
                     audio: d.audio.sort((a, b) => b.bandwidth - a.bandwidth).map(r => ({ value: r.id, label: [r.lang, kb(r.bandwidth), r.codecs].filter(Boolean).join(' · ') || r.id })) };
@@ -973,7 +1029,8 @@ const DownloadService = (() => {
             const p = C.parseHls(await get(u.url), u.url);
             if (p.error) return { ok: false, error: p.error };
             let fmp4 = false;
-            const check = async (x) => { const m = x === u.url ? p : C.parseHls(await get(x), x); fmp4 = !!m.map; return m.error ? `The stream could not be read (${m.error}).` : m.encrypted ? 'This stream is encrypted. Marquis does not download it.' : !m.endlist ? 'This is a live stream. Only finished recordings can be downloaded.' : m.type !== 'media' ? 'This is not a video stream.' : m.maps > 1 ? 'This stream changes its format on the way: its parts do not join into one file.' : ''; };
+            const check = async (x) => { const m = x === u.url ? p : C.parseHls(await get(x), x); fmp4 = !!m.map; return m.error ? `The stream could not be read (${m.error}).` : m.encrypted ? 'This stream is encrypted. Marquis does not download it.' : !m.endlist ? 'This is a live stream. Only finished recordings can be downloaded.' : m.type !== 'media' ? 'This is not a video stream.' : m.maps > 1 ? 'This stream changes its format on the way: its parts do not join into one file.'
+                : !m.segments.length ? 'This stream has no parts to download.' : reachable(m.map || m.segments[0]); };
             // fMP4 parts join into an MP4; MPEG-TS parts stay .ts unless FFmpeg copies them into an MP4.
             const containers = () => (fmp4 ? ['mp4'] : (typeof NativeBridge !== 'undefined' && (NativeBridge.state().capabilities || {}).ffmpeg) ? ['mp4', 'ts'] : ['ts']);
             if (p.type === 'media') {
@@ -986,6 +1043,24 @@ const DownloadService = (() => {
                 video: p.variants.map(v => ({ value: v.url, label: [v.resolution, kb(v.bandwidth), v.codecs].filter(Boolean).join(' · '), group: v.audio })),
                 audio: p.audios.filter(a => a.url).map(a => ({ value: a.url, label: [a.name, a.lang].filter(Boolean).join(' · ') || 'Audio', group: a.group, default: a.default })) };
         } catch (e) { return { ok: false, error: e.message }; }
+    }
+    // A file My Downloads made from a page's player (Media Source capture or an in-memory Blob) and saved with the
+    // browser's download: listed and followed like any browser download. Its address is the page it came from.
+    async function adoptSaved(req) {
+        await load();
+        const page = C.checkUrl(req.page), id = Number(req.browserId);
+        if (page.error || !Number.isInteger(id) || !dl()) return { ok: false, error: 'This file cannot be listed.' };
+        const kind = req.kind === 'blob' ? 'blob' : 'mse';
+        const { job, error } = C.createJob({ url: page.url, filename: C.sanitizeName(String(req.filename || 'video')), referrer: page.url, source: 'media', size: Number(req.size) || null,
+            stream: { kind, manifest: '', video: '', audio: '', container: String(req.container || '') } }, { categories: S.categories, settings: S.settings });
+        if (error) return { ok: false, error };
+        Object.assign(job, { backend: 'browser', browserId: id, status: 'active', startedAt: Date.now(), position: Date.now(),
+            notes: kind === 'mse' ? `Captured from the page's player (${(req.tracks || []).join(' and ') || 'media'}) and checked before saving` : req.rebuilt ? 'Saved from the page\'s memory, joined into a standard file (its pieces did not state the length) and checked before saving' : 'Saved from the page\'s memory and checked before saving' });
+        await commit(job);
+        const [now] = await dl().search({ id }).catch(() => []);
+        if (now) await applyItem(job, now);
+        ensurePoll();
+        return { ok: true, job };
     }
     async function addStream(req) {
         await load();
@@ -1047,15 +1122,23 @@ const DownloadService = (() => {
     };
     // Runs in the page's own context: players that keep their source address in their own state (JW Player, Video.js, Plyr,
     // Shaka Player), and the title and live state of YouTube's player. Values a page sets are treated like any other address.
-    const readPageState = () => {
-        const out = [], add = (u, via) => { try { const x = new URL(String(u), location.href); if (/^https?:$/.test(x.protocol)) out.push({ url: x.href, via }); } catch { /* not an address */ } };
+    // Also tells a player's blob: address apart: a Blob (the whole file in the page's memory) can be read back; a Media
+    // Source address cannot.
+    const readPageState = async () => {
+        const blobs = {};
+        for (const v of [...document.querySelectorAll('video, audio')].slice(0, 20)) {
+            const src = v.currentSrc || v.src || '';
+            if (!/^blob:/i.test(src) || src in blobs) continue;
+            try { const b = await (await fetch(src)).blob(); blobs[src] = { size: b.size, type: b.type }; } catch { blobs[src] = null; }
+        }
+        const out = [], add =(u, via) => { try { const x = new URL(String(u), location.href); if (/^https?:$/.test(x.protocol)) out.push({ url: x.href, via }); } catch { /* not an address */ } };
         let youtube = null;
         try { if (typeof window.jwplayer === 'function') { const p = window.jwplayer(); for (const it of (p && p.getPlaylist && p.getPlaylist()) || []) for (const s of it.sources || [{ file: it.file }]) add(s.file, 'JW Player'); } } catch { /* player API changed */ }
         try { if (window.videojs && window.videojs.getPlayers) for (const p of Object.values(window.videojs.getPlayers())) for (const s of (p && p.currentSources && p.currentSources()) || []) add(s.src, 'Video.js'); } catch { /* player API changed */ }
         try { for (const v of document.querySelectorAll('video, audio')) if (v.plyr && v.plyr.source) add(v.plyr.source, 'Plyr'); } catch { /* player API changed */ }
         try { if (window.shaka) for (const k of Object.keys(window).slice(0, 3000)) { const v = window[k]; if (v && typeof v.getAssetUri === 'function') add(v.getAssetUri(), 'Shaka Player'); } } catch { /* player API changed */ }
         try { const p = document.getElementById('movie_player'), d = p && p.getVideoData && p.getVideoData(); if (d) youtube = { title: String(d.title || '').slice(0, 200), live: !!d.isLive }; } catch { /* player API changed */ }
-        return { sources: out.slice(0, 50), youtube };
+        return { sources: out.slice(0, 50), youtube, blobs };
     };
     async function mediaScan(tabId) {
         await load();
@@ -1070,7 +1153,8 @@ const DownloadService = (() => {
         const page = (frames.find(x => !x.frameId) || frames[0] || {}).result || { url: tab.url, title: tab.title };
         for (const fr of frames.filter(x => x.result)) {
             const f = fr.result, own = (states.find(x => x.frameId === fr.frameId) || {}).result || { sources: [] };
-            const base = (m) => ({ kind: m.kind, title: m.title || f.title, state: m.state, live: m.live, picked: m.picked, width: m.width, height: m.height, duration: m.duration, tracks: m.tracks, hosts: f.hosts, frame: C.redactUrl(f.url) });
+            const base = (m) => ({ kind: m.kind, title: m.title || f.title, state: m.state, live: m.live, picked: m.picked, width: m.width, height: m.height, duration: m.duration, tracks: m.tracks, hosts: f.hosts, frame: C.redactUrl(f.url), frameId: fr.frameId });
+            const blob = (m) => /^blob:/i.test(m.src) && own.blobs && own.blobs[m.src];
             if (C.isYouTube(f.url)) { // recognised, never offered: no address of its player is read or kept
                 const label = (state) => `YouTube player detected${state === 'playing' ? ', playback active' : ''}. Download unavailable: ${NO_YOUTUBE}`;
                 const title = (own.youtube && own.youtube.title) || f.title, live = !!(own.youtube && own.youtube.live);
@@ -1087,7 +1171,10 @@ const DownloadService = (() => {
                 else if (direct && C.isYouTube(direct)) push({ ...base(m), type: 'youtube', label: `YouTube video. Download unavailable: ${NO_YOUTUBE}` });
                 else if (direct && playlistKind(direct)) push({ ...base(m), ...((await playlist(direct, f.title)) || { type: 'file', url: direct, label: 'This file can be downloaded' }) });
                 else if (direct) push({ ...base(m), type: 'file', url: direct, label: 'This file can be downloaded' });
-                else if (/^blob:/i.test(m.src) || m.object) push({ ...base(m), type: 'stream', label: `Streamed in small pieces, so there is no single file to download${f.loaded.some(playlistKind) ? '. The stream is also in this list: choose a quality there' : ''}` });
+                else if (blob(m)) push({ ...base(m), type: 'blob', src: m.src, size: blob(m).size, mime: blob(m).type, label: 'The whole file is in the page\'s memory (Blob): it can be saved' });
+                else if (/^blob:/i.test(m.src)) push({ ...base(m), type: 'stream', via: 'mse', label: m.live ? 'A live stream played through Media Source: only finished videos can be captured'
+                    : `Streamed in pieces through Media Source: there is no single file, but Marquis can collect the pieces while it plays${f.loaded.some(playlistKind) ? '. The stream is also in this list: choose a quality there' : ''}` });
+                else if (m.object) push({ ...base(m), type: 'stream', via: 'worker', label: 'Streamed in pieces from a part of the page Marquis cannot read, so there is no single file to download' });
                 else if (m.state === 'error') push({ ...base(m), type: 'unsupported', label: 'Your browser cannot play this one' });
             }
             for (const url of f.loaded.filter(u => !C.isYouTube(u))) {
@@ -1171,6 +1258,7 @@ const DownloadService = (() => {
             case 'bulk': { const out = []; for (const id of (req.ids || []).slice(0, 5000)) out.push(req.cmd === 'move' ? await move({ id, queueId: req.queueId }) : await control(id, req.cmd)); return { ok: true, failed: out.filter(r => !r.ok).length }; }
             case 'queueAll': { for (const q of S.queues) await queueRun(q.id, !!req.running); return { ok: true }; }
             case 'addStream': return addStream(req);
+            case 'adoptSaved': return adoptSaved(req);
             case 'streamInfo': return streamInfo(req.url, req.kind);
             case 'open': await openPage(`download_manager.html#${String(req.hash || 'downloads').replace(/[^\w%.~=!'()*-]/g, '')}`); return { ok: true };
             case 'grabberSchedule': return grabberSchedule(req.id);
@@ -1199,6 +1287,8 @@ const DownloadService = (() => {
             return true;
         });
         chrome.runtime.onConnect.addListener((port) => {
+            // Videos & Audio capture: the page that registered the capture script closed, so remove it (media_capture.js)
+            if (port.name === 'mse-capture' && isPage(port.sender)) return port.onDisconnect.addListener(() => chrome.scripting.unregisterContentScripts({ ids: ['marquis-mse-capture'] }).catch(() => {}));
             if (port.name !== 'downloads' || !isPage(port.sender)) return;
             ports.add(port);
             port.onDisconnect.addListener(() => ports.delete(port));

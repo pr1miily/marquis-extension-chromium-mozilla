@@ -65,7 +65,7 @@ try {
     check('Direct audio: downloadable', by(/song\.mp3/)?.type === 'file');
     check('Video in an iframe found', by(/inframe\.webm/)?.type === 'file');
     check('Media loaded by script (resource timing) found', by(/loaded\.m4a/)?.type === 'file');
-    check('Media Source stream labelled, not offered as a file', r.items.some(i => i.type === 'stream' && /no single file to download/.test(i.label)));
+    check('Media Source stream labelled, not offered as a file (offered for capture)', r.items.some(i => i.type === 'stream' && i.via === 'mse' && /no single file/.test(i.label) && !i.url));
     if (drm === true) check('DRM-protected video (EME) labelled Protected', r.items.some(i => i.type === 'protected' && /DRM/.test(i.label)));
     else check('DRM case skipped: ClearKey not available in this browser build', true, drm);
     const hls = by(/master\.m3u8/);

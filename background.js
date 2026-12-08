@@ -1,22 +1,10 @@
 // ==========================================
 // 🔔 NOTIFICATIONS
 // ==========================================
-// One path for every Marquis event, notify(event): it records the event in the in-app list (storage.local
-// marquisNotifications, newest first, at most 50; unreadNotifCount mirrors the unread count) and, unless the
-// preferences say otherwise, shows one device notification with the same title and text.
-//   event: { id?, source, title, message, level?: 'info' | 'success' | 'error' | 'reminder', silent? }
-//     id      the same id replaces the earlier entry and pop-up (no duplicates); default: a new id
-//     source  a key of MarquisNotifySources (scripts/notify_sources.js)
-//     silent  record it in the list only (the user is already looking at the result)
-//   other contexts -> SW  { action: 'notify', event }  |  { action: 'notifyDismiss', id?, source?, text? }
-// Preferences, storage.local notifyPrefs: { dnd, dndReminders, popups: { [source]: false } }
-//   Do Not Disturb pauses device pop-ups only: events still land in the list (unread), background work goes
-//   on, nothing is replayed when it ends, and due-date reminders get through only when dndReminders is on.
-//   A tool switched off in popups records to the list without a pop-up.
 importScripts('/scripts/notify_sources.js', '/scripts/badge.js');
 
 const NOTIFY_MAX = 50;
-let notifyChain = Promise.resolve(); // one list write at a time, so two events at once cannot drop one
+let notifyChain = Promise.resolve(); 
 let notifyIconUrl = null;
 
 function notify(event) {
@@ -42,7 +30,7 @@ async function notifyNow({ id, source, title, message = '', level = 'info', sile
         contextMessage: `Marquis · ${MarquisNotifySources[src].label}`,
         priority: level === 'reminder' ? 2 : level === 'error' ? 1 : 0
     };
-    // requireInteraction keeps a reminder on screen; Firefox rejects the option, so show it without there.
+
     try { await chrome.notifications.create(id, { ...options, requireInteraction: level === 'reminder' }); }
     catch { await chrome.notifications.create(id, options); }
 }
@@ -53,11 +41,6 @@ function wantsPopup(prefs, source, level) {
     return true;
 }
 
-// Every list edit runs here, in the same queue as notify(), so an edit from the popup cannot overwrite an
-// event recorded at the same moment.
-//   { action: 'notifyDismiss', id?, source?, text? }  remove by id, or a source's entries whose text mentions
-//                                                    `text` (older entries had numeric ids); closes their pop-ups
-//   { action: 'notifyEdit', op: 'readAll' | 'clear' }
 function editNotifications(edit) {
     notifyChain = notifyChain.then(async () => {
         const { marquisNotifications: list = [] } = await chrome.storage.local.get('marquisNotifications');
@@ -84,7 +67,6 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return false;
 });
 
-// A click marks the entry read, closes the pop-up and opens the tool's page when it has one.
 chrome.notifications.onClicked.addListener(async (id) => {
     chrome.notifications.clear(id);
     const { marquisNotifications: list = [] } = await chrome.storage.local.get('marquisNotifications');
@@ -112,13 +94,8 @@ chrome.runtime.onMessage.addListener((request, sender) => {
     return false;
 });
 chrome.tabs.onRemoved.addListener((tabId) => MarquisBadge.forgetTab(tabId));
-// A tab that opens a new page may have its tab-specific badge reset by the browser: write it again.
 chrome.webNavigation.onCommitted.addListener(({ tabId, frameId }) => { if (frameId === 0) MarquisBadge.refresh(tabId); });
 
-// After any worker start (browser start, or the worker waking after being stopped), the badge states come back from
-// storage.session, then each owner is checked against its source of truth: tabs that closed meanwhile are dropped, a
-// full-page capture's SCAN is dropped (that operation ran in the stopped worker), the recorder window is asked for its
-// real state, and the unread and Shield counts are recomputed.
 async function recoverRecorderBadge() {
     const { recorderWindowId } = await chrome.storage.session.get('recorderWindowId');
     const alive = recorderWindowId && await chrome.windows.get(recorderWindowId).then(() => true, () => false);
@@ -140,9 +117,6 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && changes.marquisNotifications) syncNotifyBadge();
 });
 
-// Notes & Tasks reminders: one alarm per open task with a due date, at 9:00 that day (tasks carry a date, no
-// time). Rebuilt from marquisTasks whenever it changes, so editing, completing or deleting a task moves or
-// drops its reminder.
 const TASK_ALARM = 'task_due_';
 async function syncTaskReminders() {
     const { marquisTasks: tasks = [] } = await chrome.storage.local.get('marquisTasks');
@@ -179,21 +153,6 @@ async function popupIsOpen() {
 // ==========================================
 // 📸 SCREENSHOT CAPTURE ENGINE
 // ==========================================
-//
-// Message contract
-//   popup / dock -> SW  { action: 'capture', type: 'visible' | 'full' | 'region', tabId? }
-//                <- SW  { ok: true, id, parts?, notes? }  saved to CaptureStore, preview.html?id= opened
-//                       { ok: true, id: null }             region selection cancelled
-//                       { ok: false, error, state? }       nothing saved; error is user-readable
-//   popup / page HUD -> SW  { action: 'captureCancel' }    stops a running full-page capture
-//   SW -> anyone         { action: 'captureProgress', state, text, done, total }   (nobody may be listening)
-//
-// Full page: scripts/fullpage.js (in the page) measures, prepares and scrolls; this worker plans the tiles,
-// captures them at most twice a second, stitches them into segments (scripts/fullpage_stitch.js), saves
-// them and always has the page restored. States: ANALYZING -> PREPARING -> CAPTURING -> STITCHING ->
-// EXPORTING -> COMPLETED, or CANCELLED / FAILED / TIMED_OUT / INTERRUPTED. `_capture` is the lock: claimed
-// synchronously, released in runCapture's finally.
-
 importScripts('/scripts/capture_store.js', '/scripts/fullpage_stitch.js');
 
 const CAPTURE_TYPES = ['visible', 'full', 'region'];
@@ -227,7 +186,6 @@ function newCapture(type) {
             c.stop = message; c.stopState = state;
             if (c.tabId) chrome.scripting.executeScript({ target: { tabId: c.tabId }, func: () => window.__marquisFullPage?.cancel() }).catch(() => {});
         },
-        // Throws once the capture was cancelled, interrupted or ran out of time.
         check() {
             if (!c.stop && Date.now() - c.startedAt > FULL.maxMs) { c.stop = 'The capture took longer than 4 minutes and was stopped.'; c.stopState = 'TIMED_OUT'; }
             if (c.stop) throw Object.assign(new Error(c.stop), { state: c.stopState });
@@ -253,8 +211,6 @@ async function runCapture(type, tabId, sender) {
         Object.assign(c, { tabId: tab.id, windowId: tab.windowId });
         MarquisBadge.clear('capture', tab.id); // clear an ERR left by a previous failure
 
-        // Chrome can only capture the visible tab of a window: show the chosen tab, and put the previous one
-        // back if a full-page capture does not finish.
         [previous] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
         await chrome.tabs.update(tab.id, { active: true });
         if (type !== 'visible') await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
@@ -281,8 +237,6 @@ async function runCapture(type, tabId, sender) {
             chrome.tabs.update(previous.id, { active: true }).catch(() => {});
         }
         if (state === 'FAILED') console.error('Capture error:', err);
-        // The popup usually closed when the tab was activated, so an error would go unseen: record it, with a
-        // device pop-up unless the popup is still open to show it. A cancel is the user's own doing.
         if (state !== 'CANCELLED') {
             notify({ source: 'capture', level: 'error', title: type === 'full' ? 'Full-page screenshot failed' : 'Screenshot failed',
                 message: err.message || 'The capture did not finish.', silent: await popupIsOpen() });
@@ -306,7 +260,6 @@ function captureVisibleTab(windowId) {
 
 const dataUrlToBlob = async (dataUrl) => (await fetch(dataUrl)).blob();
 
-// 320 px wide JPEG of the top of the capture, for the history list (full-page captures are very tall).
 async function makeThumb(bmp) {
     const tw = Math.min(320, bmp.width);
     const th = Math.min(Math.round(bmp.height * tw / bmp.width), 240);
@@ -315,7 +268,6 @@ async function makeThumb(bmp) {
     return canvas.convertToBlob({ type: 'image/jpeg', quality: 0.8 });
 }
 
-// Hide Marquis' own floating UI so it never appears in a screenshot. Resolves after the next paint.
 function setOwnUiHidden(tabId, hidden, progressText) {
     return chrome.scripting.executeScript({
         target: { tabId },
@@ -329,7 +281,7 @@ function setOwnUiHidden(tabId, hidden, progressText) {
             requestAnimationFrame(() => requestAnimationFrame(paintDone));
         }),
         args: [hidden, progressText || '']
-    }).catch(() => {}); // pages Chrome won't script (e.g. the Web Store) are still captured, just without hiding
+    }).catch(() => {}); 
 }
 
 async function captureViewport(tab, rect) {
@@ -344,7 +296,6 @@ async function captureViewport(tab, rect) {
     return rect ? cropBlob(blob, rect) : blob;
 }
 
-// rect is in CSS px of a viewport `vw` CSS px wide; the capture is in device px.
 async function cropBlob(blob, { x, y, w, h, vw }) {
     const bmp = await createImageBitmap(blob);
     try {
@@ -360,7 +311,6 @@ async function cropBlob(blob, { x, y, w, h, vw }) {
     }
 }
 
-// Injected: lets the user drag a rectangle. Resolves { x, y, w, h, vw } in CSS px, or null on Esc / click.
 function regionPicker() {
     return new Promise((resolve) => {
         const overlay = document.createElement('div');
@@ -378,7 +328,7 @@ function regionPicker() {
         const finish = (rect) => {
             removeEventListener('keydown', onKey, true);
             overlay.remove();
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve(rect))); // overlay gone from the next frame
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve(rect))); 
         };
         const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(null); } };
         addEventListener('keydown', onKey, true);
@@ -407,7 +357,6 @@ async function selectRegion(tabId) {
     return injection?.result || null;
 }
 
-// Drives scripts/fullpage.js tile by tile. Returns { parts: [{ blob, width, height }], notes: [text] }.
 async function captureFullPage(c, tab) {
     const tabId = tab.id;
     const page = async (name, ...args) => {
@@ -416,7 +365,7 @@ async function captureFullPage(c, tab) {
         c.check();
         return res?.result;
     };
-    // Chrome captures whatever tab is visible: stop rather than capture the wrong tab or a new page.
+    
     const onRemoved = (id) => { if (id === tabId) c.cancel('The tab was closed during the capture.', 'INTERRUPTED'); };
     const onUpdated = (id, info) => { if (id === tabId && info.status === 'loading') c.cancel('The page navigated away during the capture.', 'INTERRUPTED'); };
     const onActivated = (info) => {
@@ -463,7 +412,7 @@ async function captureFullPage(c, tab) {
                 scale = s;
                 stitcher = new FullPageStitch.Stitcher({ width: Math.round(m.fullW * s), height: Math.round(m.fullH * s), bg: info.bg });
                 const maxRows = Math.max(1, Math.floor(FULL.maxParts / stitcher.cols));
-                if (stitcher.rows > maxRows) {                     // never more than maxParts images: stop there, and say so
+                if (stitcher.rows > maxRows) {                    
                     limitH = Math.floor(maxRows * stitcher.segH / s);
                     stitcher.H = Math.round(limitH * s);
                     notes.push(`The page is ${Math.round(m.fullH).toLocaleString()} px tall; the first ${limitH.toLocaleString()} px were captured (${FULL.maxParts} images is the limit).`);
@@ -473,7 +422,7 @@ async function captureFullPage(c, tab) {
                 bmp.close();
                 throw new Error('The page zoom changed during the capture. Try again without zooming.');
             }
-            if (r.fullH > m.fullH + 1 && m.fullH < limitH) {       // the page grew (lazy sections): extend the plan
+            if (r.fullH > m.fullH + 1 && m.fullH < limitH) {     
                 m = { ...m, fullH: r.fullH };
                 stitcher.setHeight(Math.round(Math.min(m.fullH, limitH) * s));
                 queue = remaining(p);
@@ -499,7 +448,6 @@ async function captureFullPage(c, tab) {
     }
 }
 
-// What the user should know about the result: parts of the page that cannot be in it, and why.
 function fullPageNotes(info) {
     const notes = [];
     if (info.mode === 'element') notes.push('This page scrolls inside a panel, so the image shows that panel in full.');
@@ -519,13 +467,12 @@ async function captureWithRetry(c) {
             if (!rate || attempt >= FULL.captureRetries) {
                 throw new Error(rate ? 'Chrome kept refusing screenshots (too many requests). Try again in a moment.' : `Chrome refused the screenshot: ${err.message}`);
             }
-            await sleep(TILE_INTERVAL_MS * attempt);            // back off, then retry
+            await sleep(TILE_INTERVAL_MS * attempt);            
             c.check();
         }
     }
 }
 
-// Each part becomes one capture; titles and fields (part / parts) keep them in order.
 async function saveFullPage(c, tab, { parts, notes }) {
     captureProgress(c, 'EXPORTING', 'Saving...');
     const createdAt = Date.now();
@@ -549,11 +496,6 @@ function isUrlAllowed(url) {
 // ==========================================
 // 🎬 SCREEN RECORDER WINDOW
 // ==========================================
-//   popup / dock -> SW  { action: 'openRecorder', tabId?, options?: { mic, cam, draw, mode: 'screen' | 'camera' } }
-//                <- SW  { ok: true } | { ok: false, error }
-// recorder.html owns the streams, MediaRecorder and the recording state machine. Only one recorder window
-// exists at a time (its id is kept in storage.session), so a second request focuses it instead of
-// starting an overlapping session.
 let _openingRecorder = null;
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
@@ -577,9 +519,6 @@ async function openRecorder(request, sender) {
     const o = request.options || {};
     for (const k of ['mic', 'cam', 'draw']) if (k in o) params.set(k, o[k] ? '1' : '0');
     if (o.mode === 'screen' || o.mode === 'camera') params.set('mode', o.mode);
-    // Chrome's share picker (Chrome Tab / Window / Entire Screen) opens inside this window and can be no wider
-    // than it: at 400px its tabs and previews were clipped. 680px fits the picker; it is clamped to, and centred
-    // on, the browser window the user is in so it never opens past the edge of a small screen.
     const host = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null);
     const fit = host && host.state !== 'minimized' && host.width && host.height ? host : null;
     const width = Math.min(680, fit ? fit.width : 680), height = Math.min(680, fit ? fit.height : 680);
@@ -593,7 +532,7 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
     if (windowId !== recorderWindowId) return;
     await chrome.storage.session.remove('recorderWindowId');
     MarquisBadge.clear('recorder');
-    syncNotifyBadge(); // the window can't clear REC itself when it is closed mid-recording; the unread count comes back
+    syncNotifyBadge(); 
 });
 
 // ==========================================
@@ -611,16 +550,12 @@ chrome.runtime.onInstalled.addListener(() => {
         console.warn("⚠️ CONFIG.UNINSTALL_URL not found");
     }
 
-    // Theme key migration (4.0.x): sync.marquis_theme is now the only theme key. Before, the dock wrote
-    // local.dockTheme alone, so a dock-only choice is adopted once. local.dockTheme is left in place.
     Promise.all([chrome.storage.sync.get('marquis_theme'), chrome.storage.local.get('dockTheme')])
         .then(([sync, local]) => {
             if (!sync.marquis_theme && local.dockTheme) chrome.storage.sync.set({ marquis_theme: local.dockTheme });
         })
         .catch(err => console.warn('Theme migration skipped:', err));
 
-    // Screenshots now go through IndexedDB (CaptureStore). The old transfer buffer, the last capture's
-    // base64 tiles in local.screenshotMeta + chunk_N, is no longer read by anything; drop only those keys.
     chrome.storage.local.get('screenshotMeta').then(({ screenshotMeta: meta }) => {
         if (!meta) return;
         const count = meta.type === 'visible' ? 1 : (meta.totalChunks || 0);
@@ -637,19 +572,11 @@ chrome.runtime.onInstalled.addListener(() => {
 // ==========================================
 // 🛡️ FOCUS TIMER: SITE BLOCKER + SESSION END
 // ==========================================
-// focusState is written by the popup and the dock (scripts/focus_timer.js). This worker:
-//   - redirects the block list to blocked.html with DNR rules while a focus session runs, so the
-//     request never reaches the site (the old tabs.onUpdated redirect let the page start loading);
-//   - ends sessions: an alarm at the end time clears focusState and shows one notification.
-// Rules and alarm are rebuilt from storage, so a restarted browser or worker resumes correctly.
-// The rules belong to the "focus" owner of MarquisDnr (ids 7000-7999, the top priority band), so Shield's
-// allow rules can never reopen a site Focus blocks.
 importScripts('/scripts/dnr_registry.js', '/scripts/focus_timer.js');
 
 const FOCUS_MAX_RULES = MarquisDnr.OWNERS.focus.last - MarquisDnr.OWNERS.focus.first + 1;
 const FOCUS_ALARM = 'focusTimerEnd';
 
-// Serialized: overlapping syncs could add the same rule ids twice.
 let focusSyncChain = Promise.resolve();
 function syncFocus() {
     focusSyncChain = focusSyncChain.then(syncFocusNow).catch(err => console.warn('Focus sync failed:', err));
@@ -659,7 +586,7 @@ function syncFocus() {
 async function syncFocusNow() {
     const { focusState: state, focusBlockedSites } = await chrome.storage.local.get(['focusState', 'focusBlockedSites']);
     if (state && state.isRunning && FocusTimer.secondsLeft(state) === 0) {
-        await chrome.storage.local.remove('focusState'); // that change queues the sync that lifts the rules
+        await chrome.storage.local.remove('focusState'); 
         notifyFocusEnded(state.mode);
         return;
     }
@@ -696,8 +623,6 @@ chrome.storage.onChanged.addListener((changes, area) => {
 chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name === FOCUS_ALARM) syncFocus(); });
 chrome.runtime.onStartup.addListener(() => syncFocus());
 
-// popup / dock -> SW { action: 'focusCheck' }: a visible countdown reached 0, end the session now rather
-// than at the alarm (alarms may fire a little late).
 chrome.runtime.onMessage.addListener((request) => {
     if (request.action === 'focusCheck') syncFocus();
 });
@@ -706,10 +631,6 @@ chrome.runtime.onMessage.addListener((request) => {
 // ==========================================
 // DEVICE SIMULATOR FRAMING
 // ==========================================
-// simulator.html frames other sites, which often refuse it (X-Frame-Options / CSP frame-ancestors). While
-// simulator tabs are open, one session rule (MarquisDnr owner "simulator") strips those headers for
-// sub-frames of those tabs only. The tab list is kept in storage.session simulatorTabs.
-//   simulator page -> SW { action: 'simulatorFraming', on } <- { ok: true } | { ok: false, error }
 const SIMULATOR_URL = chrome.runtime.getURL('simulator.html');
 let simulatorChain = Promise.resolve();
 
@@ -745,7 +666,6 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         .then(() => sendResponse({ ok: true }), err => sendResponse({ ok: false, error: err.message }));
     return true;
 });
-// The page also says "off" on pagehide; these cover a closed tab or a lost message.
 chrome.tabs.onRemoved.addListener((tabId) => { setSimulatorTab(tabId, false).catch(() => {}); });
 chrome.webNavigation.onCommitted.addListener(({ tabId, frameId, url }) => {
     if (frameId === 0 && !url.startsWith(SIMULATOR_URL)) setSimulatorTab(tabId, false).catch(() => {});
@@ -755,27 +675,14 @@ chrome.webNavigation.onCommitted.addListener(({ tabId, frameId, url }) => {
 // ==========================================
 // MARQUIS SHIELD
 // ==========================================
-// Applies local shieldConfig (scripts/shield.js) to the browser whenever it changes: Shield's static rulesets
-// (ids "shield_*", only those) and its per-site exception rules (MarquisDnr owner "shieldSites"). Other
-// owners' rules are never touched, and Shield's exceptions sit below the Focus band, so turning Shield off or
-// allowing a site never unblocks a site that Focus or the Website Blocklist blocks.
-// Cosmetic filtering follows the same enabled lists: content scripts registered here (ids "shield_*") run at
-// document_start on http(s) pages except switched-off sites. scripts/shield_content.js asks for hiding CSS
-// ({ action: 'shieldCosmetics' }), which this worker inserts with the user origin; each list's
-// shield/scriptlets/<id>.js runs in the page's world on the sites that list names.
-// Custom filters and subscriptions (scripts/shield_custom.js) become MarquisDnr owner "shieldCustom" rules plus
-// cosmetic rules merged into the engine; every line's outcome goes to storage.session shieldCustomReport.
-// Outcome, for Shield's pages: storage.session shieldStatus
-//   { appliedAt, enabledRulesets: [id], skippedRulesets: [id] (no room in this browser), siteRules, scripts,
-//     customRules, error? }
 importScripts('/scripts/shield.js', '/scripts/shield_engine.js', '/scripts/shield_custom.js', '/scripts/shield_privacy.js');
 const SHIELD_SUBSCRIPTION_ALARM = 'shieldSubscriptions';
 const SHIELD_SITE_ALARM = 'shieldSiteExpiry'; // next temporary Allowlist entry ends
 chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name === SHIELD_SITE_ALARM) syncShield(); });
 const SHIELD_SUBSCRIPTION_MAX = 5 * 1024 * 1024;
 let shieldChain = Promise.resolve();
-let shieldConfigLoad = null;  // cached config for the cosmetic requests (many per page)
-let shieldEngineLoad = null;  // merged cosmetic engine of the enabled lists
+let shieldConfigLoad = null; 
+let shieldEngineLoad = null;  
 
 function syncShield() {
     shieldChain = shieldChain.then(syncShieldNow).catch(err => {
@@ -787,7 +694,6 @@ function syncShield() {
 
 async function syncShieldNow() {
     const config = await ShieldCore.load();
-    // Temporary site entries that ended: remove them; that storage change runs this sync again.
     const now = Date.now();
     const expired = Object.keys(config.sites).filter(h => config.sites[h].until && config.sites[h].until <= now);
     if (expired.length) {
@@ -811,7 +717,6 @@ async function syncShieldNow() {
     const disableRulesetIds = ours.filter(id => !enable.includes(id));
     const enableRulesetIds = enable.filter(id => !ours.includes(id));
     if (disableRulesetIds.length || enableRulesetIds.length) await dnr.updateEnabledRulesets({ disableRulesetIds, enableRulesetIds });
-    // Firefox has no JavaScript content setting: page JavaScript blocking there is a CSP response header (DNR).
     const siteRules = ShieldCore.siteRules(config, Date.now(), { cspJs: !!ShieldPrivacy.caps().firefox });
     await MarquisDnr.replace('shieldSites', siteRules);
     const socialRules = ShieldCore.socialRules(config);
@@ -821,7 +726,7 @@ async function syncShieldNow() {
     const scripts = await syncShieldScripts(config, lists.filter(l => enable.includes(l.id)));
     await chrome.storage.session.set({ shieldStatus: {
         appliedAt: Date.now(), enabledRulesets: enable, skippedRulesets: skipped, siteRules: siteRules.length, socialRules: socialRules.length, scripts, customRules, privacy } });
-    shieldEngineLoad = null; // next cosmetic request loads the engine for the lists just enabled
+    shieldEngineLoad = null; 
 }
 
 async function shieldCustomSources() {
@@ -830,7 +735,6 @@ async function shieldCustomSources() {
         ...shieldSubscriptions.filter(s => s.enabled && s.text).map(s => ({ source: s.url, text: s.text }))];
 }
 
-// Custom network rules -> owner "shieldCustom" (none while Shield is off). Returns how many were installed.
 async function syncShieldCustom(config, room) {
     if (!config.enabled) {
         await MarquisDnr.replace('shieldCustom', []);
@@ -842,7 +746,6 @@ async function syncShieldCustom(config, room) {
     for (const entry of report) {
         if (entry.status !== 'network') continue;
         const rule = network[r++];
-        // Chrome and Firefox use RE2 and refuse some regex features; check before installing.
         if (rule.condition.regexFilter) {
             const { isSupported, reason } = await chrome.declarativeNetRequest.isRegexSupported({ regex: rule.condition.regexFilter, isCaseSensitive: !!rule.condition.isUrlFilterCaseSensitive });
             if (!isSupported) { Object.assign(entry, { status: 'unsupported', reason: `regex not supported by this browser (${reason})` }); continue; }
@@ -855,13 +758,11 @@ async function syncShieldCustom(config, room) {
     return kept.length;
 }
 
-// Downloads enabled subscriptions that have no text yet, or all of them when `all` (daily alarm).
-// Data only: the text is parsed by the filter engine, never run. A failed download keeps the previous text.
 async function refreshShieldSubscriptions(all) {
     const { shieldSubscriptions: subs = [] } = await chrome.storage.local.get('shieldSubscriptions');
     let changed = false;
     for (const sub of subs) {
-        // Without `all`, only new entries: a failed one is retried by the daily alarm, not on its own storage write.
+        
         if (!sub.enabled || (!all && (sub.text || sub.checkedAt))) continue;
         try {
             if (!/^https:\/\//.test(sub.url)) throw new Error('only https:// subscriptions are downloaded');
@@ -883,18 +784,12 @@ async function refreshShieldSubscriptions(all) {
 chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name === SHIELD_SUBSCRIPTION_ALARM) refreshShieldSubscriptions(true); });
 chrome.runtime.onInstalled.addListener(() => chrome.alarms.create(SHIELD_SUBSCRIPTION_ALARM, { periodInMinutes: 24 * 60 }));
 
-// Brings Shield's registered content scripts (only ids "shield_*") to what config and lists need. Scripts that
-// stay are updated in place, so pages loading during a settings change are never left without them.
-// Returns how many are registered.
 async function syncShieldScripts(config, lists) {
     const ours = (await chrome.scripting.getRegisteredContentScripts()).map(s => s.id).filter(id => id.startsWith('shield_'));
-    // Each feature: one registration everywhere minus Allowlist and "off" sites, plus one per site that turns it back
-    // on below an "off" parent (ShieldCore.scriptScope), so a parent's exclusion never hides a child's override.
     const ALL = ['http://*/*', 'https://*/*'];
     const want = [];
     const register = (id, key, matches, extra) => {
         const scope = ShieldCore.scriptScope(config, key);
-        // excludeMatches always given (even empty): updateContentScripts keeps an old value when the key is missing.
         const opts = (exclude) => ({ runAt: 'document_start', allFrames: true, excludeMatches: exclude, ...extra });
         if (scope.base) want.push({ id, matches, ...opts(scope.base) });
         scope.extra.forEach((x, i) => {
@@ -918,11 +813,9 @@ async function syncShieldScripts(config, lists) {
     return want.length;
 }
 
-// The universal video guard: adapter registry, one module per platform or framework, then the engine.
 const VIDEO_SCRIPTS = ['scripts/video/registry.js', ...['youtube', 'twitch', 'facebook', 'instagram', 'vimeo', 'dailymotion', 'jwplayer', 'videojs', 'plyr', 'shaka']
     .map(n => `scripts/video/adapters/${n}.js`), 'scripts/shield_video.js'];
 
-// Two match patterns "*://host/*" / "*://*.host/*" can match the same page (one host equals or contains the other).
 function patternOverlap(a, b) {
     const h = (p) => p.replace(/^\*:\/\/(\*\.)?/, '').replace(/\/\*$/, '');
     const sub = (p) => p.startsWith('*://*.');
@@ -930,7 +823,6 @@ function patternOverlap(a, b) {
     return x === y || (sub(b) && x.endsWith('.' + y)) || (sub(a) && y.endsWith('.' + x));
 }
 
-// kind 'lists': the enabled lists; 'aggressive': the Aggressive set, for sites whose profile asks for it.
 function shieldEngine(kind = 'lists') {
     shieldEngineLoad ||= {};
     shieldEngineLoad[kind] ||= (async () => {
@@ -941,11 +833,8 @@ function shieldEngine(kind = 'lists') {
             .filter(id => withCosmetics.includes(id));
         const bin = async (name) => ShieldEngine.FiltersEngine.deserialize(new Uint8Array(
             await (await fetch(chrome.runtime.getURL(`shield/cosmetic/${name}.bin`))).arrayBuffer()));
-        // Standard / Aggressive come pre-merged by tools/shield; other sets (Custom, Aggressive cut to fit) merge here.
         const preset = Object.keys(presets).find(m => presets[m].length === ids.length && presets[m].every(id => ids.includes(id)));
         const engines = preset ? [await bin(`preset_${preset}`)] : await Promise.all(ids.map(bin));
-        // Custom cosmetic rules must be in the same engine: their exceptions (#@#, $generichide) act on list rules.
-        // shortcut: this merge costs ~0.2 s per worker start for users with custom rules; cache the merged engine if that shows.
         const { cosmetic } = ShieldCustom.compile(await shieldCustomSources(), 0);
         if (cosmetic) engines.push(ShieldEngine.FiltersEngine.parse(cosmetic, { loadCosmeticFilters: true, loadNetworkFilters: true, loadExtendedSelectors: true }));
         return engines.length > 1 ? ShieldEngine.FiltersEngine.merge(engines) : engines[0] || null;
@@ -953,8 +842,6 @@ function shieldEngine(kind = 'lists') {
     return shieldEngineLoad[kind];
 }
 
-// content script -> SW { action: 'shieldCosmetics', start?, classes?, ids?, hrefs? } <- { extended } | {} | null
-//   start: hiding rules for this host plus the generic base rules; later: generic rules for new classes/ids/links.
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (request.action !== 'shieldCosmetics' || !sender.tab || !/^https?:/.test(sender.url || '')) return false;
     shieldCosmetics(request, sender).then(sendResponse, (err) => { console.warn('Shield cosmetics failed:', err); sendResponse(null); });
@@ -986,17 +873,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (changes.shieldConfig || changes.shieldCustomRules || changes.shieldSubscriptions) syncShield();
 });
 chrome.runtime.onStartup.addListener(() => syncShield());
-// A permission granted later applies the waiting settings; a revoked one turns them into "not active" in the status.
 if (chrome.permissions && chrome.permissions.onAdded) chrome.permissions.onAdded.addListener(() => syncShield());
 if (chrome.permissions && chrome.permissions.onRemoved) chrome.permissions.onRemoved.addListener(() => syncShield());
 chrome.runtime.onInstalled.addListener(() => syncShield());
 
-// Video protection activity -> storage.session shieldVideoActivity, newest first, at most 200:
-//   { at, host, player, kind, outcome, seconds?, detail? }. The host comes from the sender (or the blocked request's
-//   page), never from page content. Outcomes are kept apart and never added to the blocked-request statistics:
-//   from the page guard (scripts/shield_video.js): skipped, unsuccessful, overlay-removed, not-removable, detected,
-//   compat (anti-adblock wall or player error); from the network side (below): network-blocked (a video-ad request
-//   such as a VAST/VMAP or IMA ad call did not load), sdk-replaced (the IMA SDK was answered by Marquis' stand-in).
 const VIDEO_KINDS = ['ad', 'overlay', 'error', 'anti-adblock', 'ad-request', 'sdk'];
 const VIDEO_OUTCOMES = ['skipped', 'unsuccessful', 'overlay-removed', 'not-removable', 'detected', 'compat', 'network-blocked', 'sdk-replaced'];
 let videoChain = Promise.resolve();
@@ -1017,10 +897,10 @@ chrome.runtime.onMessage.addListener((request, sender) => {
     if (request.detail) entry.detail = String(request.detail).slice(0, 80);
     logVideo(entry, sender.tab.incognito);
 });
-// A request that only video ads make (ad SDKs, VAST/VMAP ad calls). Used to label blocks, never to block.
+
 const VIDEO_AD_REQUEST = /imasdk\.googleapis\.com\/js\/sdkloader|\/gampad\/ads\?[^#]*(output=(xml_)?vast|output=vmap|env=vp|ad_type=video)|[/?&._-]v(ast|map)([/?&.=_-]|\d|$)/i;
 function videoAdRequest(url, listId) { return /^shield_marquis_video/.test(listId || '') || VIDEO_AD_REQUEST.test(url); }
-// The IMA SDK answered by Marquis' stand-in (a list redirect): the player starts without an ad.
+
 chrome.webRequest.onBeforeRedirect.addListener((d) => {
     if (d.tabId < 0 || !String(d.redirectUrl || '').startsWith(chrome.runtime.getURL('shield/redirects/google-ima3.js'))) return;
     const site = ShieldCore.hostOf(d.initiator || d.documentUrl || d.originUrl || '') || ShieldCore.hostOf(d.url);
@@ -1031,25 +911,13 @@ chrome.webRequest.onBeforeRedirect.addListener((d) => {
 // ==========================================
 // SHIELD INSPECTOR AND STATISTICS
 // ==========================================
-// Observes requests that did not load (webRequest.onErrorOccurred: observation only, it never blocks anything)
-// and attributes each to Shield:
-//   exact         the browser named the matching rule. Needs the optional permission declarativeNetRequestFeedback
-//                 (asked from the Inspector). Chrome: getMatchedRules when the Inspector asks; Firefox:
-//                 testMatchOutcome for each request.
-//   likely        a Shield list that is on blocks this host outright (shield/hostindex.json)
-//   unattributed  Chrome says an extension blocked it (net::ERR_BLOCKED_BY_CLIENT) but no Shield list names the
-//                 host: another extension, or a Shield rule that is not host-only. Firefox reports NS_ERROR_ABORT
-//                 for other aborts too, so there only attributed requests count.
-// Not counted: Shield off, sites on the Allowlist, Website Blocklist blocks (that is access control, not Shield).
-// Inspector log per tab, cleared when the tab loads a new page: storage.session shieldInspect_<tabId>, newest first,
-//   at most 200: [{ at, t, url, host, type, site, thirdParty, listId, category, basis, rule? }]. Full addresses stay
-//   in session storage (gone when the browser closes); statistics keep hostnames only (scripts/shield_stats.js).
-//   Shield page -> SW { action: 'shieldInspect', tabId } <- { events, exact: boolean }
 importScripts('/scripts/shield_stats.js');
 const SHIELD_INSPECT_MAX = 200;
+const SHIELD_HOSTS_MAX = 1000;
 const FEEDBACK = { permissions: ['declarativeNetRequestFeedback'] };
 let hostIndexLoad = null;
-const inspectQueue = new Map(); // tabId -> new events, saved by flushShieldEvents
+let trackerLoad = null;
+const inspectQueue = new Map(); 
 let statQueue = [];
 let shieldFlushTimer = 0;
 let shieldFlushChain = Promise.resolve();
@@ -1060,7 +928,12 @@ function hostIndex() {
     return hostIndexLoad;
 }
 
-// The first list that is on and blocks host (or a parent domain) outright.
+function trackerDb() {
+    trackerLoad ||= fetch(chrome.runtime.getURL('shield/trackers.json')).then(r => r.json())
+        .catch(err => { trackerLoad = null; throw err; });
+    return trackerLoad;
+}
+
 async function likelyList(host, enabled) {
     const index = await hostIndex();
     const labels = host.split('.');
@@ -1072,7 +945,6 @@ async function likelyList(host, enabled) {
     return null;
 }
 
-// Rule the browser says matched (Firefox, with the feedback permission). { listId } | null
 async function exactRule(d) {
     const dnr = chrome.declarativeNetRequest;
     if (typeof dnr.testMatchOutcome !== 'function' || !(await chrome.permissions.contains(FEEDBACK))) return null;
@@ -1083,7 +955,6 @@ async function exactRule(d) {
     } catch { return null; }
 }
 
-// Shield list for a matched DNR rule: a static Shield ruleset, or 'custom' for the user's rules.
 function shieldRuleOwner(m) {
     if (!m) return null;
     if (m.rulesetId.startsWith('shield_')) return { listId: m.rulesetId };
@@ -1117,26 +988,22 @@ async function recordShieldBlock(d, chromeBlock) {
         at: Date.now(), t: d.timeStamp, url: d.url.slice(0, 500), host, type: d.type, site,
         thirdParty: site ? (ShieldEngine.getDomain(site) || site) !== (ShieldEngine.getDomain(host) || host) : null,
         listId, category: listId === 'custom' ? 'custom' : list ? list.category : null,
-        basis: exact ? 'exact' : listId ? 'likely' : 'unattributed',
+        basis: exact ? 'exact' : listId ? 'likely' : 'unattributed', result: chromeBlock ? 'blocked' : 'stopped',
     };
     if (!inspectQueue.has(d.tabId)) inspectQueue.set(d.tabId, []);
     inspectQueue.get(d.tabId).push(event);
-    // Private windows: the per-tab log (session storage, gone when the browser closes) but no saved statistics.
+    shieldFlushTimer ||= setTimeout(flushShieldEvents, 1000); 
     const incognito = d.incognito ?? await tabIncognito(d.tabId);
     if (!incognito) queueShieldStat({ at: event.at, category: event.category, basis: event.basis, listId, site, domain: host });
-    // Video-ad requests also go to the video activity (as requests, not ads: one ad can need several).
     if (videoAdRequest(d.url, listId)) logVideo({ at: event.at, host: site || host, player: 'network', kind: 'ad-request', outcome: 'network-blocked', detail: host }, incognito);
 }
 
-const incognitoTabs = new Map(); // tabId -> incognito, so statistics never record private-window sites
+const incognitoTabs = new Map(); 
 async function tabIncognito(tabId) {
     if (!incognitoTabs.has(tabId)) incognitoTabs.set(tabId, await chrome.tabs.get(tabId).then(t => !!t.incognito, () => false));
     return incognitoTabs.get(tabId);
 }
 
-// Toolbar count (setting "badge"): requests a Shield list is known to have blocked in the tab since its page loaded
-// (exact or likely attribution; "unattributed" blocks may come from another extension and are left out). Kept in
-// storage.session shieldCount_<tabId>; shown through the badge coordinator below every other badge state.
 async function showShieldCount(tabId, count) {
     const config = await (shieldConfigLoad ||= ShieldCore.load());
     if (config.badge && config.enabled && count > 0) MarquisBadge.set('shield', { text: count > 999 ? '999+' : String(count), color: '#475569' }, tabId);
@@ -1155,7 +1022,6 @@ function queueShieldStat(e) {
     shieldFlushTimer ||= setTimeout(flushShieldEvents, 1000);
 }
 
-// Writes the queued Inspector events and statistics (once a second at most, one write at a time).
 function flushShieldEvents() {
     shieldFlushTimer = 0;
     const tabs = [...inspectQueue];
@@ -1163,11 +1029,21 @@ function flushShieldEvents() {
     const stats = statQueue;
     statQueue = [];
     shieldFlushChain = shieldFlushChain.then(async () => {
+        const db = tabs.length ? await trackerDb().catch(() => null) : null;
         for (const [tabId, events] of tabs) {
-            const key = `shieldInspect_${tabId}`, countKey = `shieldCount_${tabId}`;
-            const { [key]: list = [], [countKey]: count = 0 } = await chrome.storage.session.get([key, countKey]);
+            const key = `shieldInspect_${tabId}`, countKey = `shieldCount_${tabId}`, hostsKey = `shieldHosts_${tabId}`;
+            const { [key]: list = [], [countKey]: count = 0, [hostsKey]: tally = { hosts: {}, more: 0 } } =
+                await chrome.storage.session.get([key, countKey, hostsKey]);
             const attributed = count + events.filter(e => e.basis !== 'unattributed').length;
-            await chrome.storage.session.set({ [key]: [...events.reverse(), ...list].slice(0, SHIELD_INSPECT_MAX), [countKey]: attributed });
+            for (const e of events) {
+                let h = tally.hosts[e.host];
+                if (!h && Object.keys(tally.hosts).length >= SHIELD_HOSTS_MAX) { tally.more++; continue; }
+                h ||= tally.hosts[e.host] = { n: 0, u: 0, listId: null, category: null, service: ShieldCore.serviceOf(db, e.host) };
+                if (e.basis === 'unattributed') h.u++;
+                else { h.n++; h.listId ||= e.listId; h.category ||= e.category; }
+                h.kind = ShieldCore.kindOf(h.service, h.category);
+            }
+            await chrome.storage.session.set({ [key]: [...events.reverse(), ...list].slice(0, SHIELD_INSPECT_MAX), [countKey]: attributed, [hostsKey]: tally });
             if (attributed) await showShieldCount(tabId, attributed);
         }
         if (!stats.length) return;
@@ -1181,17 +1057,16 @@ function flushShieldEvents() {
     return shieldFlushChain;
 }
 
-// A new page in the tab starts a new Inspector log.
 chrome.webNavigation.onCommitted.addListener(({ tabId, frameId }) => {
     if (frameId !== 0) return;
     inspectQueue.delete(tabId);
-    chrome.storage.session.remove([`shieldInspect_${tabId}`, `shieldCount_${tabId}`]).catch(() => {});
+    chrome.storage.session.remove([`shieldInspect_${tabId}`, `shieldCount_${tabId}`, `shieldHosts_${tabId}`]).catch(() => {});
     MarquisBadge.clear('shield', tabId);
 });
 chrome.tabs.onRemoved.addListener((tabId) => {
     inspectQueue.delete(tabId);
     incognitoTabs.delete(tabId);
-    chrome.storage.session.remove([`shieldInspect_${tabId}`, `shieldCount_${tabId}`]).catch(() => {});
+    chrome.storage.session.remove([`shieldInspect_${tabId}`, `shieldCount_${tabId}`, `shieldHosts_${tabId}`]).catch(() => {});
 });
 chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && changes.shieldConfig) syncShieldBadges().catch(() => {}); });
 
@@ -1202,11 +1077,14 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
 });
 
-// Chrome with the feedback permission: match getMatchedRules (rule + time) to the logged requests of the tab.
 async function shieldInspect(tabId) {
     await flushShieldEvents();
-    const key = `shieldInspect_${tabId}`;
-    const { [key]: events = [] } = await chrome.storage.session.get(key);
+    const key = `shieldInspect_${tabId}`, countKey = `shieldCount_${tabId}`, hostsKey = `shieldHosts_${tabId}`;
+    const { [key]: events = [], [countKey]: total = 0, [hostsKey]: tally = { hosts: {}, more: 0 } } =
+        await chrome.storage.session.get([key, countKey, hostsKey]);
+    const domains = Object.entries(tally.hosts).map(([host, h]) => ({ host, ...h }))
+        .sort((a, b) => b.n - a.n || b.u - a.u || a.host.localeCompare(b.host));
+    const summary = { total, other: domains.reduce((s, d) => s + d.u, 0), cap: SHIELD_INSPECT_MAX, more: tally.more, domains };
     const exact = await chrome.permissions.contains(FEEDBACK).catch(() => false);
     const dnr = chrome.declarativeNetRequest;
     if (exact && typeof dnr.getMatchedRules === 'function' && events.some(e => e.basis !== 'exact')) {
@@ -1221,22 +1099,13 @@ async function shieldInspect(tabId) {
             Object.assign(e, { basis: 'exact', listId: owner.listId, category: owner.listId === 'custom' ? 'custom' : list ? list.category : null, rule: m.rule.ruleId });
         }
     }
-    return { events, exact };
+    return { events, exact, ...summary };
 }
 
 
 // ==========================================
 // SHIELD REPAIR AND ELEMENT PICKER
 // ==========================================
-// Repair gathers what Shield did on a tab's site and offers narrow, reversible changes. It reports evidence and
-// candidates; it never claims to know what broke the page.
-//   Shield page -> SW { action: 'shieldRepairInfo', tabId } <- { site, state, evidence, suggestions }
-//   suggestions: [{ kind: 'allow' | 'cosmetic' | 'scriptlets' | 'pause', hosts?, why }] narrowest first.
-//   Changes go through ShieldCore.repairSite / keepRepair / undoRepair (pages write storage; the sync applies them).
-// Element picker: injected into the tab's top frame on request (never present otherwise). It saves
-// "<site>##<selector>" as a custom filter, so it is checked, reported and removable like any custom rule.
-//   Shield page -> SW { action: 'shieldPickerStart', tabId } <- { ok } | { ok: false, error }
-//   picker (top frame) -> SW { action: 'shieldPickerSave', selector } <- { ok, rule } | { ok: false, error }
 const isExtensionPage = (sender) => String(sender.url || '').startsWith(chrome.runtime.getURL(''));
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
@@ -1266,7 +1135,7 @@ async function shieldRepairInfo(tabId) {
     const state = { enabled: config.enabled, off: ShieldCore.siteOff(config, site), profile: ShieldCore.siteProfile(config, site),
         blockedByBlocklist: !!SiteBlocklist.match(blocklistCache ||= await SiteBlocklist.load(), site) };
     const suggestions = [];
-    // Same-site hosts first: a site's own CDN or API blocked by a list is a common cause of broken pages.
+
     for (const b of blocked.slice(0, 5)) suggestions.push({ kind: 'allow', hosts: [b.host],
         why: `${b.count} request${b.count > 1 ? 's' : ''} to ${b.host} ${b.firstParty ? '(part of this site) ' : ''}did not load${b.lists.length ? ` (blocked by ${b.lists.map(id => id === 'custom' ? 'your filters' : (lists.find(l => l.id === id) || {}).name || id).join(', ')})` : ''}.` });
     suggestions.push({ kind: 'cosmetic', why: 'Element hiding may be hiding something the page needs (a button, a form, a video).' });
@@ -1294,23 +1163,6 @@ async function shieldPickerSave(request, sender) {
 // ==========================================
 // SHIELD "FORGET ME WHEN I CLOSE THIS SITE"
 // ==========================================
-// A site entry with forget: true has its data cleared once no tab shows it any more: when its last tab closes, or
-// at the next browser start if the browser closed with it open. Navigating away in a tab does not count (login
-// redirects leave and come back). Only what the browser's site-data API removes for the host names seen while open
-// (scripts/shield_privacy.js forget); never passwords, history, downloads, private windows or other sites.
-// Safety rules (docs/shield/SHIELD2-REPORT.md, "Forget me lifecycle"):
-//   - Only explicit site entries count (never a global default). While Shield is off, Forget me is paused: nothing is
-//     recorded, dropped or cleared.
-//   - The settings are read again right before each deletion. A host whose site no longer has Forget me on is dropped
-//     without deleting anything; a host now covered by another Forget me entry moves to that entry.
-//   - Turning Forget me on (or changing settings) records the matching tabs that are already open.
-//   - "Still open" means any tab, in any window, on the same registrable domain: Chromium removes cookies for the
-//     whole registrable domain, so a sibling site's open tab postpones the cleanup.
-//   - After a browser start, cleanup waits until restored tabs stop appearing.
-//   - A failed removal stays pending and is retried on the next tab close or start, at most FORGET_MAX_ATTEMPTS times
-//     (then only from the Shield page's "Retry").
-//   local shieldForgetPending: { [site entry host]: { hosts: [host names seen], attempts, error? } }  (2.0: plain arrays)
-//   session shieldForgetLog: [{ at, site, ok, types?, scope?, error? }], newest first, at most 50 (what the browser confirmed)
 const FORGET_MAX_ATTEMPTS = 5;
 let forgetChain = Promise.resolve();
 const queueForget = (fn) => (forgetChain = forgetChain.then(fn).catch(err => console.warn('Forget me:', err)));
@@ -1336,8 +1188,6 @@ async function loadForgetPending() {
     return out;
 }
 
-// Files every remembered host, and every open tab's host, under the entry that owns it now; hosts without an owner are
-// dropped (cancelled: nothing is deleted for them). Private-window tabs are never recorded.
 function regroupForget(config, pending, tabs) {
     const next = {};
     const add = (owner, host, from) => {
@@ -1355,20 +1205,17 @@ function regroupForget(config, pending, tabs) {
     return next;
 }
 
-// Brings the pending records in line with the settings and the open tabs. null while Shield is off (paused).
 async function reconcileForget(tabs) {
     const config = await ShieldCore.load();
     if (!config.enabled) return null;
     const before = await loadForgetPending();
     const pending = regroupForget(config, before, tabs || await chrome.tabs.query({}));
-    // Only written when something changed (this runs on every tab close and settings change).
     if (JSON.stringify(pending) !== JSON.stringify(before)) await chrome.storage.local.set({ shieldForgetPending: pending });
     return pending;
 }
 
-// A tab shows a Forget me site: remember the host name so its data can be cleared later.
 chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
-    if (!info.url || tab.incognito) return; // private windows lose their data when they close anyway
+    if (!info.url || tab.incognito) return;
     queueForget(async () => {
         const config = await ShieldCore.load();
         const host = ShieldCore.hostOf(info.url), owner = forgetOwner(config, host);
@@ -1380,10 +1227,8 @@ chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
         await chrome.storage.local.set({ shieldForgetPending: pending });
     });
 });
-// Turning Forget me on or off (or any settings change): record open tabs, cancel what no longer applies.
 chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && changes.shieldConfig) queueForget(() => reconcileForget()); });
 
-// Clears every pending site whose registrable domain no open tab shows. retry: also sites that reached the attempt cap.
 function forgetClosedSites({ retry = false } = {}) {
     return queueForget(async () => {
         const tabs = await chrome.tabs.query({});
@@ -1393,7 +1238,7 @@ function forgetClosedSites({ retry = false } = {}) {
         for (const [key, entry] of Object.entries(pending)) {
             if (retry) entry.attempts = 0;
             if (entry.attempts >= FORGET_MAX_ATTEMPTS || entry.hosts.some(h => open.has(forgetDomain(h)))) continue;
-            // Last check against the settings as they are now, immediately before the browser deletes anything.
+            
             const config = await ShieldCore.load();
             const hosts = entry.hosts.filter(h => forgetOwner(config, h) === key);
             if (!hosts.length) { delete pending[key]; continue; }
@@ -1407,8 +1252,6 @@ function forgetClosedSites({ retry = false } = {}) {
     });
 }
 
-// Restored tabs appear during the first seconds of a start: wait until the tab list stops changing (3 equal counts a
-// second apart, at most 60 s), so a site that is coming back is not cleared.
 async function tabsSettled() {
     let last = -1, stable = 0;
     for (let i = 0; i < 60 && stable < 3; i++) {
@@ -1420,7 +1263,6 @@ async function tabsSettled() {
 }
 chrome.tabs.onRemoved.addListener(() => { forgetClosedSites(); });
 chrome.runtime.onStartup.addListener(() => { tabsSettled().then(() => forgetClosedSites()); });
-// Shield page "Retry" for a site whose cleanup failed.
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (request.action !== 'shieldForgetRetry' || !String(sender.url || '').startsWith(chrome.runtime.getURL(''))) return false;
     forgetClosedSites({ retry: true }).then(() => sendResponse({ ok: true }), err => sendResponse({ ok: false, error: err.message }));
@@ -1431,12 +1273,6 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 // ==========================================
 // WEBSITE BLOCKLIST
 // ==========================================
-// local siteBlocklist (scripts/site_blocklist.js) -> MarquisDnr owner "blocklist" (the band above Focus): page
-// loads go to site_blocked.html, frames are blocked. It does not depend on Shield and applies with Shield off.
-// site_blocked.html learns from this worker which site its tab tried to open (recorded on navigation, only for
-// blocked sites), so no page can ask to unblock a site of its own choosing:
-//   site_blocked.html -> SW { action: 'siteBlockedInfo' } <- { host, scope, url } | {}
-//                            { action: 'siteUnblock' }     <- { ok: true, url } | { ok: false, error }
 importScripts('/scripts/site_blocklist.js');
 const SITE_BLOCKED_URL = chrome.runtime.getURL('site_blocked.html');
 let blocklistChain = Promise.resolve();
@@ -1476,7 +1312,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         if (request.action === 'siteBlockedInfo') return info || {};
         if (!info) return { ok: false, error: 'This tab has no blocked site to open.' };
         await SiteBlocklist.remove(info.host);
-        await syncBlocklist(); // the rule is gone before the page opens the site
+        await syncBlocklist(); 
         await chrome.storage.session.remove(key);
         return { ok: true, url: info.url };
     })().then(sendResponse, err => sendResponse({ ok: false, error: err.message }));
@@ -1487,8 +1323,6 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 // ==========================================
 // 🧩 FLOATING DOCK INJECTION
 // ==========================================
-// scripts/dock_loader.js is the only declared content script. While dockEnabled is true it asks for the dock:
-//   loader -> SW { action: 'injectDock' }; the dock is injected into that frame only.
 const DOCK_FILES = ['scripts/safe_html.js', 'scripts/kanban_store.js', 'scripts/focus_timer.js', 'scripts/mq_float.js', 'scripts/screen_picker.js', 'scripts/inject_dock.js'];
 
 chrome.runtime.onMessage.addListener((request, sender) => {
@@ -1497,9 +1331,6 @@ chrome.runtime.onMessage.addListener((request, sender) => {
         .catch(err => console.warn('Dock injection skipped:', err.message));
 });
 
-// Colour picker for browsers without the EyeDropper API (scripts/screen_picker.js, Firefox): a screenshot of
-// the sender's visible tab, taken with Marquis' own floating UI hidden.
-//   content script -> SW { action: 'captureVisibleForPicker' } -> { dataUrl } | { error }
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (request.action !== 'captureVisibleForPicker' || !sender.tab) return false;
     const tab = sender.tab;
@@ -1511,8 +1342,6 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
 });
 
-// Tabs opened before an install/update never got the declared loader, and switching the dock on must
-// reach them too. Injecting it is cheap and idempotent; it then loads the dock if the dock is enabled.
 async function injectDockLoaderIntoOpenTabs() {
     const tabs = await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] });
     await Promise.allSettled(tabs.map(tab =>
@@ -1525,9 +1354,6 @@ chrome.storage.onChanged.addListener((changes, area) => {
     }
 });
 
-// Dock widget APIs are fetched here so the request carries the extension's origin, not the visited site's.
-//   dock -> SW { action: 'dockFetchJson', url } <- { ok, status, data } | { ok: false, status: 0, error }
-// Only these hosts, over https; nothing else can be fetched through this message.
 const DOCK_API_HOSTS = new Set(['api.datamuse.com', 'api.dictionaryapi.dev', 'api.open-meteo.com', 'geocoding-api.open-meteo.com']);
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
@@ -1544,11 +1370,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
 });
 
-// Dock icon font and launcher logo, read here (the extension's own origin) and sent as bytes, so the dock
-// never loads a chrome-extension:// URL from the visited page (some sites refuse it: "Unsafe attempt to
-// load URL ...") and a site's CSP cannot block them either.
-//   dock -> SW { action: 'dockAssets' } <- { ok: true, font: base64 woff2, logo: base64 PNG } | { ok: false, error }
-const DOCK_LOGO_PX = 128; // drawn at 40px; 128 stays sharp on high-DPI screens (the source PNG is 900 KB)
+const DOCK_LOGO_PX = 128;
 let dockAssets = null;
 
 function bytesToBase64(buffer) {
@@ -1588,23 +1410,17 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 // ==========================================
 // 🗂️ WORKSPACE SWITCH
 // ==========================================
-// popup / workspace page -> SW { action: 'switchWorkspace', id, windowId } <- { ok: true } | { ok: false, error }
-// Runs here because the popup closes as soon as the first new tab is activated, which cut the switch short.
-// Same order as before: open the workspace's tabs (first one active), group them, close the window's old
-// unpinned tabs. Saved tabs are read from local `odh_workspaces` ([{ id, name, tabs: [{ url, title, favIconUrl }] }]).
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (request.action !== 'switchWorkspace') return false;
     switchWorkspace(request.id, request.windowId).then(
         () => sendResponse({ ok: true }),
         async (err) => {
             sendResponse({ ok: false, error: err.message || String(err) });
-            // The popup closes as soon as the first new tab opens, so a failure part-way would go unseen.
             notify({ source: 'workspace', level: 'error', title: 'Workspace switch failed', message: err.message || String(err), silent: await popupIsOpen() });
         });
     return true;
 });
 
-// Same refusal list as isAllowedUrl in scripts/workspace.js.
 const isWorkspaceUrl = (url) => !!url && !['chrome://', 'chrome-extension://', 'moz-extension://', 'edge://', 'about:', 'file://'].some(p => url.startsWith(p));
 
 async function switchWorkspace(id, windowId) {
@@ -1629,7 +1445,7 @@ async function switchWorkspace(id, windowId) {
             console.warn('Tab grouping failed:', e);
         }
     } else {
-        // Empty workspace: keep the window open with a blank tab.
+
         await chrome.tabs.create({ ...target, active: true });
     }
 
@@ -1656,7 +1472,6 @@ chrome.runtime.onMessage.addListener((req, sender, sendResponse) => {
 });
 
 async function setPowerMode(mode) {
-    // Firefox has no power API: the state stays at default there, and the Keep Awake panel says why (script.js).
     if (!chrome.power) return void chrome.storage.local.set({ kaCurrentMode: 'default' });
     if (mode === 'display') {
         chrome.power.requestKeepAwake('display');
@@ -1707,7 +1522,6 @@ function clearPowerTimer() {
 // 🟢 KANBAN AND KA TIMER
 // ==========================================
 chrome.alarms.onAlarm.addListener(async (alarm) => {
-    // ── Keep Awake Timer ─────────────────────────────────────────────────────
     if (alarm.name === 'kaTimerAlarm') {
         const data = await chrome.storage.local.get(['kaTimer']);
         if (data.kaTimer && data.kaTimer.actions) {
@@ -1745,19 +1559,9 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
     }
 });
 
+// ==========================================
 // 🟢 BULK URL OPENER
-// popup / bulk page / dock -> SW
-//   { action: 'bulk_open_urls', urls: [lines of user text], target?, delayMs?, max?, sequential?, dedupe? }
-//     target: 'tabs' | 'window' (one new window) | 'windowPerHost' | 'groupPerHost' (tab group per domain)
-//             | 'windowPerUrl';  sequential: true is the dock's "one by one" (tabs, 1 s apart)
-//   <- { ok: true, total, skipped: [lines], duplicates }   answered before the tabs open, so the sender may close
-//      { ok: false, busy: true, error }                     a batch is still opening
-//   { action: 'bulk_stop' } <- { ok: true }                 no URL that has not opened yet will open
-// Progress for any open Bulk URL view: storage.session bulkJob
-//   { id, state: 'running' | 'done' | 'stopped' | 'interrupted', target, total, opened, failed: [{ url, error }],
-//     startedAt, endedAt? }
-// One batch at a time, one URL after another (never hundreds of tab requests at once), parsed by the same
-// MarquisUrlList the views use. Already opened tabs are not closed by Stop.
+// ==========================================
 importScripts('/scripts/url_list.js');
 
 let bulkJob = null; // { cancelled } while a batch runs in this worker
@@ -1805,7 +1609,7 @@ async function runBulkJob(job, urls, target, delayMs) {
     const status = { id: Date.now(), state: 'running', target, total: urls.length, opened: 0, failed: [], startedAt: Date.now() };
     const publish = () => chrome.storage.session.set({ bulkJob: status }).catch(() => {});
     await publish();
-    const windows = new Map(), groups = new Map(); // group key -> window id / tab group id
+    const windows = new Map(), groups = new Map();
     for (const [i, url] of urls.entries()) {
         if (i > 0 && delayMs) await workerSleep(delayMs, job);
         if (job.cancelled) break;
@@ -1820,7 +1624,6 @@ async function runBulkJob(job, urls, target, delayMs) {
     status.state = job.cancelled ? 'stopped' : 'done';
     status.endedAt = Date.now();
     await publish();
-    // Long or failed batches end while the user is elsewhere: say how it went (no pop-up if the popup shows it).
     if (status.failed.length || delayMs || urls.length > 20) {
         const done = `${status.opened} of ${status.total} opened`;
         notify({
@@ -1855,8 +1658,6 @@ async function openOne(url, target, windows, groups) {
     await chrome.tabGroups.update(groupId, { title: key }).catch(() => {});
 }
 
-// Waits ms, or less once job.cancelled is set (checked every 250 ms). The worker is stopped after 30 s without
-// events or extension API calls, so a long wait pings an API every 20 s (each call resets that timer, Chrome 110+).
 async function workerSleep(ms, job) {
     const end = Date.now() + ms;
     let pinged = Date.now();
@@ -1868,7 +1669,6 @@ async function workerSleep(ms, job) {
 
 // ==========================================
 // 🟢 DOCK "OPEN IN HUB" -> POPUP SECTION
-// The popup reads marquisOpenSection on boot (script.js) and shows that section.
 // ==========================================
 const DOCK_TOOL_SECTIONS = { qa: 'qadevSection' };
 
@@ -1888,9 +1688,6 @@ chrome.runtime.onMessage.addListener((request, sender) => {
 // ==========================================
 // DOWNLOAD MANAGER
 // ==========================================
-// scripts/download_service.js owns every Marquis download (job model in download_core.js, IndexedDB in
-// download_store.js). The worker only starts it; its messages are { action: 'dl', op, ... } and the
-// runtime port "downloads". url_list.js is imported above (Bulk URL).
 importScripts('/scripts/download_core.js', '/scripts/download_store.js', '/scripts/download_service.js', '/scripts/download_engine_bridge.js');
 DownloadService.init();
 

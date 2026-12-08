@@ -31,9 +31,10 @@
     // Setting row: icon, label (a <label> when the control is one input), control.
     const row = (iconName, label, control, forId) => h('div', { class: 'shd-row' }, icon(iconName),
         h('div', { class: 'shd-row-text' }, h(forId ? 'label' : 'div', { class: 'shd-row-label', for: forId, text: label })), control);
-    const openPage = (hash, tabId) => chrome.tabs.create({ url: chrome.runtime.getURL(`shield.html${tabId ? `?tab=${tabId}` : ''}#${hash}`) });
-    const CATEGORY = { ads: 'Ads', privacy: 'Trackers', malware: 'Malicious', annoyances: 'Annoyances', cookies: 'Cookie notices', compatibility: 'Site fixes',
-        regional: 'Regional ads', video: 'Video ads', custom: 'Your filters', unattributed: 'Unidentified', other: 'Other' };
+    const openPage = (hash, tabId, host) => {
+        const q = new URLSearchParams(Object.entries({ tab: tabId, host }).filter(([, v]) => v)).toString();
+        chrome.tabs.create({ url: chrome.runtime.getURL(`shield.html${q ? `?${q}` : ''}#${hash}`) });
+    };
     const STATE = {
         on: ['bi-shield-fill-check', 'Shield is up for this site'],
         down: ['bi-shield-slash-fill', 'Shield is down for this site'],
@@ -44,6 +45,7 @@
 
     let tab = null;
     let countEl = null;
+    const openCats = new Set(); // categories the user opened in this popup; all start closed
 
     // What Shield blocked in this tab since its page loaded (the Inspector log; it keeps the newest 200).
     async function count(state) {
@@ -53,18 +55,43 @@
                 h('div', { class: 'shd-count-meta', text: state === 'down' ? 'Turn the switch back on to block ads and trackers here.' : 'Focus Mode and the Website Blocklist keep working.' })));
         }
         const res = await chrome.runtime.sendMessage({ action: 'shieldInspect', tabId: tab.id }).catch(() => null);
-        const events = (res && res.events) || [];
-        const hosts = new Set(events.map(e => e.host)).size;
-        const byCat = {};
-        for (const e of events) { const c = e.category || (e.basis === 'unattributed' ? 'unattributed' : 'other'); byCat[c] = (byCat[c] || 0) + 1; }
-        const top = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
-        return h('div', { class: 'shd-count', role: 'status' },
-            h('div', { class: 'shd-count-value', text: events.length >= 200 ? '200+' : n(events.length) }),
-            h('div', { class: 'shd-count-text' },
-                h('div', { class: 'shd-count-label', text: events.length === 1 ? 'request blocked on this page' : 'requests blocked on this page' }),
-                h('div', { class: 'shd-count-meta', text: events.length ? `From ${n(hosts)} ${hosts === 1 ? 'host' : 'hosts'} since the page loaded.` : 'Nothing blocked since this page loaded.' })),
-            top.length > 0 && h('ul', { class: 'shd-split', 'aria-label': 'By category' },
-                top.slice(0, 3).map(([k, v]) => h('li', null, h('b', { text: n(v) }), h('span', { text: CATEGORY[k] || k })))));
+        // Requests (every blocked request, = the toolbar badge) and domains (where they went; one domain can get many)
+        // come from the worker's per-host tally, which the 200-entry log does not cap.
+        const total = (res && res.total) || 0, other = (res && res.other) || 0;
+        const domains = ((res && res.domains) || []).filter(d => d.n > 0);
+        const identified = domains.filter(d => d.service).length;
+        const more = res && res.more ? '+' : '';
+        const plural = (v, one, many) => `${n(v)} ${v === 1 ? one : many}`;
+        const domainRow = (d) => h('li', null, h('button', { type: 'button', class: 'shd-domain', onclick: () => openPage('inspector', tab.id, d.host),
+            title: [d.host, d.service && d.service.company, 'Show its requests in the Inspector'].filter(Boolean).join('\n') },
+            h('span', { class: 'shd-domain-text' },
+                h('span', { class: 'shd-domain-name', text: d.service ? d.service.name : d.host }),
+                h('span', { class: 'shd-domain-host', text: d.service ? d.host : 'Unknown service' })),
+            h('span', { class: 'shd-domain-n', text: n(d.n), 'aria-label': plural(d.n, 'request', 'requests') })));
+        // One closed section per category (its header names it, so the rows do not), most requests first; a domain
+        // without a known category goes under Other. Which sections are open survives the live refresh.
+        const groups = new Map();
+        for (const d of domains) { const k = ShieldCore.KINDS[d.kind] ? d.kind : 'other'; groups.set(k, [...(groups.get(k) || []), d]); }
+        const cats = [...groups].map(([kind, list]) => ({ kind, list, n: list.reduce((s, d) => s + d.n, 0) })).sort((a, b) => b.n - a.n || b.list.length - a.list.length);
+        const category = (c) => h('details', { class: 'shd-cat', open: openCats.has(c.kind), ontoggle: (e) => { if (e.target.open) openCats.add(c.kind); else openCats.delete(c.kind); } },
+            h('summary', null, h('span', { class: 'shd-cat-name', text: ShieldCore.KINDS[c.kind] }),
+                h('span', { class: 'shd-cat-meta', text: `${plural(c.list.length, 'domain', 'domains')} · ${plural(c.n, 'request', 'requests')}` }),
+                h('i', { class: 'bi bi-chevron-down shd-chev', 'aria-hidden': 'true' })),
+            h('ul', { class: 'shd-domains' }, c.list.map(domainRow)));
+        return h('div', null,
+            h('div', { class: 'shd-count', role: 'status' },
+                h('div', { class: 'shd-count-value', text: n(total) }),
+                h('div', { class: 'shd-count-text' },
+                    h('div', { class: 'shd-count-label', text: total === 1 ? 'request blocked on this page' : 'requests blocked on this page' }),
+                    h('div', { class: 'shd-count-meta', text: total ? 'Since this page loaded.' : 'Nothing blocked since this page loaded.' }),
+                    other > 0 && h('div', { class: 'shd-count-meta', text: `${n(other)} more blocked, not traced to Shield.`,
+                        title: 'Your browser reported these as blocked by an extension, but no Shield list names the host: another extension, or a Shield rule that does not name a host.' })),
+                total > 0 && h('ul', { class: 'shd-split', 'aria-label': 'Domains' },
+                    h('li', { title: 'Different domains the blocked requests went to. One domain can receive many requests.' },
+                        h('b', { text: n(domains.length) + more }), h('span', { text: domains.length === 1 && !more ? 'domain' : 'domains' })),
+                    h('li', { title: 'Domains matched to a known company or service, using a database that ships with Marquis. Not every identified domain is a tracker: see its category.' },
+                        h('b', { text: n(identified) }), h('span', { text: 'identified' })))),
+            cats.length > 0 && h('div', { class: 'shd-cats', role: 'group', 'aria-label': 'Blocked domains by category, most requests first' }, cats.map(category)));
     }
 
     async function render() {

@@ -20,7 +20,9 @@ Marquis Shield's settings, your own filters and your filter-list subscriptions a
 built-in filter lists ship inside the extension, and your browser applies them on this device: Shield does not
 send the pages you visit or what it blocks anywhere. Shield's statistics are counts kept on this device for 90
 days (by day, category, site name and blocked host name, never full page addresses); you can reset them. The
-Inspector's list of blocked requests for a tab lives only until that tab loads another page or the browser closes.
+Inspector's list of blocked requests for a tab, and its count per host, live only until that tab loads another page
+or the browser closes. The company or service behind a blocked host is looked up on this device, in a list that
+ships with the extension.
 
 Shield's Privacy settings use the browser itself, and each one asks for its permission only when you turn it on:
 page JavaScript and per-site cookie settings ("contentSettings", Chrome-based browsers), the browser's cookie

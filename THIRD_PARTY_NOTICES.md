@@ -56,6 +56,20 @@ date and checksum of every list are in `shield/catalog.json`.
 | EasyList Dutch | `shield/rulesets/shield_easylist_dutch.json` and the matching `shield/cosmetic`/`shield/scriptlets` files | CC BY-SA 3.0 (dual-licensed GPL-3.0+ / CC BY-SA 3.0+; used under CC BY-SA) | The EasyList authors (https://easylist.to/) — https://easylist-downloads.adblockplus.org/easylistdutch.txt |
 | EasyList China | `shield/rulesets/shield_easylist_china.json` and the matching `shield/cosmetic`/`shield/scriptlets` files | CC BY-SA 3.0 (dual-licensed GPL-3.0+ / CC BY-SA 3.0+; used under CC BY-SA) | The EasyList authors (https://easylist.to/) — https://easylist-downloads.adblockplus.org/easylistchina.txt |
 
+## Marquis Shield tracker data
+
+`shield/trackers.json` names the company or service behind a blocked domain and its category (advertising, site
+analytics, social media, CDN, ...). It is an adaptation of AdGuard companiesdb (`dist/trackers.json` and
+`dist/companies.json`) by AdGuard Software Ltd and contributors — https://github.com/AdguardTeam/companiesdb —
+licensed CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). AdGuard notes that this data was
+originally derived from the WhoTracks.me database by Ghostery. Changes: only the service name, category and company
+name are kept, keyed by domain. The adaptation is distributed under CC BY-SA 4.0. The data date is the file's
+`updated` field.
+
+The file ships with the extension; Shield looks domains up locally and never sends them anywhere. To update it, run
+`npm run trackers` in `tools/shield` (it downloads the two companiesdb files and rewrites `shield/trackers.json`;
+`npm run trackers:offline` reuses the last download), then rebuild the extension.
+
 Written for Marquis (not third-party): the scriptlets (`tools/shield/scriptlets.js`), the neutral redirect files
 (`shield/redirects/`), the IMA SDK stand-in (`tools/shield/surrogates/google-ima3.js`, shipped as
 `shield/redirects/google-ima3.js`, written from Google's public IMA API reference), the Marquis video rulesets

@@ -214,8 +214,14 @@ try {
     await click(page, 'Automatic and shortcuts'); await sleep(300);
     check('Options: a section button opens Advanced settings', await page.evaluate(() => document.getElementById('opt-advanced').open));
     await page.evaluate(() => [...document.querySelectorAll('.shd-row')].find(r => r.innerText.startsWith('Show details for downloads from web pages')).querySelector('input').click());
-    await page.evaluate(() => [...document.querySelectorAll('.shd-row')].find(r => r.innerText.startsWith('Add the browser\'s own downloads')).querySelector('input').click());
-    await until(async () => (await snap()).settings.intercept.enabled);
+    // Capture is on by default and sits under "On web pages": switch it off and on again from the page.
+    const capture = () => page.evaluate(() => { const i = [...document.querySelectorAll('#opt-capture .shd-row')].find(r => r.innerText.startsWith('Automatically capture browser downloads'))?.querySelector('input'); if (!i) return null; const was = i.checked; i.click(); return was; });
+    const wasOn = await capture();
+    const off = await until(async () => (await snap()).settings.intercept.enabled === false);
+    await sleep(500);
+    await capture();
+    const on = await until(async () => (await snap()).settings.intercept.enabled === true);
+    check('Options: "Automatically capture browser downloads" is on by default under On web pages, and switches off and on', wasOn === true && !!off && !!on, { wasOn, off, on });
     await sleep(1000);
     await page.evaluate(() => { const ta = document.querySelector('textarea[aria-label="Captured content types"]'); ta.value = 'application/zip\nnot a type\nvideo/'; ta.nextElementSibling.click(); });
     await sleep(500);

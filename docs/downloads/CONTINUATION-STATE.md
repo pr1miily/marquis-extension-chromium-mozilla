@@ -3,6 +3,13 @@
 For the next session: read this file. What exists and how it was tested is in [FINAL-REPORT.md](FINAL-REPORT.md) (section 2
 is the comparison with IDM). No new audit is needed.
 
+**2026-12-08 (not committed):** automatic capture of every browser download, engine takeover checks, and stream capture
+(MediaSource and Blob videos rebuilt into a checked file) are in [CAPTURE-STREAMING-REPORT.md](CAPTURE-STREAMING-REPORT.md):
+what changed, test results, the TikTok result and the limits. New files: `scripts/media_mux.js`, `scripts/media_capture.js`,
+`scripts/mse_hook.js`, `tests/media_mux.selftest.js`, `tests/mse_hook.selftest.js`, and in `tools/shield-poc/`:
+`e2e_capture_all.mjs`, `e2e_mse.mjs`, `mse_player.mjs`, `mse_shots.mjs`, `live_mse.mjs`, `make_mse_fixtures.mjs`,
+`fixtures/mse/`.
+
 ## Repository
 
 - On `main`: 1.0 is `ac96f09`, 2.0 is `2971133`, 2.1 is `aeb2eba` (player recognition, video control, right-click

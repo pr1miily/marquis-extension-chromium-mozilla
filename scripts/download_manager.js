@@ -167,6 +167,28 @@
                 h('span', { class: 'small text-body-secondary', text: 'Needed to start, pause and resume downloads. Nothing is sent anywhere.' }))));
     }
 
+    // First use: one offer to add the downloads websites start, with the browser's permission asked from that click.
+    // Shown until it is answered (settings.intercept.asked); "Not now" or a refused permission is never asked again here.
+    function captureOffer() {
+        const ic = S.settings.intercept, P = S.permissions;
+        if (ic.asked) return null;
+        const answer = (patch) => send('setSettings', { patch: { intercept: { ...patch, asked: true } } }).then(refresh);
+        if (P.downloads && ic.enabled) {
+            return panel('Downloads from websites now appear here', 'Each one shows its progress in this list. Your browser still downloads the file and lists it too.', null,
+                body(h('div', { class: 'd-flex flex-wrap gap-2' }, btn('OK', () => answer({}), 'btn-primary'), btn('Turn this off', () => answer({ enabled: false })))));
+        }
+        const turnOn = async () => {
+            const ok = P.downloads || await chrome.permissions.request({ permissions: ['downloads'] }).catch(() => false);
+            await send('setSettings', { patch: { intercept: ok ? { enabled: true, asked: true } : { asked: true } } });
+            if (ok) await send('permissionsChanged');
+            else flash('Your browser did not give the permission, so nothing is added automatically. You can allow it later in Settings.');
+            await refresh();
+        };
+        return panel('Add the files you download from websites', 'They appear in this list with their progress. Your browser still downloads them. Never in private windows.', null,
+            body(h('div', { class: 'd-flex flex-wrap align-items-center gap-2' }, btn('Turn on', turnOn, 'btn-primary', 'bi-check2'), btn('Not now', () => answer({ enabled: false })),
+                !P.downloads && h('span', { class: 'small text-body-secondary', text: 'Your browser asks for permission to manage downloads.' }))));
+    }
+
     function statusBar() {
         const all = [...S.jobs.values()];
         const count = (s) => all.filter(j => s === 'all' || j.status === s || (s === 'queued' && j.status === 'scheduled') || (s === 'failed' && j.status === 'canceled')).length;
@@ -225,8 +247,23 @@
         return h('button', { type: 'button', class: 'mdl-name', 'aria-expanded': String(view.open === j.id), onclick: () => { view.open = view.open === j.id ? null : j.id; renderList(); } },
             h('span', { class: 'mdl-file-icon' }, icon(c.icon || 'bi-file-earmark')),
             h('span', { class: 'mdl-name-text' }, h('span', { class: 'mdl-file', title: j.filename, text: j.filename }),
-                h('span', { class: 'mdl-sub', text: [j.site, j.backend === 'native' ? 'Download engine' : null, j.warning ? 'Check details' : null].filter(Boolean).join(' · ') })));
+                h('span', { class: 'mdl-sub', text: [j.site, via(j), j.warning ? 'Check details' : null].filter(Boolean).join(' · ') })));
     }
+    // Who moves the bytes. A captured download stays the browser's unless the engine really took it over.
+    function via(j) {
+        if (j.takeover === 'pending') return 'Captured, handing over to the engine';
+        if (j.takeover === 'done') return 'Captured, taken over by the engine';
+        if (j.takeover === 'fallback') return 'Captured, your browser kept it';
+        if (j.source === 'intercept') return 'Captured from your browser';
+        if (j.stream && j.stream.kind === 'mse') return 'MediaSource stream, joined by Marquis';
+        if (j.stream && j.stream.kind === 'blob') return 'Blob, saved from the page';
+        if (j.stream) return `${j.stream.kind === 'dash' ? 'DASH' : 'HLS'} stream, Download engine`;
+        return j.backend === 'native' ? 'Download engine' : null;
+    }
+    const method = (j, connections) => j.stream && (j.stream.kind === 'mse' || j.stream.kind === 'blob') ? 'Collected from the page\'s player by Marquis, checked, then saved by your browser'
+        : j.takeover === 'pending' ? 'Your browser, paused while the engine takes over'
+        : j.backend === 'native' ? `Download engine${j.takeover === 'done' ? ' (took it over from your browser)' : ''}${connections && j.connections ? ` · ${j.connections} connections` : ''}`
+        : j.takeover === 'fallback' ? 'Your browser (the engine could not take it over)' : 'Your browser';
     function jobRow(j) {
         const check = h('input', { class: 'form-check-input', type: 'checkbox', 'aria-label': `Select ${j.filename}`, checked: view.selected.has(j.id),
             onclick: (e) => e.stopPropagation(), onchange: (e) => { e.target.checked ? view.selected.add(j.id) : view.selected.delete(j.id); renderBulk(); } });
@@ -268,7 +305,7 @@
                 item('Link', mono(j.url)), item('Final link', j.finalUrl && j.finalUrl !== j.url ? mono(j.finalUrl) : ''),
                 item('Saved as', j.path ? mono(j.path) : ''), item('Site', j.site), item('Added from', C.SOURCES[j.source] || j.source),
                 item('Type', j.mime), item('Added', when(j.createdAt)), item('Started', when(j.startedAt)), item('Finished', when(j.completedAt)),
-                item('Downloaded by', j.backend === 'native' ? `Download engine${j.connections ? ` · ${j.connections} connections` : ''}` : 'Your browser'),
+                item('Downloaded by', method(j, true)),
                 item('If interrupted', resume), item('Note', j.warning), item('Error', j.error ? `${j.error.message} (${j.error.code})` : '')),
             h('div', { class: 'mdl-detail-controls' },
                 h('label', { class: 'form-label small mb-0', text: 'Queue' }), q, h('label', { class: 'form-label small mb-0', text: 'Priority' }), pr,
@@ -544,7 +581,7 @@
                 field('Note', f.description), field('Category', f.category), field('Download queue', f.queue), field('Priority', f.priority)),
             advanced(null, { class: 'mdl-more' }, h('div', { class: 'mdl-form-grid' }, field('From page', f.referrer, 'The page that links to the file (referrer).'), field('Expected SHA-256', f.expected, 'To check that the file is complete.'),
                 field('User agent', f.ua), field('Connections', f.profile), field('Speed limit (KB/s)', f.limit))),
-            h('dl', { class: 'mdl-dl mt-3' }, ...ro('Final link', j.finalUrl), ...ro('Saved as', j.path), ...ro('Downloaded by', engine ? 'Download engine' : 'Your browser'),
+            h('dl', { class: 'mdl-dl mt-3' }, ...ro('Final link', j.finalUrl), ...ro('Saved as', j.path), ...ro('Downloaded by', method(j)),
                 ...ro('If interrupted', done ? '' : unknownResume(j) ? 'Your browser decides when the download stops' : j.resume.canResume ? 'Continues where it stopped' : 'Starts again from the beginning'),
                 ...ro('Server', j.server), ...ro('SHA-256', j.checksum?.actual ? `${j.checksum.actual}${j.checksum.verified === true ? ' (matches)' : j.checksum.verified === false ? ' (does not match)' : ''}` : ''),
                 ...ro('Virus scan', j.scan), ...ro('Error', j.error ? `${j.error.message} (${j.error.code})` : ''), ...ro('Problems', (j.errors || []).join(' | '))),
@@ -798,7 +835,8 @@
     function downloads() {
         listHost = h('div'); bulkHost = h('div'); toolHost = h('div');
         const parts = [];
-        if (!S.permissions.downloads) parts.push(permissionPanel());
+        const offer = captureOffer() || (!S.permissions.downloads && permissionPanel());
+        if (offer) parts.push(offer);
         if (view.pick) parts.push(pickPanel());
         if (view.addOpen || (!S.jobs.size && S.permissions.downloads && !view.pick)) parts.push(addPanel());
         parts.push(h('section', { class: 'card bg-body-tertiary border shd-panel' }, toolHost, h('div', { class: 'mdl-split' }, tree(), h('div', { class: 'mdl-split-main' }, statusBar(), bulkHost, listHost))));
@@ -821,23 +859,86 @@
         const r = mediaView.result;
         if (!r) return picker;
         if (!r.ok) return [picker, h('div', { class: 'mdl-notice mdl-tone-danger', role: 'status', text: r.error })];
-        const TAG = { file: ['Can be downloaded', 'success'], stream: ['Streaming only', 'muted'], hls: ['Stream', 'muted'], dash: ['Stream', 'muted'], protected: ['Protected', 'warning'], youtube: ['YouTube player', 'info'], unsupported: ['Not available', 'muted'] };
+        const TAG = { file: ['Can be downloaded', 'success'], stream: ['Streaming only', 'muted'], hls: ['Stream', 'muted'], dash: ['Stream', 'muted'], protected: ['Protected', 'warning'], youtube: ['YouTube player', 'info'], unsupported: ['Not available', 'muted'],
+            blob: ['Can be saved', 'success'], capture: ['Stream, can be captured', 'info'] };
+        const TYPE = { file: 'Direct', hls: 'HLS', dash: 'DASH', stream: 'MediaSource', blob: 'Blob', protected: 'Protected', unsupported: 'Unsupported' }; // how the page plays it
+        const capturable = (it) => it.type === 'stream' && it.via === 'mse' && !it.live;
+        const tag = (it) => TAG[capturable(it) ? 'capture' : it.type];
         const STATE = { playing: 'Playing', paused: 'Paused', loading: 'Loading', ended: 'Ended', error: 'Cannot be played here' };
         const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
         const add = async (url, filename) => { if (!(await allow(S.settings.backend === 'native'))) return; const res = await send('add', { req: { url, filename, referrer: r.page.url, source: 'media' } }); flash(res.ok ? `Added ${res.job.filename}.` : res.error, res.ok ? 'success' : 'danger'); };
         const rows = r.items.map(it => [
             h('div', { class: 'mdl-name-text' }, h('span', { class: 'mdl-file', title: it.url || '', text: it.filename || it.title || (it.kind === 'audio' ? 'Audio' : 'Video') }),
                 h('span', { class: 'mdl-sub', title: it.url || '', text: it.url || it.frame || '' })),
-            h('div', { class: 'small' }, [it.picked ? 'The video you chose' : '', STATE[it.state] || '', it.width ? `${it.width}×${it.height}` : '', it.live ? 'Live' : it.duration ? mmss(it.duration) : '', it.type === 'stream' && it.hosts && it.hosts.length ? `from ${it.hosts.join(', ')}` : '', it.size ? C.fmtBytes(it.size) : '', it.mime || '',
+            h('div', { class: 'small' }, [TYPE[it.type] || '', it.picked ? 'The video you chose' : '', STATE[it.state] || '', it.width ? `${it.width}×${it.height}` : '', it.live ? 'Live' : it.duration ? mmss(it.duration) : '', it.type === 'stream' && it.hosts && it.hosts.length ? `from ${it.hosts.join(', ')}` : '', it.size ? C.fmtBytes(it.size) : '', it.mime || '',
                 it.variants && it.variants.length ? `qualities: ${it.variants.join(', ')}` : '', it.tracks && it.tracks.length ? `${it.tracks.length} subtitle track${it.tracks.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ')),
-            h('div', null, h('span', { class: `mdl-status mdl-tone-${it.type === 'file' && !it.confirmed ? 'muted' : TAG[it.type][1]}`, text: it.type === 'file' && !it.confirmed ? 'File' : TAG[it.type][0] }), !(it.type === 'file' && it.confirmed) && h('span', { class: 'mdl-sub', title: it.label, text: it.label }),
+            h('div', null, h('span', { class: `mdl-status mdl-tone-${it.type === 'file' && !it.confirmed ? 'muted' : tag(it)[1]}`, text: it.type === 'file' && !it.confirmed ? 'File' : tag(it)[0] }), !(it.type === 'file' && it.confirmed) && h('span', { class: 'mdl-sub', title: it.label, text: it.label }),
                 it.player && h('span', { class: 'mdl-sub', title: 'Where Marquis found it', text: `Found in the page's ${it.player}` })),
             h('div', { class: 'mdl-actions' }, it.type === 'file' && btn('Download', () => add(it.url, it.filename), 'btn-primary', 'bi-download'),
                 (it.type === 'hls' || it.type === 'dash') && btn('Choose quality…', () => streamDialog(it, r.page), 'btn-outline-secondary', 'bi-sliders'),
+                capturable(it) && btn('Capture stream…', () => captureDialog(it, r.page), 'btn-outline-secondary', 'bi-record-circle'),
+                it.type === 'blob' && btn('Download', () => saveBlob(it, r.page), 'btn-primary', 'bi-download'),
                 (it.tracks || []).map(tr => btn(`Subtitles${tr.label ? ` (${tr.label})` : ''}`, () => add(tr.url), 'btn-outline-secondary', 'bi-badge-cc')),
                 it.url && iconBtn('Copy link', 'bi-clipboard', () => navigator.clipboard.writeText(it.url).then(() => flash('Link copied.', 'success'))))]);
         return [picker,
             panel(`Found on ${r.page.site}`, r.page.title, null, rows.length ? table(['Name', 'Details', 'Can I download it?', ''], rows, '') : body(empty('No video or audio found on this page. If there is one, start playing it, then choose Find videos again.', 'bi-film')))];
+    }
+
+    // Media Source capture (media_capture.js): the tab is reloaded with the capture on, the player's pieces are collected
+    // while it plays, and Save builds one file that must pass its checks before it is saved. A partial capture is never
+    // saved as if it were the whole video.
+    const STAGES = [['detecting', 'Detecting the player'], ['collecting', 'Collecting segments'], ['combining', 'Combining audio and video'], ['validating', 'Validating output'], ['done', 'Completed']];
+    async function captureDialog(it, page) {
+        if (MediaCapture.active() && MediaCapture.tabId() !== mediaView.tabId) await MediaCapture.stop();
+        const tabId = mediaView.tabId, out = h('div'), err = h('div', { class: 'shd-form-error', role: 'status' });
+        const name = input(it.title || page.title || 'video', { 'aria-label': 'File name' });
+        const save = btn('Save video', async () => {
+            err.textContent = '';
+            if (!(await allow(false))) return;
+            save.disabled = true;
+            try {
+                const res = await MediaCapture.save(name.value);
+                const rec = await send('adoptSaved', { browserId: res.browserId, filename: res.filename, page: page.url, kind: res.kind, size: res.size, container: res.container, tracks: res.tracks });
+                flash(rec.ok ? `Saved ${res.filename}.` : `Saved ${res.filename}, but it could not be listed: ${rec.error}`, rec.ok ? 'success' : 'warning');
+            } catch (e) { if ((MediaCapture.status() || {}).stage !== 'failed') err.textContent = e.message; } // a failed capture shows its reason once, above
+        }, 'btn-primary', 'bi-download', { disabled: true });
+        const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+        const draw = (st) => {
+            if (!st || !out.isConnected && st.stage !== 'detecting') return;
+            const at = STAGES.findIndex(s => s[0] === st.stage), failed = st.stage === 'failed';
+            const pct = st.complete ? 100 : st.duration ? Math.min(99, Math.round((st.covered / st.duration) * 100)) : 0;
+            const gaps = (st.missing || []).slice(0, 3).map(([a, b]) => `${clock(a)} to ${clock(Math.ceil(b))}`).join(', ');
+            out.replaceChildren(...[ // DOM replaceChildren would print false as text
+                h('ol', { class: 'mdl-stages', 'aria-label': 'Steps' }, STAGES.map(([k, label], i) => {
+                    const state = failed ? (i < Math.max(1, at) ? 'done' : '') : st.stage === 'done' || i < at ? 'done' : i === at ? 'now' : '';
+                    return h('li', { class: state ? `is-${state}` : '' }, icon(state === 'done' ? 'bi-check2' : state === 'now' ? 'bi-arrow-right-short' : 'bi-dot'), label);
+                }), failed && h('li', { class: 'is-failed' }, icon('bi-x-lg'), 'Failed')),
+                failed && h('div', { class: 'mdl-notice mdl-tone-danger', role: 'status', text: st.error }),
+                st.stage === 'detecting' && h('div', { class: 'mdl-sub mb-2', text: 'The page was reloaded with the capture on. Start the video in its tab.' }),
+                st.stage === 'collecting' && h('div', { class: 'mb-2' },
+                    h('div', { class: 'mdl-progress-wrap' }, h('div', { class: 'mdl-progress mdl-tone-info', role: 'progressbar', 'aria-label': 'Collected', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct) },
+                        h('div', { class: 'mdl-progress-bar', style: `width:${pct}%` })), h('span', { class: 'mdl-pct', text: `${pct}%` })),
+                    h('div', { class: 'mdl-sub', text: `${clock(st.covered)} of ${st.duration ? clock(st.duration) : 'unknown length'} collected${st.tracks.length ? ` (${[...new Set(st.tracks)].join(' and ')})` : ''}. ${st.complete ? 'Everything is here: you can save it.' : st.duration ? `${gaps ? `Missing ${gaps}. ` : ''}Let it play to the end without skipping.` : 'The player has not said how long the video is (a live stream never does), so it cannot be saved yet. Only finished videos can be saved.'}` })),
+                st.stage === 'done' && st.saved && h('div', { class: 'mdl-notice mdl-tone-success', role: 'status', text: `Saved ${st.saved.filename} (${C.fmtBytes(st.saved.size)}). It opened and played to its end in your browser before it was saved.` }),
+                (st.stage === 'detecting' || st.stage === 'collecting') && field('File name', name),
+                err].filter(Boolean));
+            save.disabled = !(st.stage === 'collecting' && st.complete);
+        };
+        const d = dialog(`Capture: ${it.title || page.title || 'video'}`, [
+            h('div', { class: 'mdl-sub mb-2', text: 'Marquis collects the pieces this page\'s player loads and joins them into one file. Play the video in its tab from the start to the end; parts you skip are missing and the file is not saved until it is complete. Keep this page open. Nothing is sent anywhere.' }),
+            out], [save, btn('Show the tab', () => chrome.tabs.update(tabId, { active: true }).catch(() => {}), 'btn-outline-secondary', 'bi-box-arrow-up-right'),
+            btn('Stop and close', () => d.close(), 'btn-outline-secondary')], { wide: true });
+        d.addEventListener('close', () => { MediaCapture.stop(); }); // closing it ends the capture and puts the page back
+        try { await MediaCapture.start(tabId, draw); } catch (e) { draw({ stage: 'failed', error: e.message, tracks: [] }); }
+    }
+    async function saveBlob(it, page) {
+        if (!(await allow(false))) return;
+        flash(`Checking ${it.title || 'the video'}…`, 'info');
+        try {
+            const res = await MediaCapture.saveBlob(mediaView.tabId, it.frameId, it.src, it.title || page.title, { duration: it.duration });
+            const rec = await send('adoptSaved', { browserId: res.browserId, filename: res.filename, page: page.url, kind: 'blob', size: res.size, rebuilt: res.rebuilt });
+            flash(rec.ok ? `Saved ${res.filename}.` : `Saved ${res.filename}, but it could not be listed: ${rec.error}`, rec.ok ? 'success' : 'warning');
+        } catch (e) { flash(e.message); }
     }
 
     // Stream (HLS/DASH): the manifest is read first; only an unencrypted, finished stream gets a Download button, and
@@ -1003,7 +1104,7 @@
             const ta = h('textarea', { class: 'form-control form-control-sm font-monospace', rows: String(rows_), 'aria-label': label, placeholder: ph, value: (value || []).join('\n') });
             return h('div', { class: 'mdl-list-input' }, ta, btn('Save', () => onsave(ta.value.split(/\n/).map(x => x.trim()).filter(Boolean)), 'btn-outline-secondary'));
         };
-        const ic = s.intercept;
+        const ic = s.intercept, filters = ic.exts.length + ic.mimes.length > 0;
         const native = S.native || {};
         const engineOn = native.status === 'connected';
         const keyName = (c) => (c ? c.split('+').map(k => k[0].toUpperCase() + k.slice(1)).join('+') : 'Off');
@@ -1011,13 +1112,13 @@
         const P = S.permissions, ask = (what) => btn('Allow', async () => { if (await chrome.permissions.request(what).catch(() => false)) await send('permissionsChanged'); refresh(); }, 'btn-primary');
         const SITES = { origins: ['http://*/*', 'https://*/*'] }, DOWNLOADS = { permissions: ['downloads'] };
         // A feature whose permission is missing shows what it needs instead of a switch that does nothing.
-        const feature = (ic_, label, name, isOn, set_, hint, missing) => (missing ? row(ic_, label, ask(missing), [hint, missing === SITES ? 'Not working: Marquis has no access to web pages.' : 'Not working: needs your permission to manage downloads.']) : row(ic_, label, sw(name, isOn, set_), hint));
+        const feature = (ic_, label, name, isOn, set_, hint, missing) => (missing ? row(ic_, label, ask(missing), [hint, missing === SITES ? 'Not working: Marquis has no access to web pages.' : 'Not working: your browser has not given Marquis permission to manage downloads, or it was taken back.']) : row(ic_, label, sw(name, isOn, set_), hint));
         const tag = (id, el) => { el.id = id; return el; };
         const jump = (id) => { const box = $(id)?.closest('details'); if (box) box.open = true; $(id)?.scrollIntoView({ block: 'start' }); };
         const nav = (label, list) => h('nav', { class: 'mdl-optnav', 'aria-label': label }, list.map(([id, text]) => h('button', { type: 'button', class: 'btn btn-sm btn-outline-secondary', onclick: () => jump(id) }, text)));
         const script = (isOn) => (!isOn ? 'Off' : !P.sites ? 'Needs access to web pages' : P.pageScript ? 'On' : `Could not start${P.pageScriptError ? `: ${P.pageScriptError}` : ''}`);
         const states = [['Button on videos', script(s.videoControl), s.videoControl && !P.sites && ask(SITES)], ['Button next to links to files', script(s.floating)], ['Right-click menu', s.contextMenu ? 'On' : 'Off'],
-            ['Click with a key held', s.modifiers ? `${script(true)} (${keyName(s.keys.force)})` : 'Off'], ['Add the browser\'s own downloads', !ic.enabled ? 'Off' : P.downloads ? 'On' : 'Needs permission to manage downloads'],
+            ['Click with a key held', s.modifiers ? `${script(true)} (${keyName(s.keys.force)})` : 'Off'], ['Automatically capture browser downloads', !ic.enabled ? 'Off' : !P.downloads ? 'Not working: no permission to manage downloads' : filters ? `On, only: ${[...ic.exts, ...ic.mimes].join(', ')}` : 'On, every file type', ic.enabled && !P.downloads && ask(DOWNLOADS)],
             ['Websites without buttons', s.floatingExclude.length ? s.floatingExclude.join(', ') : 'None'], ['Permission to manage downloads', P.downloads ? 'Allowed' : 'Not allowed', !P.downloads && ask(DOWNLOADS)], ['Download engine', engineOn ? 'Connected' : 'Not connected']];
         return [nav('Settings sections', [['opt-dl', 'Downloading'], ['opt-capture', 'On web pages'], ['opt-notify', 'Notifications'], ['opt-perm', 'Permissions'], ['opt-data', 'Your list'], ['opt-advanced', 'Advanced settings']]),
             tag('opt-dl', panel('Downloading', null, null,
@@ -1026,6 +1127,10 @@
                     s.conflict === 'overwrite' ? 'The older file with that name is deleted when the new one is saved.' : 'The new file gets a number, like report (1).pdf.'),
                 row('bi-link-45deg', 'When you add the same link again', ctl(sel([['ask', 'Ask me'], ['skip', 'Skip it'], ['allow', 'Download it again']], s.duplicate, (v) => set({ duplicate: v }), 'Same link'))))),
             tag('opt-capture', panel('On web pages', 'Ways to download from the pages you visit.', null,
+                feature('bi-funnel', 'Automatically capture browser downloads', 'Automatically capture browser downloads', ic.enabled, (v) => set({ intercept: { enabled: v, asked: true } }),
+                    `Downloads that websites start are added to My Downloads with their progress${filters ? ' (only the file types you chose)' : ''}. Your browser still downloads the file and shows it in its own list too. ${s.keys.bypass ? `Hold ${keyName(s.keys.bypass)} while clicking a link to leave that one out. ` : ''}Never in private windows.`, !P.downloads && DOWNLOADS),
+                ic.enabled && engineOn && row('bi-cpu', 'Let Marquis Download Engine take over', sw('Let Marquis Download Engine take over', ic.engine, (v) => set({ intercept: { engine: v } })),
+                    'The engine downloads the file instead of your browser. Your browser\'s copy waits until the engine has really started the same file; if the engine cannot get it (for example because the website needs your sign-in), your browser continues it.'),
                 row('bi-mouse2', 'Right-click menu', sw('Right-click menu', s.contextMenu, (v) => set({ contextMenu: v })), 'Right-click a link, picture, video or page to download with Marquis.'),
                 feature('bi-play-btn', 'Button on videos', 'Button on videos', s.videoControl, (v) => set({ videoControl: v }), 'Point at a video to see a small Marquis button. It downloads the video when the website allows it, or tells you why it cannot. YouTube videos cannot be downloaded.', !P.sites && SITES),
                 feature('bi-cursor', 'Button next to links to files', 'File link button', s.floating, (v) => set({ floating: v }), 'Point at a link to a document, archive, program, picture or video to see the same button.', !P.sites && SITES),
@@ -1055,13 +1160,9 @@
                 tag('opt-auto', panel('Automatic downloads and shortcuts', null, null,
                     row('bi-keyboard', `${keyName(s.keys.force)}+click a link to download it with Marquis`, sw('Download with a key held', s.modifiers, (v) => set({ modifiers: v })), 'Normal clicks never change.'),
                     s.modifiers && row('bi-keyboard', 'Keys to hold', chordSel('Download with Marquis keys', s.keys.force, (v) => set({ keys: { force: v } })), 'Must differ from the keys that leave a download to your browser.'),
-                    feature('bi-funnel', 'Add the browser\'s own downloads to My Downloads', 'Add browser downloads', ic.enabled, (v) => set({ intercept: { enabled: v } }),
-                        `Your browser still downloads the file; it also appears in your list here. ${s.keys.bypass ? `Hold ${keyName(s.keys.bypass)} while clicking a link to leave that one out. ` : ''}Never in private windows.`, !P.downloads && DOWNLOADS),
-                    ic.enabled && engineOn && row('bi-cpu', 'Let the download engine take them over', sw('Engine takes browser downloads over', ic.engine, (v) => set({ intercept: { engine: v } })),
-                        'If the engine cannot get a file (for example because you must sign in), your browser continues it.'),
                     ic.enabled && row('bi-keyboard', 'Keys that leave a download to your browser', chordSel('Bypass keys', s.keys.bypass, (v) => set({ keys: { bypass: v } })), 'Hold them while clicking a link.'),
                     ic.enabled && h('div', { class: 'shd-panel-body mdl-capture' },
-                        h('label', { class: 'form-label small', text: 'Only these file endings (empty = every file, or the types below)' }),
+                        h('label', { class: 'form-label small', text: 'Only these file endings (leave both lists empty to capture every file type)' }),
                         listInput(ic.exts, 'Captured extensions', (v) => set({ intercept: { exts: v.join(' ').split(/[\s,]+/) } }), 2, 'zip exe pdf'),
                         h('label', { class: 'form-label small mt-2', text: 'Only these file types (a file that matches either list is added)' }),
                         listInput(ic.mimes, 'Captured content types', (v) => set({ intercept: { mimes: v.join(' ').split(/[\s,]+/) } }), 2, 'application/zip video/'),

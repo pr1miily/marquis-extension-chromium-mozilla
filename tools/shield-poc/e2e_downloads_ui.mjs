@@ -213,10 +213,19 @@ try {
     check('Settings: common settings first, the rest closed under Advanced settings', ['Downloading', 'On web pages', 'Notifications', 'Permissions', 'Your list', 'Advanced settings'].every(s => st.includes(s)) && await page.evaluate(() => !document.getElementById('opt-advanced').open));
     await page.evaluate(() => { const l = [...document.querySelectorAll('.shd-row')].find(r => r.innerText.startsWith('Button on videos')); l.querySelector('input').click(); });
     const pageScript = () => t.call(async () => (await chrome.scripting.getRegisteredContentScripts()).map(s => s.id).includes('marquis-download-capture'));
-    check('Settings: the video control is on from the start; switching it off removes the page script', await until(async () => !(await pageScript())));
+    // Automatic capture is on from the start once downloads are allowed, and it keeps the page script for its bypass key.
+    const flip = (label) => page.evaluate((label) => [...document.querySelectorAll('.shd-row')].find(r => r.innerText.startsWith(label) && r.querySelector('input'))?.querySelector('input').click(), label);
+    const capturing = async () => (await dl({ op: 'snapshot' })).settings?.intercept?.enabled;
+    await sleep(800);
+    check('Settings: with the video control off, automatic capture keeps the page script for its bypass key', await capturing() && await pageScript());
+    await flip('Automatically capture browser downloads');
+    check('Settings: the video control is on from the start; switching it and automatic capture off removes the page script', await until(async () => !(await capturing()) && !(await pageScript())));
     await sleep(800);
     await page.evaluate(() => { const l = [...document.querySelectorAll('.shd-row')].find(r => r.innerText.startsWith('Button on videos')); l.querySelector('input').click(); });
     check('Settings: switching it on registers the page script again', await until(pageScript));
+    await sleep(800);
+    await flip('Automatically capture browser downloads');
+    check('Settings: automatic capture switches back on', await until(capturing));
 
     // The X on a row and Clear list take records off the list only: no file, no running download and no statistic changes.
     await dl({ op: 'queueRun', id: 'priority', running: false });

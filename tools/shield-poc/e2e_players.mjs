@@ -230,8 +230,9 @@ try {
     }
     await mgr.evaluate(() => { document.getElementById('opt-advanced').open = true; }); await sleep(300);
     const status = await mgr.evaluate(() => [...document.querySelectorAll('#opt-status tbody tr')].map(x => x.innerText.replace(/\s+/g, ' ').trim()));
-    check('Settings show what works: control on, capture off, downloads not allowed with a button', status.some(x => /^Button on videos On/.test(x)) && status.some(x => /^Add the browser's own downloads Off/.test(x)) && status.some(x => /^Permission to manage downloads Not allowed Allow/.test(x)) && status.length === 8, status);
-    check('A capture switch that cannot work is replaced by what it needs', await mgr.evaluate(() => { const row = [...document.querySelectorAll('.shd-row')].find(x => x.innerText.startsWith('Add the browser\'s own downloads')); return !row.querySelector('input') && /needs your permission/.test(row.innerText) && !!row.querySelector('button'); }));
+    check('Settings show what works: control on, capture waiting for the permission, downloads not allowed with a button', status.some(x => /^Button on videos On/.test(x))
+        && status.some(x => /^Automatically capture browser downloads Not working: no permission to manage downloads Allow/.test(x)) && status.some(x => /^Permission to manage downloads Not allowed Allow/.test(x)) && status.length === 8, status);
+    check('A capture switch that cannot work is replaced by what it needs', await mgr.evaluate(() => { const row = [...document.querySelectorAll('.shd-row')].find(x => x.innerText.startsWith('Automatically capture browser downloads')); return !row.querySelector('input') && /permission to manage downloads/.test(row.innerText) && !!row.querySelector('button'); }));
     check('Every action used the one manager tab', (await managers()).length === 1, (await managers()).length);
     check('No script errors', errors.length === 0, errors);
 } catch (e) { check('harness', false, String(e && e.stack || e)); }

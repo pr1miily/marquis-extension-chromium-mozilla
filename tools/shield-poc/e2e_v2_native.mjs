@@ -40,8 +40,9 @@ const t = await start(which, (u, req, res) => {
     if (u.pathname === '/media/vod.mpd') { res.setHeader('content-type', 'application/dash+xml'); res.end(MPD); return; }
     if (u.pathname === '/files/keyed.bin' && req.headers['x-api-key'] !== 'k3y-value') { res.statusCode = 403; res.end('no key'); return; }
     if (u.pathname.startsWith('/files/members-basic') && req.headers.authorization !== BASIC) { res.writeHead(401, { 'www-authenticate': 'Basic realm="files"' }); res.end('sign in'); return; }
-    if (u.pathname === '/take.html') { res.setHeader('content-type', 'text/html'); res.setHeader('set-cookie', 'sid=1; Path=/'); res.end(`<a id="a" download href="/files/take.bin?size=${8 * MB}&rate=${MB}">a</a> <a id="b" download href="/files/signed.bin?size=${3 * MB}&rate=${MB}">b</a>`); return; }
+    if (u.pathname === '/take.html') { res.setHeader('content-type', 'text/html'); res.setHeader('set-cookie', 'sid=1; Path=/'); res.end(`<a id="a" download href="/files/take.bin?size=${8 * MB}&rate=${MB}">a</a> <a id="b" download href="/files/signed.bin?size=${3 * MB}&rate=${MB}">b</a> <a id="c" download href="/files/small.bin?size=2000">c</a> <a id="d" download href="/files/busy.bin?size=${2 * MB}&rate=${MB}">d</a>`); return; }
     if (u.pathname === '/files/signed.bin' && !/sid=1/.test(req.headers.cookie || '')) { res.statusCode = 403; res.end('sign in'); return; }
+    if (u.pathname === '/files/busy.bin' && !/sid=1/.test(req.headers.cookie || '')) { res.statusCode = 503; res.end('busy'); return; } // refuses the engine only
     if (u.pathname === '/smedia.html') { res.setHeader('content-type', 'text/html'); res.end(PAGE); return; }
     return fileRoute(u, req, res);
 }, { grant: ['downloads', 'nativeMessaging'], downloadDir: DIR });
@@ -203,9 +204,28 @@ try {
     const left = await t.call(async () => (await chrome.downloads.search({})).filter(i => /take\.bin/.test(i.url) && i.state !== 'complete').length);
     check('Captured download taken over by the engine: several connections, exact file, nothing left in the browser', took && took.status === 'completed' && took.backend === 'native' && took.source === 'intercept' && took.checksum.actual === expected(8 * MB) && took.history.some(x => /Taken over/.test(x.what)) && left === 0,
         took && { status: took.status, backend: took.backend, error: took.error, left });
+    // Where a captured download is when it has not finished: its jobs and the browser's copies.
+    const stuck = async (re) => ({ jobs: (await snap()).jobs.filter(x => re.test(x.url)).map(x => [x.status, x.backend, x.takeover, x.handover, x.browserId, x.received, x.size, x.error, x.warning]),
+        items: await t.call(async (src) => (await chrome.downloads.search({})).filter(i => new RegExp(src).test(i.url)).map(i => [i.id, i.state, i.paused, i.bytesReceived, i.error]), re.source) });
     await tp.click('#b');
     const back = await until(async () => { const j = (await snap()).jobs.find(x => /signed\.bin/.test(x.url)); return j && (j.status === 'completed' || j.status === 'failed') && j; }, 30000);
-    check('A captured file the site gives only to the signed-in browser: the browser continues and completes it', back && back.status === 'completed' && back.backend === 'browser' && /browser continued/.test(back.warning) && back.size === 3 * MB, back && { status: back.status, backend: back.backend, warning: back.warning, error: back.error, size: back.size });
+    check('A captured file the site gives only to the signed-in browser: the browser continues and completes it', back && back.status === 'completed' && back.backend === 'browser' && /browser continued/.test(back.warning) && back.size === 3 * MB, back ? { status: back.status, backend: back.backend, warning: back.warning, error: back.error, size: back.size } : await stuck(/signed.bin/));
+    await tp.click('#c');
+    const small = await until(async () => { const j = (await snap()).jobs.filter(x => /small\.bin/.test(x.url)); return j.length && j.every(x => x.status === 'completed' || x.status === 'failed') && j; }, 20000);
+    const smallItems = await t.call(async () => (await chrome.downloads.search({})).filter(i => /small\.bin/.test(i.url)).map(i => i.state));
+    // Firefox can pause a 2 KB file before it finishes: then the engine takes it, which must still leave one job and one file.
+    const keptByBrowser = small && small[0].backend === 'browser' && small[0].takeover == null && smallItems.join() === 'complete';
+    const takenExact = small && small[0].backend === 'native' && small[0].takeover === 'done' && small[0].checksum?.actual === expected(2000) && smallItems.length === 0;
+    check('A small captured file: one job and one complete file, kept by the browser when it finished first, otherwise taken over exactly',
+        small && small.length === 1 && small[0].status === 'completed' && (keptByBrowser || takenExact),
+        small && { jobs: small.map(x => [x.status, x.backend, x.takeover]), smallItems });
+    await tp.click('#d');
+    const busy = await until(async () => { const j = (await snap()).jobs.find(x => /busy\.bin/.test(x.url)); return j && (j.status === 'completed' || j.status === 'failed') && j; }, 45000);
+    const busyItems = await t.call(async () => (await chrome.downloads.search({})).filter(i => /busy\.bin/.test(i.url)).map(i => i.state));
+    check('A server that refuses the engine: the engine job is removed, the browser copy continues and completes, one file',
+        busy && busy.status === 'completed' && busy.backend === 'browser' && busy.takeover === 'fallback' && busy.size === 2 * MB && busyItems.join() === 'complete'
+        && (await snap()).jobs.filter(x => /busy\.bin/.test(x.url)).length === 1, busy ? { status: busy.status, backend: busy.backend, takeover: busy.takeover, warning: busy.warning, busyItems } : await stuck(/busy.bin/));
+    check('Takeover recorded on the job: "done" when the engine has it, "fallback" when the browser kept it', took && took.takeover === 'done' && back && back.takeover === 'fallback', [took && took.takeover, back && back.takeover]);
     await dl({ op: 'setSettings', patch: { intercept: { enabled: false, engine: false } } });
 
     check('No script errors on the manager page', errors.length === 0, errors);

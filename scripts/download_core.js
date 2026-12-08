@@ -16,7 +16,7 @@ const DownloadCore = (() => {
     const SCHEMA = 1;
     const STATUS = ['queued', 'scheduled', 'active', 'paused', 'completed', 'failed', 'canceled'];
     const SOURCES = {
-        context: 'Right-click menu', floating: 'Button on a page', intercept: 'Your browser', manual: 'Added by you',
+        context: 'Right-click menu', floating: 'Button on a page', intercept: 'Captured from your browser', manual: 'Added by you',
         clipboard: 'Clipboard', drop: 'Drag and drop', links: 'Links on a page', selection: 'Selected links', grabber: 'Website scan',
         media: 'Videos & Audio', modifier: 'Click with a key held', tool: 'Marquis tool'
     };
@@ -47,7 +47,7 @@ const DownloadCore = (() => {
             schedule: { enabled: false, start: '02:00', stop: '06:00', days: [0, 1, 2, 3, 4, 5, 6] } }
     ];
     const DEFAULT_SETTINGS = {
-        v: 1,
+        v: 2,                       // 2: capture of every file type, on by default (2026-12-08)
         maxActive: 3,               // all queues together
         backend: 'browser',         // 'browser' | 'native' (native only once the engine answered)
         conflict: 'uniquify',       // same file name already in the folder: 'uniquify' (keep both) | 'overwrite' (replace)
@@ -61,7 +61,10 @@ const DownloadCore = (() => {
         floating: false,            // the same button next to links to files
         floatingExclude: [],        // sites without either, and without media scans
         modifiers: false,           // Shift+Alt+click a link = download with Marquis; Alt+Shift is never used by browsers
-        intercept: { enabled: false, engine: false, exts: ['exe', 'msi', 'zip', 'rar', '7z', 'iso', 'dmg', 'pdf', 'mp4', 'mkv', 'mp3'], mimes: [], minSizeKB: 0, maxSizeKB: 0, excludeSites: [], excludeUrls: [] },
+        // Automatic capture of downloads websites start. On for new users; it works once the Downloads permission is
+        // granted. asked: the user answered the offer in My Downloads (never shown again). Empty exts and mimes = every
+        // file type. Settings saved before v2 keep their switch (see mergeSettings in download_service.js).
+        intercept: { enabled: true, asked: false, engine: false, exts: [], mimes: [], minSizeKB: 0, maxSizeKB: 0, excludeSites: [], excludeUrls: [] },
         keys: { force: 'shift+alt', bypass: 'alt' }, // link-click chords (download with Marquis / leave to the browser)
         askInfo: { manual: false, capture: false },    // File Information dialog before adding (the Add form already shows name, queue, checksum)
         quotas: [],                                     // [{ mb, seconds }]: rolling quotas (browser downloads by the minute, the engine exactly)
@@ -200,6 +203,21 @@ const DownloadCore = (() => {
         return { job };
     }
 
+    // Settings saved before v2 (capture off by default, 11 file endings only): the switch is kept as it was, because an
+    // "off" there may be the user's own choice; My Downloads offers to turn it on once (intercept.asked). The old default
+    // list of endings, never edited, becomes "every file type". Returns a copy; v2 settings come back unchanged.
+    const OLD_CAPTURE_EXTS = 'exe,msi,zip,rar,7z,iso,dmg,pdf,mp4,mkv,mp3';
+    function migrateSettings(saved) {
+        const s = saved && typeof saved === 'object' ? JSON.parse(JSON.stringify(saved)) : {};
+        if (saved && (s.v || 1) < 2) {
+            s.intercept = { enabled: false, ...(s.intercept || {}) };
+            if (String(s.intercept.exts || OLD_CAPTURE_EXTS) === OLD_CAPTURE_EXTS) s.intercept.exts = [];
+            s.intercept.asked = !!s.intercept.enabled;
+            s.v = 2;
+        }
+        return s;
+    }
+
     // Every record read from storage passes here: fills fields added by later versions, drops unknown status,
     // and refuses records that cannot be a job (no id or no valid address) so one bad record never breaks the list.
     function migrate(r) {
@@ -227,13 +245,16 @@ const DownloadCore = (() => {
             conflict: r.conflict === 'overwrite' ? 'overwrite' : 'uniquify', pausedBy: ['queue', 'quota'].includes(r.pausedBy) ? r.pausedBy : (r.pausedBy ? 'user' : ''),
             profile: ['balanced', 'max', 'low'].includes(r.profile) ? r.profile : '',
             limitKBps: num(r.limitKBps) || 0, userAgent: String(r.userAgent || '').slice(0, 400),
-            stream: r.stream && typeof r.stream === 'object' ? { kind: r.stream.kind === 'dash' ? 'dash' : 'hls', manifest: clean(String(r.stream.manifest || '')), video: clean(String(r.stream.video || '')), audio: clean(String(r.stream.audio || '')), container: String(r.stream.container || '') } : null,
+            // stream kind mse/blob: captured from a page's player
+            stream: r.stream && typeof r.stream === 'object' ? { kind: ['dash', 'mse', 'blob'].includes(r.stream.kind) ? r.stream.kind : 'hls', manifest: clean(String(r.stream.manifest || '')), video: clean(String(r.stream.video || '')), audio: clean(String(r.stream.audio || '')), container: String(r.stream.container || '') } : null,
             history: Array.isArray(r.history) ? r.history.filter(h => h && typeof h.t === 'number').slice(-30).map(h => ({ t: h.t, what: String(h.what || '').slice(0, 200) })) : [],
             items: r.items && typeof r.items === 'object' ? { done: num(r.items.done) || 0, total: num(r.items.total) || 0 } : null,
             segments: Array.isArray(r.segments) ? r.segments.slice(0, 64) : [], server: String(r.server || ''), retries: num(r.retries) || 0,
             errors: Array.isArray(r.errors) ? r.errors.slice(-8).map(String) : [], notes: String(r.notes || ''), scan: String(r.scan || ''),
             maxConnections: num(r.maxConnections) || 0,
-            handover: Number.isInteger(r.handover) ? r.handover : null // a captured browser download waiting (paused) for the engine to take it
+            handover: Number.isInteger(r.handover) ? r.handover : null, // a captured browser download waiting (paused) for the engine to take it
+            // captured downloads the engine was offered: 'pending' (browser copy paused), 'done' (engine has it), 'fallback' (browser kept it)
+            takeover: ['pending', 'done', 'fallback'].includes(r.takeover) ? r.takeover : null
         };
     }
 
@@ -567,5 +588,5 @@ const DownloadCore = (() => {
     }
 
     return { SCHEMA, STATUS, SOURCES, DEFAULT_CATEGORIES, DEFAULT_QUEUES, DEFAULT_SETTINGS, checkUrl, classify, extOf, sanitizeName, dispositionName,
-        filenameFrom, safeSubdir, dedupeKey, redactUrl, createJob, migrate, intercepts, nextAt, nextStart, quotaHit, parseHeaders, isYouTube, youtubeVideo, keyMatch, parseHls, parseMpd, parseZipTail, crc32, zipStore, Sha256, fmtBytes, fmtSpeed, fmtEta, hostOf, hostMatches, globToRegex };
+        filenameFrom, safeSubdir, dedupeKey, redactUrl, createJob, migrate, migrateSettings, intercepts, nextAt, nextStart, quotaHit, parseHeaders, isYouTube, youtubeVideo, keyMatch, parseHls, parseMpd, parseZipTail, crc32, zipStore, Sha256, fmtBytes, fmtSpeed, fmtEta, hostOf, hostMatches, globToRegex };
 })();

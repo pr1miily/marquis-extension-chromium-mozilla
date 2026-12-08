@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "lists": "node --max-old-space-size=8192 build_lists.mjs",
-    "lists:offline": "node --max-old-space-size=8192 build_lists.mjs --offline"
+    "lists:offline": "node --max-old-space-size=8192 build_lists.mjs --offline",
+    "trackers": "node build_trackers.mjs",
+    "trackers:offline": "node build_trackers.mjs --offline"
   },
   "devDependencies": {
     "@adguard/agtree": "4.4.0",

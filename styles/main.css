@@ -1696,11 +1696,15 @@ body,
     padding: 0.75rem var(--mq-pad);
     border-top: 1px solid var(--mq-divider);
 }
+/* As wide as the state tile above it (.shd-badge) with the number centred, so 1 or 2 digits sit under the tile and
+   longer counts widen the box evenly; tabular digits keep the width steady while the count changes. */
 .shd-count-value {
-    min-width: 2ch;
+    flex: none;
+    min-width: 2.75rem;
     font-size: 2.25rem;
     font-weight: 700;
     line-height: 1;
+    text-align: center;
     font-variant-numeric: tabular-nums;
     color: var(--mq-text);
 }
@@ -1719,6 +1723,45 @@ body,
 }
 .shd-split b { font-size: var(--mq-fs-base); font-variant-numeric: tabular-nums; color: var(--mq-text); }
 .shd-split span { font-size: var(--mq-fs-xs); color: var(--mq-text-muted); white-space: nowrap; }
+/* Blocked domains on this page, one closed section per category: header = category, domains and requests, chevron;
+   inside, each domain's name (or host), host (or "Unknown service") and request count. --shd-chev-w is the chevron
+   column, kept empty in the rows so their counts end where the header's counts end. */
+.shd-cats { --shd-chev-w: 1rem; padding: 0 calc(var(--mq-pad) - 0.5rem) 0.375rem; }
+.shd-cat > summary {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.25rem;
+    padding: 0.25rem 0.5rem;
+    border-radius: var(--mq-radius);
+    list-style: none;
+    cursor: pointer;
+}
+.shd-cat > summary::-webkit-details-marker { display: none; }
+.shd-cat > summary:hover { background: var(--mq-hover); }
+.shd-cat-name { min-width: 0; font-size: var(--mq-fs-sm); font-weight: 600; color: var(--mq-text); overflow-wrap: anywhere; }
+.shd-cat-meta { flex: none; margin-left: auto; font-size: var(--mq-fs-xs); font-variant-numeric: tabular-nums; color: var(--mq-text-muted); white-space: nowrap; }
+.shd-cat .shd-chev { flex: none; width: var(--shd-chev-w); font-size: 0.75rem; text-align: center; color: var(--mq-text-muted); }
+.shd-cat[open] .shd-chev { transform: rotate(180deg); }
+/* A long category scrolls inside its section instead of pushing the rest of the popup away. */
+.shd-domains { max-height: 15rem; margin: 0 0 0.25rem; padding: 0; overflow-y: auto; list-style: none; }
+.shd-domain {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    width: 100%;
+    padding: 0.3125rem calc(0.5rem + 0.5rem + var(--shd-chev-w)) 0.3125rem 1.25rem;
+    border: 0;
+    border-radius: var(--mq-radius);
+    background: none;
+    text-align: left;
+    color: var(--mq-text);
+}
+.shd-domain:hover { background: var(--mq-hover); }
+.shd-domain-text { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.shd-domain-name { font-size: var(--mq-fs-sm); font-weight: 600; overflow-wrap: anywhere; }
+.shd-domain-host { font-size: var(--mq-fs-xs); color: var(--mq-text-muted); overflow-wrap: anywhere; }
+.shd-domain-n { flex: none; min-width: 2.5ch; text-align: right; font-size: var(--mq-fs-sm); font-weight: 600; font-variant-numeric: tabular-nums; }
 
 /* Setting row: icon, label (+ hint), control on the right. */
 .shd-row {
@@ -1898,10 +1941,15 @@ body,
 .shd-table td, .shd-table th { padding: 0.4375rem 1rem; vertical-align: middle; border-color: var(--mq-divider); }
 .shd-table tbody tr:hover > * { background: var(--mq-hover); }
 .shd-cell-url { max-width: 22rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--bs-font-monospace); font-size: var(--mq-fs-xs); }
+.shd-cell-host { max-width: 22rem; overflow-wrap: anywhere; }
+/* Pill: line-height 1 and equal padding centre the text in its shape whatever the label's length. */
 .shd-tag {
-    display: inline-block;
-    padding: 0.0625rem 0.4375rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.25rem 0.5rem;
     border-radius: 999px;
+    line-height: 1;
     background: var(--mq-surface-2);
     font-size: var(--mq-fs-xs);
     font-weight: 600;
@@ -1987,6 +2035,12 @@ body,
 @keyframes mdl-slide { 0% { margin-left: -30%; } 100% { margin-left: 100%; } }
 @media (prefers-reduced-motion: reduce) { .mdl-indeterminate { animation: none; } .mdl-progress-bar { transition: none; } }
 .mdl-pct { min-width: 2.25rem; font-size: var(--mq-fs-xs); font-variant-numeric: tabular-nums; color: var(--mq-text-2); text-align: right; }
+/* Stream capture steps (Videos & Audio): the current one in full colour, finished ones muted. No motion. */
+.mdl-stages { list-style: none; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; margin: 0 0 0.75rem; padding: 0; font-size: var(--mq-fs-sm); color: var(--mq-text-muted); }
+.mdl-stages li { display: inline-flex; align-items: center; gap: 0.25rem; }
+.mdl-stages li.is-now { color: var(--mq-text); font-weight: 600; }
+.mdl-stages li.is-done { color: var(--mq-text-2); }
+.mdl-stages li.is-failed { color: var(--bs-danger-text-emphasis, var(--mq-text)); font-weight: 600; }
 .mdl-actions .btn { white-space: nowrap; }
 .mdl-actions { display: inline-flex; flex-wrap: nowrap; justify-content: flex-end; align-items: center; gap: 0.125rem; }
 .mdl-table tr:not(.mdl-detail-row) > td:last-child { width: 1%; white-space: nowrap; }

@@ -13,7 +13,8 @@ const which = process.argv[2] || 'chrome';
 const out = path.resolve(process.argv[3] || 'shots');
 fs.mkdirSync(out, { recursive: true });
 const ff = which === 'firefox';
-const ADS = ['securepubads.g.doubleclick.net/tag/js/gpt.js', 'www.google-analytics.com/analytics.js', 'sb.scorecardresearch.com/beacon.js', 'ib.adnxs.com/ttj'];
+// gpt.js twice: two requests to one host must count as two requests and one domain
+const ADS = ['securepubads.g.doubleclick.net/tag/js/gpt.js', 'securepubads.g.doubleclick.net/tag/js/gpt.js?v=2', 'www.google-analytics.com/analytics.js', 'sb.scorecardresearch.com/beacon.js', 'ib.adnxs.com/ttj'];
 const t = await start(which, (u, req, res) => {
     if (u.pathname !== '/news.html') return false;
     res.setHeader('content-type', 'text/html');
@@ -88,6 +89,35 @@ try {
     });
     check('Popup shows the active tab, its state and what was blocked on it', shown.host === 'news.test' && /up for this site/.test(shown.state) && shown.count >= 1 && shown.siteSwitch, shown);
     check('No horizontal overflow and no stray text', !shown.overflowX && !shown.undefinedText, shown);
+    const blocked = () => ev((w) => {
+        const r = w.document.getElementById('shieldPopup');
+        return { count: Number(r.querySelector('.shd-count-value')?.textContent.replace(/\D/g, '')),
+            tiles: [...r.querySelectorAll('.shd-split li')].map(li => li.textContent.trim()),
+            rows: [...r.querySelectorAll('.shd-domain')].map(b => ({ name: b.querySelector('.shd-domain-name').textContent, host: b.querySelector('.shd-domain-host').textContent,
+                kind: b.closest('.shd-cat').querySelector('.shd-cat-name').textContent, n: Number(b.querySelector('.shd-domain-n').textContent.replace(/\D/g, '')) })),
+            cats: [...r.querySelectorAll('.shd-cat')].map(c => ({ name: c.querySelector('.shd-cat-name').textContent, meta: c.querySelector('.shd-cat-meta').textContent, open: c.open,
+                rows: c.querySelectorAll('.shd-domain').length, n: [...c.querySelectorAll('.shd-domain-n')].reduce((a, x) => a + Number(x.textContent.replace(/\D/g, '')), 0) })),
+            link: [...r.querySelectorAll('.shd-link')].some(b => /Inspector/.test(b.textContent)) };
+    });
+    const list = await blocked();
+    const dom = (l, host) => l.rows.find(x => x.host === host) || {};
+    check('Popup: requests and domains counted apart (two requests to one host = one domain)', dom(list, 'securepubads.g.doubleclick.net').n === 2
+        && list.count === list.rows.reduce((a, x) => a + x.n, 0) && list.count > list.rows.length && list.tiles[0] === `${list.rows.length}domains`, list);
+    check('Popup: domains named by service, filed under their category, most requests first', dom(list, 'securepubads.g.doubleclick.net').name === 'Google Marketing'
+        && dom(list, 'securepubads.g.doubleclick.net').kind === 'Advertising' && dom(list, 'www.google-analytics.com').name === 'Google Analytics'
+        && dom(list, 'www.google-analytics.com').kind === 'Analytics' && list.rows[0].host === 'securepubads.g.doubleclick.net', list);
+    const plural = (v, one) => `${v} ${v === 1 ? one : one + 's'}`;
+    check('Popup: one closed section per category, its header counting its domains and requests, most requests first, no Inspector link', list.cats.length > 1
+        && new Set(list.cats.map(c => c.name)).size === list.cats.length && list.cats.every(c => !c.open && c.meta === `${plural(c.rows, 'domain')} · ${plural(c.n, 'request')}`)
+        && list.cats.every((c, i) => i === 0 || list.cats[i - 1].n >= c.n) && list.cats.reduce((a, c) => a + c.n, 0) === list.count && !list.link, list.cats);
+    await ev((w) => [...w.document.querySelectorAll('#shieldPopup .shd-cat')].find(c => c.querySelector('.shd-cat-name').textContent === 'Analytics').querySelector('summary').click());
+    await site.evaluate(() => { const s = document.createElement('script'); s.src = 'https://www.google-analytics.com:8766/analytics.js?live=1'; document.head.appendChild(s); });
+    await sleep(3000);
+    const live = await blocked();
+    check('Popup: a section the user opened stays open while new blocks arrive; the others stay closed', live.cats.every(c => c.open === (c.name === 'Analytics'))
+        && live.cats.find(c => c.name === 'Analytics').n === list.cats.find(c => c.name === 'Analytics').n + 1, live.cats);
+    check('Popup: a new blocked request updates the request count and its domain while open', live.count === list.count + 1
+        && dom(live, 'www.google-analytics.com').n === dom(list, 'www.google-analytics.com').n + 1 && live.rows.length === list.rows.length, { list, live });
     await shot('popup_real');
     const layout = await ev((w) => {
         const r = w.document.getElementById('shieldPopup'), adv = r.querySelector('details.shd-group');
@@ -151,6 +181,20 @@ try {
         await sleep(1500);
         const tab = await call(async (ids) => (await chrome.tabs.query({})).find(x => !ids.includes(x.id)), before);
         opened.push(tab && tab.url.split('/').pop());
+        if (tab) await call((id) => chrome.tabs.remove(id), tab.id);
+    }
+    {
+        await ev((w) => w.close()).catch(() => {});
+        await sleep(500);
+        await site.bringToFront();
+        await call(() => chrome.storage.session.set({ marquisOpenSection: 'shieldSection' }));
+        await openPopup();
+        await sleep(1000);
+        const before = await call(async () => (await chrome.tabs.query({})).map(x => x.id));
+        await ev((w) => { w.document.querySelector('.shd-cat > summary').click(); return new Promise(r => setTimeout(r, 300)).then(() => w.document.querySelector('.shd-cat[open] .shd-domain').click()); }).catch(() => {});
+        await sleep(1500);
+        const tab = await call(async (ids) => (await chrome.tabs.query({})).find(x => !ids.includes(x.id)), before);
+        check('A domain opens the Inspector on this tab, filtered to that host', !!tab && /shield\.html\?tab=\d+&host=securepubads\.g\.doubleclick\.net#inspector$/.test(tab.url), tab && tab.url);
         if (tab) await call((id) => chrome.tabs.remove(id), tab.id);
     }
     check('The four actions open their pages', opened.join() === 'shield.html#statistics,shield.html#sites,shield.html#lists,shield.html#overview', opened);

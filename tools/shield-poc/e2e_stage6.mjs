@@ -61,6 +61,26 @@ try {
         && ev('securepubads.g.doubleclick.net')?.category && ev('www.google-analytics.com')?.listId && ev('securepubads.g.doubleclick.net')?.thirdParty === true,
         r.events.map(e => [e.host, e.basis, e.listId, e.category, e.thirdParty]));
     check('Inspector: exact attribution off without the optional permission', r.exact === false);
+    const doms = r.domains || [], dom = (h) => doms.find(x => x.host === h) || {};
+    check('Inspector: requests and domains apart: the total is the Shield count, one row per host', r.total === doms.reduce((a, x) => a + x.n, 0)
+        && new Set(doms.map(x => x.host)).size === doms.length && r.other === doms.reduce((a, x) => a + x.u, 0) && dom('securepubads.g.doubleclick.net').n >= 1, doms);
+    check('Inspector: services and categories from the bundled data (parent domain for connect.facebook.net)', dom('securepubads.g.doubleclick.net').service?.name === 'Google Marketing'
+        && dom('securepubads.g.doubleclick.net').kind === 'advertising' && dom('www.google-analytics.com').kind === 'analytics'
+        && (which === 'firefox' || dom('connect.facebook.net').service?.name === 'Facebook'), doms);
+    check(which === 'firefox' ? 'Inspector: Firefox aborts are labelled stopped, not blocked' : 'Inspector: Chrome blocks are labelled blocked',
+        r.events.every(e => e.result === (which === 'firefox' ? 'stopped' : 'blocked')), r.events.map(e => [e.host, e.result]));
+    {
+        const url = `${t.base}/shield.html?tab=${tabId}&host=securepubads.g.doubleclick.net#inspector`;
+        const page = which === 'firefox' ? await (async () => { const x = await t.open(`${t.base}/blocked.html`); await x.evaluate((u) => { location.href = u; }, url); await sleep(2500); return x; })()
+            : await t.open(url);
+        await sleep(1500);
+        const view = await page.evaluate(() => ({ filter: document.querySelector('#shieldMain input[type=search]')?.value, text: document.getElementById('shieldMain').textContent,
+            rows: [...document.querySelectorAll('#shieldMain .shd-table tbody tr')].map(tr => tr.textContent) }));
+        check('Inspector page: opened on one host it lists only that host, with service, initiating site, list and result', view.filter === 'securepubads.g.doubleclick.net'
+            && view.rows.length >= 1 && view.rows.every(x => x.includes('securepubads.g.doubleclick.net') && x.includes('Google Marketing · Google') && x.includes('from news.test')
+            && /Blocked|Stopped/.test(x)) && /requests? blocked since the page loaded, to \d+ domains?/.test(view.text), view);
+        await page.close();
+    }
     let st = await today();
     check('Statistics: blocks counted by category, site and blocked host', Object.values(st.day.blocked).reduce((a, b) => a + b, 0) >= expected.length
         && st.day.sites['news.test'] >= expected.length && st.day.domains['securepubads.g.doubleclick.net'] >= 1, st.day);

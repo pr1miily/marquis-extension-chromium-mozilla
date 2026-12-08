@@ -425,6 +425,34 @@ globalThis.ShieldCore = globalThis.ShieldCore || (() => {
         return enabled ? unallowSite(host) : allowSite(host);
     };
 
+    // Who is behind a blocked host, from shield/trackers.json (AdGuard companiesdb, shipped; see THIRD_PARTY_NOTICES.md):
+    // the host, else its closest parent domain in the data. { name, category, company } | null. A parent match on
+    // shared infrastructure (cloudfront.net, amazonaws.com) names the hosting provider, not who runs the subdomain,
+    // so it does not count. Lookups are local; nothing is sent anywhere.
+    function serviceOf(db, host) {
+        const labels = String(host || '').toLowerCase().replace(/\.$/, '').split('.');
+        for (let i = 0; db && i < labels.length - 1; i++) {
+            const n = db.domains[labels.slice(i).join('.')];
+            if (n == null) continue;
+            const [name, category, company] = db.services[n];
+            if (i > 0 && (category === 'cdn' || category === 'hosting')) return null;
+            return { name, category, company: company && company !== name ? company : null };
+        }
+        return null;
+    }
+
+    // Category Shield shows for a blocked host: the service's own category when the data has a meaningful one, else
+    // the purpose of the list that blocked it. An ad list makes a host "Advertising", never "Tracking"; only privacy
+    // lists say "Tracking". Labels in KINDS.
+    const KINDS = { advertising: 'Advertising', analytics: 'Analytics', tracking: 'Tracking', social: 'Social media', malware: 'Malware',
+        annoyance: 'Annoyance', cookies: 'Cookie notice', customer: 'Customer interaction', player: 'Video player', cdn: 'CDN',
+        hosting: 'Hosting', essential: 'Essential', consent: 'Consent', comments: 'Comments', email: 'Email', other: 'Other' };
+    const SERVICE_KINDS = { advertising: 'advertising', pornvertising: 'advertising', site_analytics: 'analytics', mobile_analytics: 'analytics',
+        telemetry: 'analytics', social_media: 'social', customer_interaction: 'customer', audio_video_player: 'player', cdn: 'cdn',
+        hosting: 'hosting', essential: 'essential', consent: 'consent', comments: 'comments', email: 'email' };
+    const LIST_KINDS = { ads: 'advertising', video: 'advertising', privacy: 'tracking', malware: 'malware', annoyances: 'annoyance', cookies: 'cookies' };
+    const kindOf = (service, listCategory) => (service && SERVICE_KINDS[service.category]) || LIST_KINDS[listCategory] || 'other';
+
     // Custom filters (local shieldCustomRules, text) and subscriptions (local shieldSubscriptions:
     // [{ url, enabled, title?, fetchedAt?, text?, error? }]). The worker compiles them (scripts/shield_custom.js),
     // downloads subscriptions (https only, on add and daily) and reports every line in session shieldCustomReport.
@@ -445,7 +473,8 @@ globalThis.ShieldCore = globalThis.ShieldCore || (() => {
         await chrome.storage.local.set({ shieldSubscriptions: subs.filter(s => s.url !== url) });
     }
 
-    return { MODES, RULESETS, DEFAULTS, PROFILE_KEYS, CHOICES, ADBLOCK_CATEGORIES, SOCIAL, catalog, isHost, normalize, parseSiteInput, hostOf,
+    return { MODES, RULESETS, DEFAULTS, PROFILE_KEYS, CHOICES, ADBLOCK_CATEGORIES, SOCIAL, KINDS, catalog, isHost, normalize, parseSiteInput, hostOf,
+        serviceOf, kindOf,
         listWanted, rulesetsFor, siteRules, socialRules, scriptScope, effective, siteMatches, siteOff, siteProfile, nextExpiry, hostPattern,
         excludePatterns, exactHostRegexes, load, update, setSite, allowSite, unallowSite, setProfile, setDefaults, setMode, setRegional,
         endTemporary, repairSite, keepRepair, undoRepair, setCustomRules, addSubscription, removeSubscription };

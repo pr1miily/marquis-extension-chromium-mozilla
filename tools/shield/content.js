@@ -10,7 +10,12 @@ import { querySelectorAll, handlePseudoDirective } from '@ghostery/adblocker-ext
 // Content scripts run in an isolated world, so this flag is invisible to the page.
 if (!globalThis.__marquisShieldCosmetics) {
     globalThis.__marquisShieldCosmetics = true;
-    const send = (msg) => chrome.runtime.sendMessage({ action: 'shieldCosmetics', ...msg }).catch(() => null);
+    // After the extension reloads or updates, this copy stays in open tabs and sendMessage throws before it returns a
+    // promise ("Extension context invalidated"): stop watching the page, quietly.
+    const send = (msg) => {
+        try { return chrome.runtime.sendMessage({ action: 'shieldCosmetics', ...msg }).catch(() => null); }
+        catch { monitor.stop(); return Promise.resolve(null); }
+    };
     let extended = [];
 
     const applyExtended = (roots) => {

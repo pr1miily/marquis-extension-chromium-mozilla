@@ -97,8 +97,13 @@ function loadWorker(setup) {
     const context = vm.createContext({
         chrome: env.chrome, console: { log() {}, warn() {}, error() {} },
         setTimeout, clearTimeout, setInterval, clearInterval, URL, URLSearchParams, Blob, TextEncoder, TextDecoder,
-        // shield/catalog.json comes from env.catalog; nothing else is fetched
-        fetch: async (url) => { if (String(url).endsWith('shield/catalog.json')) return { json: async () => env.catalog }; throw new Error('no network in the self-test'); }
+        // shield/catalog.json comes from env.catalog, other extension files from env.files; nothing else is fetched
+        fetch: async (url) => {
+            if (String(url).endsWith('shield/catalog.json')) return { json: async () => env.catalog };
+            const file = Object.keys(env.files || {}).find(f => String(url).endsWith(f));
+            if (file) return { json: async () => env.files[file] };
+            throw new Error('no network in the self-test');
+        }
     });
     context.self = context;
     context.importScripts = (...files) => files.forEach(f => {
@@ -647,6 +652,80 @@ const ids = (list, lo, hi) => list.filter(r => r.id >= lo && r.id <= hi);
             st.global.recorder?.text === 'II' && !st.tabs[31] && st.tabs[32]?.shield?.text === '4' && (writes.filter(w => w[0] === 'global').at(-1) || [])[1] === 'II', { st, writes });
         else check('worker start: recorder window gone -> its badge cleared, unread count recomputed from storage (2)',
             !st.global.recorder && st.global.notifications?.text === '2' && !env.store.session.recorderWindowId, { st });
+    }
+
+    // ---- Inspector: requests vs domains, who is behind them, what is confirmed ----
+    {
+        const env = loadWorker((e) => {
+            e.listeners.error = [];
+            e.chrome.webRequest = new Proxy({ onErrorOccurred: { addListener: (l) => e.listeners.error.push(l) } }, { get: (t, k) => t[k] || { addListener() {} } });
+            e.catalog.push({ id: 'shield_ads', name: 'Ads list', category: 'ads', dnrRules: 10, modes: ['standard'] },
+                { id: 'shield_priv', name: 'Privacy list', category: 'privacy', dnrRules: 10, modes: ['standard'] });
+            Object.assign(e.statics.sizes, { shield_ads: 10, shield_priv: 10 });
+            e.store.session.shieldStatus = { enabledRulesets: ['shield_ads', 'shield_priv'] };
+            e.files = {
+                // doubleclick.net on the privacy list on purpose: a known ad service stays Advertising
+                'shield/hostindex.json': { lists: ['shield_ads', 'shield_priv'], hosts: { 'doubleclick.net': [1], 'google-analytics.com': [1],
+                    'ads.unknown.test': [0], 'pixel.unknown.test': [1], 'd1.cloudfront.net': [0] } },
+                'shield/trackers.json': JSON.parse(fs.readFileSync(path.join(root, 'shield/trackers.json'), 'utf8')),
+            };
+        });
+        const { context, listeners, store } = env;
+        const send = (msg) => new Promise(res => {
+            let answered = false;
+            const sender = { url: context.chrome.runtime.getURL('shield.html') };
+            for (const l of listeners.message) { const keep = l(msg, sender, (r) => { answered = true; res(r); }); if (keep === true || answered) return; }
+            res(undefined);
+        });
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        const fire = (tabId, url, error = 'net::ERR_BLOCKED_BY_CLIENT') => listeners.error.forEach(l => l({ tabId, type: 'script', url, error,
+            initiator: 'https://news.test', timeStamp: Date.now(), incognito: false }));
+        await wait(200);
+        for (let i = 0; i < 3; i++) fire(7, `https://securepubads.g.doubleclick.net/tag${i}.js`);
+        for (let i = 0; i < 2; i++) fire(7, `https://www.google-analytics.com/a${i}.js`);
+        fire(7, 'https://ads.unknown.test/b.js');
+        fire(7, 'https://pixel.unknown.test/p.gif');
+        fire(7, 'https://pixel.unknown.test/q.gif', 'NS_ERROR_ABORT'); // Firefox reports aborts, not blocks
+        fire(7, 'https://d1.cloudfront.net/t.js');
+        fire(7, 'https://other.test/x.js'); // blocked by an extension, no Shield list names the host
+        await wait(300);
+        let r = await send({ action: 'shieldInspect', tabId: 7 });
+        const dom = (res, host) => res.domains.find(d => d.host === host) || {};
+        const hosts = r.domains.map(d => d.host);
+        check('inspector: one host, three requests -> three requests, one domain', dom(r, 'securepubads.g.doubleclick.net').n === 3 && hosts.filter(h => h.includes('doubleclick')).length === 1);
+        check('inspector: different hosts raise the domain count (5 Shield domains, 9 requests)', r.domains.filter(d => d.n > 0).length === 5 && r.total === 9);
+        check('inspector: domains grouped, no duplicates, most requests first', new Set(hosts).size === hosts.length && r.domains.every((d, i, a) => !i || a[i - 1].n >= d.n) && hosts.at(-1) === 'other.test');
+        check('inspector: known services named with company and category', dom(r, 'securepubads.g.doubleclick.net').service?.name === 'Google Marketing'
+            && dom(r, 'securepubads.g.doubleclick.net').service?.company === 'Google' && dom(r, 'www.google-analytics.com').service?.name === 'Google Analytics'
+            && dom(r, 'www.google-analytics.com').kind === 'analytics');
+        check('inspector: unknown hosts stay listed with no invented service (CDN parent not used)', hosts.includes('ads.unknown.test') && dom(r, 'ads.unknown.test').service === null
+            && dom(r, 'd1.cloudfront.net').service === null && dom(r, 'd1.cloudfront.net').n === 1);
+        check('inspector: ad-list hosts are Advertising, not Tracking; only the privacy list says Tracking', dom(r, 'ads.unknown.test').kind === 'advertising'
+            && dom(r, 'pixel.unknown.test').kind === 'tracking' && dom(r, 'securepubads.g.doubleclick.net').kind === 'advertising');
+        const ev = (host) => r.events.filter(e => e.host === host);
+        check('inspector: blocks Shield cannot account for are kept apart (not in the total)', dom(r, 'other.test').n === 0 && dom(r, 'other.test').u === 1
+            && r.other === 1 && ev('other.test')[0]?.basis === 'unattributed');
+        check('inspector: Chrome blocks say blocked, Firefox aborts say stopped', ev('securepubads.g.doubleclick.net').every(e => e.result === 'blocked')
+            && ev('pixel.unknown.test').map(e => e.result).sort().join() === 'blocked,stopped');
+        check('inspector: total matches the badge count', store.session.shieldCount_7 === r.total);
+        fire(7, 'https://www.google-analytics.com/late.js');
+        await wait(1300); // flushed by the timer: the popup refreshes from this storage change
+        check('inspector: a new request updates the stored request and domain counts', store.session.shieldCount_7 === 10
+            && store.session.shieldHosts_7.hosts['www.google-analytics.com'].n === 3);
+        for (let i = 0; i < 250; i++) fire(7, `https://securepubads.g.doubleclick.net/more${i}.js`);
+        await wait(600);
+        r = await send({ action: 'shieldInspect', tabId: 7 });
+        check('inspector: the log keeps the newest 200, the totals keep counting', r.events.length === 200 && r.cap === 200 && r.total === 260
+            && dom(r, 'securepubads.g.doubleclick.net').n === 253);
+        for (let i = 0; i < 1005; i++) fire(8, `https://x${i}.doubleclick.net/a.js`);
+        await wait(1500);
+        r = await send({ action: 'shieldInspect', tabId: 8 });
+        check('inspector: at most 1,000 hosts kept, requests from more are counted apart', r.domains.length === 1000 && r.more === 5 && r.total === 1005);
+        listeners.committed.forEach(l => l({ tabId: 7, frameId: 0, url: 'https://news.test/next' }));
+        await settle();
+        check('inspector: a new page clears the log, count and domains', !('shieldHosts_7' in store.session) && !('shieldCount_7' in store.session) && !('shieldInspect_7' in store.session));
+        const S = context.ShieldCore;
+        check('inspector: lookups need the data, a bare TLD never matches', S.serviceOf(null, 'doubleclick.net') === null && S.serviceOf({ domains: { net: 0 }, services: [['X', 'advertising', null]] }, 'a.net') === null);
     }
 
     console.log(failed ? `${failed} FAILED` : 'ALL PASS');
