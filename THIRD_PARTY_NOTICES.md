@@ -63,8 +63,10 @@ analytics, social media, CDN, ...). It is an adaptation of AdGuard companiesdb (
 `dist/companies.json`) by AdGuard Software Ltd and contributors — https://github.com/AdguardTeam/companiesdb —
 licensed CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). AdGuard notes that this data was
 originally derived from the WhoTracks.me database by Ghostery. Changes: only the service name, category and company
-name are kept, keyed by domain. The adaptation is distributed under CC BY-SA 4.0. The data date is the file's
-`updated` field.
+name are kept, keyed by domain; the categories of some domains are corrected by Marquis
+(`tools/shield/tracker_overrides.json`: error monitoring as diagnostics, bot checks as security, consent tools as
+consent, identity graphs as cross-site tracking, fingerprinting services as fingerprinting). The adaptation, those
+corrections included, is distributed under CC BY-SA 4.0. The data date is the file's `updated` field.
 
 The file ships with the extension; Shield looks domains up locally and never sends them anywhere. To update it, run
 `npm run trackers` in `tools/shield` (it downloads the two companiesdb files and rewrites `shield/trackers.json`;

@@ -254,6 +254,7 @@
         if (j.takeover === 'pending') return 'Captured, handing over to the engine';
         if (j.takeover === 'done') return 'Captured, taken over by the engine';
         if (j.takeover === 'fallback') return 'Captured, your browser kept it';
+        if (j.stream && j.stream.kind === 'page') return 'Made by the page, kept by your browser';
         if (j.source === 'intercept') return 'Captured from your browser';
         if (j.stream && j.stream.kind === 'mse') return 'MediaSource stream, joined by Marquis';
         if (j.stream && j.stream.kind === 'blob') return 'Blob, saved from the page';
@@ -263,7 +264,8 @@
     const method = (j, connections) => j.stream && (j.stream.kind === 'mse' || j.stream.kind === 'blob') ? 'Collected from the page\'s player by Marquis, checked, then saved by your browser'
         : j.takeover === 'pending' ? 'Your browser, paused while the engine takes over'
         : j.backend === 'native' ? `Download engine${j.takeover === 'done' ? ' (took it over from your browser)' : ''}${connections && j.connections ? ` · ${j.connections} connections` : ''}`
-        : j.takeover === 'fallback' ? 'Your browser (the engine could not take it over)' : 'Your browser';
+        : j.takeover === 'fallback' ? 'Your browser (the engine could not take it over)'
+        : j.stream && j.stream.kind === 'page' ? 'Your browser (the page made this file in memory; Marquis lists and follows it)' : 'Your browser';
     function jobRow(j) {
         const check = h('input', { class: 'form-check-input', type: 'checkbox', 'aria-label': `Select ${j.filename}`, checked: view.selected.has(j.id),
             onclick: (e) => e.stopPropagation(), onchange: (e) => { e.target.checked ? view.selected.add(j.id) : view.selected.delete(j.id); renderBulk(); } });
@@ -302,7 +304,7 @@
             : (j.status === 'completed' ? '' : j.resume.canResume ? 'Can continue where it stopped.' : 'Cannot continue where it stopped: it starts again from the beginning.');
         return h('div', { class: 'mdl-details' },
             h('dl', { class: 'mdl-dl' },
-                item('Link', mono(j.url)), item('Final link', j.finalUrl && j.finalUrl !== j.url ? mono(j.finalUrl) : ''),
+                item(j.stream && j.stream.kind === 'page' ? 'Made on page' : 'Link', mono(j.url)), item('Final link', j.finalUrl && j.finalUrl !== j.url ? mono(j.finalUrl) : ''),
                 item('Saved as', j.path ? mono(j.path) : ''), item('Site', j.site), item('Added from', C.SOURCES[j.source] || j.source),
                 item('Type', j.mime), item('Added', when(j.createdAt)), item('Started', when(j.startedAt)), item('Finished', when(j.completedAt)),
                 item('Downloaded by', method(j, true)),
@@ -471,7 +473,9 @@
             h('hr'),
             item('Progress…', 'bi-activity', () => openProgress(id)),
             item('Properties…', 'bi-sliders', () => openProps(id)),
-            item('Copy link', 'bi-clipboard', () => navigator.clipboard.writeText(j.url).then(() => flash('Link copied.', 'success'))),
+            j.stream && j.stream.kind === 'page' // the file has no address of its own: offer the page it was made on
+                ? item('Copy page address', 'bi-clipboard', () => navigator.clipboard.writeText(j.url).then(() => flash('Page address copied.', 'success')))
+                : item('Copy link', 'bi-clipboard', () => navigator.clipboard.writeText(j.url).then(() => flash('Link copied.', 'success'))),
             ...S.queues.filter(q => q.id !== j.queueId).map(q => item(`Move to ${q.name}`, 'bi-list-ol', () => send('move', { id, queueId: q.id }), done)),
             h('hr'),
             !live(j) && item('Remove from list', 'bi-x-lg', ctlr('remove'))), x, y);

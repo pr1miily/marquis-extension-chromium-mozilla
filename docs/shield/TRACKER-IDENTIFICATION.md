@@ -8,7 +8,7 @@ monitor was added.
 | Area | Change |
 |---|---|
 | `shield/trackers.json` (new, 241 KB, shipped) | Service name, AdGuard category and company per domain: 3,261 services, 5,126 domains. Built by `tools/shield/build_trackers.mjs` from AdGuard companiesdb (CC BY-SA 4.0). |
-| `scripts/shield.js` | `ShieldCore.serviceOf(db, host)`, `ShieldCore.kindOf(service, listCategory)`, `ShieldCore.KINDS` (labels). Pure functions. |
+| `scripts/shield.js` | `ShieldCore.serviceOf(db, host)`, `ShieldCore.purposeOf(service)`, `ShieldCore.PURPOSES` and `ShieldCore.listLabel(category)` (labels). Pure functions. (`kindOf`/`KINDS` until 2026-12-09, see below.) |
 | `background.js` | Events get `result` (`blocked` on Chrome, `stopped` on Firefox). New per-host tally `storage.session shieldHosts_<tabId>`, written with the log and cleared with it. `shieldInspect` also returns `total`, `other`, `cap`, `more` and `domains`. The flush timer now also runs for private-window tabs, so their counts update live (they still get no statistics). |
 | `scripts/shield_popup.js`, `styles/main.css` | Counter = Shield-attributed requests (same as the badge, never capped). Tiles: domains, identified. Domains grouped into one closed section per category (header: category, domains, requests; most requests first; unknown categories under Other); inside, every domain with name or host, host or "Unknown service" and count. Each row opens the Inspector on that host. No separate Inspector link since 2026-12-09 (the Inspector is reached from a row or from Open Marquis Shield). |
 | `scripts/shield_page.js` | Inspector accepts `?host=`. Summary gives requests, domains and identified, plus requests not traced to Shield, and says when the 200-entry address log is full. Rows show the service and company, the page that made the request, the list, and the result with the attribution. "Group by domain" uses the uncapped tally. |
@@ -31,18 +31,18 @@ monitor was added.
 1. `serviceOf` looks up the host, then each parent domain, in `shield/trackers.json`. The first match wins.
    A parent match whose AdGuard category is `cdn` or `hosting` is ignored, because it names the infrastructure
    (`cloudfront.net`, `amazonaws.com`), not whoever runs the subdomain. Exact host matches are kept.
-2. `kindOf`: the service's category wins when it is meaningful (advertising, site_analytics, social_media, cdn, ...).
-   Otherwise the category comes from the purpose of the list that blocked the host: an ad list gives Advertising, a
-   privacy list gives Tracking, a malware list gives Malware. Annoyance and cookie lists get their own labels;
-   everything else is Other.
-3. A host on an ad list is never called a tracker: only privacy lists produce "Tracking".
-4. Hosts the data does not know show the hostname as the name and "Unknown service". No identity is guessed.
+2. `purposeOf` (since 2026-12-09) gives the purpose from the service's category only. The list that blocked the host
+   is a separate fact, shown as the list (Ad filters, Privacy filters, ...), never turned into a purpose. See
+   "Purpose and list are separate" below.
+3. Hosts the data does not know show the hostname as the name and "Unknown service", whatever list blocked them. No
+   identity or purpose is guessed, and an unknown host is not called a tracker.
 
 ## What cannot be identified reliably
 
 - Hosts missing from the AdGuard data, including first-party subdomains used for tracking (CNAME cloaking) and
   random subdomains on shared CDNs or cloud hosting.
-- Fingerprinting: none of the bundled sources records it, so Shield shows no "Fingerprinting" category.
+- Fingerprinting: AdGuard records almost none; Marquis adds only documented fingerprinting services (Fingerprint) in
+  `tools/shield/tracker_overrides.json`. Fingerprinting done by a site's own scripts is not visible as a host.
 - On Firefox a likely block is an aborted request (`NS_ERROR_ABORT`) on a host that an enabled Shield list blocks;
   Firefox does not say who stopped it. It is labelled "Stopped", not "Blocked".
 - Exact attribution upgrades from `getMatchedRules` (optional permission, Chrome) change the event rows only; the
@@ -150,3 +150,55 @@ In all 81 shots:
 
 Shots are in `tools/shield-poc/shots/shield_popup/` (git-ignored). The other Shield suites (`e2e_stage2`–`5`, `7`,
 `e2e_shield2`, `e2e_hardening`, `e2e_video`) were not re-run: they do not open the popup, and no code they use changed.
+
+## Purpose and list are separate (2026-12-09)
+
+What a blocked host is for and why it was blocked are two different facts. They used to be mixed: `kindOf` fell back
+to the list (an ad list made "Advertising", a privacy list made "Tracking"), so an error monitor on a privacy list
+read as tracking and an unknown host on an ad list read as advertising. Now:
+
+| Field | Comes from | Shown as |
+| --- | --- | --- |
+| Service, company | `shield/trackers.json` (`serviceOf`) | name and company, or the hostname with "Unknown service" |
+| Purpose | the service's category only (`purposeOf`) | Advertising, Analytics, Diagnostics, Customer interaction, Social media, Fingerprinting, Cross-site tracking, Security, Consent, Media delivery, Infrastructure, Site function, Comments, Email, Other, Unknown service |
+| List | the Shield list that matched (`listLabel`) | Ad filters, Privacy filters, Malware filters, Cookie notice filters, Annoyance filters, Regional ad filters, Video ad filters, Compatibility filters, Your filters |
+| Result | the browser | Blocked (Chrome), Stopped (Firefox) |
+| Confidence | the attribution | exact (`getMatchedRules`) or likely |
+
+Rules:
+
+- Category to purpose (`SERVICE_PURPOSES` in `scripts/shield.js`): advertising and pornvertising are Advertising;
+  site_analytics and mobile_analytics are Analytics; telemetry and diagnostics are Diagnostics; cdn and hosting are
+  Infrastructure; audio_video_player is Media delivery; essential is Site function. AdGuard's `misc`, `extensions`
+  and `unknown` become Other: the service is known, its purpose is not.
+- Analytics, diagnostics, security, infrastructure and consent are never shown as advertising, even when an ad list
+  blocks them. `tests/shield.selftest.js` checks this against the shipped data.
+- A host with no service is "Unknown service" in every view (popup row, Inspector, grouping), with the list next to
+  it ("Unknown service · Privacy filters").
+- The popup groups domains by purpose. Row tooltips add "Blocked by: <list>". The Inspector has a Purpose column
+  and names the list in its hints.
+
+### Corrections on top of AdGuard
+
+`tools/shield/tracker_overrides.json` holds Marquis' purpose corrections. `build_trackers.mjs` merges them by longest
+domain suffix, validates each category and domain, removes services left unused and renumbers. The first rebuild
+corrected 47 domains (3,279 services, 5,147 domains). Only well-documented services belong there:
+
+- diagnostics: Sentry, New Relic, Bugsnag, Datadog RUM, Raygun, Rollbar, TrackJS, SpeedCurve;
+- security: reCAPTCHA, hCaptcha, Cloudflare Turnstile, Arkose Labs, DataDome, HUMAN Security, ThreatMetrix, iovation;
+- fingerprinting: Fingerprint;
+- cross_site: LiveRamp, ID5, Unified ID 2.0, Lotame, Oracle BlueKai, Adobe Audience Manager, Tapad, Neustar
+  AdAdvisor, Zeotap;
+- consent: OneTrust, Cookiebot, TrustArc, Usercentrics, Didomi, Sourcepoint, the IAB consent framework.
+
+To change the data, edit the overrides file and run `npm run trackers:offline` in `tools/shield`, then
+`node tools/build.js`. The engine needs no change: a new category needs only an entry in `SERVICE_PURPOSES`.
+
+### Live check on real sites
+
+`tools/shield-poc/live_shield.mjs <browser>` opens 20 public sites (search, social, shopping, news, video, SaaS,
+developer, education, government, banking and independent sites) with the real network and records, per site: page
+usable, robot check, blocked requests against the toolbar badge, domains, identified, unknown (all must read
+"Unknown service") and hosts whose service is analytics, diagnostics, security or infrastructure but read as
+advertising. Results go to `live_shield_<browser>.json` (not committed: they name the hosts of live pages). The
+results of the 2026-12-09 run are in `docs/TEST-RESULTS-2026-12-09.md`.

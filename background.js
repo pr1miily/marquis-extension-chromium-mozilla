@@ -1,7 +1,7 @@
 // ==========================================
 // 🔔 NOTIFICATIONS
 // ==========================================
-importScripts('/scripts/notify_sources.js', '/scripts/badge.js');
+importScripts('/scripts/tool_registry.js', '/scripts/notify_sources.js', '/scripts/badge.js');
 
 const NOTIFY_MAX = 50;
 let notifyChain = Promise.resolve(); 
@@ -1041,7 +1041,7 @@ function flushShieldEvents() {
                 h ||= tally.hosts[e.host] = { n: 0, u: 0, listId: null, category: null, service: ShieldCore.serviceOf(db, e.host) };
                 if (e.basis === 'unattributed') h.u++;
                 else { h.n++; h.listId ||= e.listId; h.category ||= e.category; }
-                h.kind = ShieldCore.kindOf(h.service, h.category);
+                h.kind = ShieldCore.purposeOf(h.service); // purpose; the list category stays in h.category
             }
             await chrome.storage.session.set({ [key]: [...events.reverse(), ...list].slice(0, SHIELD_INSPECT_MAX), [countKey]: attributed, [hostsKey]: tally });
             if (attributed) await showShieldCount(tabId, attributed);
@@ -1323,7 +1323,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 // ==========================================
 // 🧩 FLOATING DOCK INJECTION
 // ==========================================
-const DOCK_FILES = ['scripts/safe_html.js', 'scripts/kanban_store.js', 'scripts/focus_timer.js', 'scripts/mq_float.js', 'scripts/screen_picker.js', 'scripts/inject_dock.js'];
+const DOCK_FILES = ['scripts/safe_html.js', 'scripts/kanban_store.js', 'scripts/focus_timer.js', 'scripts/mq_float.js', 'scripts/screen_picker.js', 'scripts/tool_registry.js', 'scripts/inject_dock.js'];
 
 chrome.runtime.onMessage.addListener((request, sender) => {
     if (request.action !== 'injectDock' || !sender.tab) return;
@@ -1670,11 +1670,9 @@ async function workerSleep(ms, job) {
 // ==========================================
 // 🟢 DOCK "OPEN IN HUB" -> POPUP SECTION
 // ==========================================
-const DOCK_TOOL_SECTIONS = { qa: 'qadevSection' };
-
 chrome.runtime.onMessage.addListener((request, sender) => {
     if (request.action !== 'launch_tool') return;
-    const section = DOCK_TOOL_SECTIONS[request.tool];
+    const section = MarquisTools.byDock(request.tool)?.id; // dock widget id -> popup section (scripts/tool_registry.js)
     if (!section || !sender.tab) return;
 
     chrome.storage.session.set({ marquisOpenSection: section }).then(() =>

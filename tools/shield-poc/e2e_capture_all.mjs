@@ -92,6 +92,32 @@ try {
     const all3 = (await jobs()).filter(x => /multi-[abc]\.bin/.test(x.url));
     check('11. Three downloads at once: three jobs, each completed once', all3.length === 3 && all3.every(x => x.status === 'completed') && new Set(all3.map(x => x.browserId)).size === 3, all3.map(x => [x.filename, x.status]));
 
+    // 15. Files the page makes in memory: blob: and data: downloads are listed, kept by the browser (nobody else can
+    // read them), saved once, and Try again explains instead of fetching a page address.
+    // a real click: Chrome blocks script-started downloads after the first one from a site (multiple downloads prompt)
+    await page.evaluate(() => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['a,b\n1,2\n'.repeat(500)], { type: 'text/csv' }));
+        a.download = 'report-blob.csv'; a.id = 'madeblob'; a.textContent = 'blob'; document.body.append(a); });
+    await click(page, 'madeblob');
+    const blobs = await find(/report-blob\.csv/);
+    const bj = blobs[0] && await done(blobs[0].id);
+    check('15. A file the page made in memory (blob:) is listed once, browser-managed, completed, its site the page', blobs.length === 1 && bj && bj.status === 'completed'
+        && bj.stream && bj.stream.kind === 'page' && bj.backend === 'browser' && bj.site === 'site.test' && /^https:\/\/site\.test(:8766)?\//.test(bj.url) && !bj.finalUrl
+        && bj.size === 4000 && fs.existsSync(path.join(DIR, 'report-blob.csv')) && fs.statSync(path.join(DIR, 'report-blob.csv')).size === 4000,
+        bj && { n: blobs.length, status: bj.status, kind: bj.stream && bj.stream.kind, url: bj.url, finalUrl: bj.finalUrl, size: bj.size, site: bj.site });
+    const again = bj && await dl({ op: 'control', id: bj.id, cmd: 'retry' });
+    check('15. Try again on a page-made file says to save it from the page (no fetch of the page address)', again && !again.ok && /page made this file/.test(again.error || ''), again);
+    await page.evaluate(() => { const a = document.createElement('a'); a.href = 'data:text/plain;base64,' + btoa('hello marquis\n'.repeat(50)); a.download = 'note-data.txt';
+        a.id = 'madedata'; a.textContent = 'data'; document.body.append(a); });
+    await click(page, 'madedata');
+    const datas = await find(/note-data\.txt/, 6000);
+    await sleep(1500);
+    // Chrome, Brave and Firefox report no page (no referrer) for a data: download, so Marquis cannot say whose file it
+    // is: the browser keeps it unlisted rather than Marquis guessing a site (download_core.selftest covers a reported page).
+    const stored = JSON.stringify(await jobs());
+    check('15. A data: file with no page reported is saved by the browser, not listed, and no data: address is stored', datas.length === 0
+        && fs.existsSync(path.join(DIR, 'note-data.txt')) && !/"data:/.test(stored) && !/"blob:/.test(stored),
+        { n: datas.length, saved: fs.existsSync(path.join(DIR, 'note-data.txt')), dataStored: /"data:/.test(stored), blobStored: /"blob:/.test(stored) });
+
     const own = await dl({ op: 'add', req: { url: `https://site.test:8766${F('marquis-own.zip', { size: 4000 })}` } });
     const ownDone = own.job && await done(own.job.id);
     await sleep(1000);

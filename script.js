@@ -220,8 +220,8 @@ document.addEventListener("DOMContentLoaded", async function () {
 
     // ==========================================
     // 🧭 TOOL REGISTRY · HOME · NAVIGATION MODE
-    // The options of #menuSelector are the one tool registry: the inline picker shows them, Home and
-    // the tools window (#navModal) are built from them, and every launch goes through the select's
+    // #menuSelector is built from the one tool registry (scripts/tool_registry.js, also used by the Command Center
+    // dock): the inline picker shows its options, Home and the tools window (#navModal) are built from them, and every launch goes through the select's
     // change event (toggleMenu). Hidden options open from the header ([data-open-tool]): no list shows them,
     // but Home's search finds them and they can be favorites.
     // Favorites stay owned by favorites.js (window.marquisFavorites).
@@ -269,9 +269,9 @@ document.addEventListener("DOMContentLoaded", async function () {
         return `<span class="mq-tool-icon"${style ? ` style="${esc(style)}"` : ''} aria-hidden="true"><i class="${esc(icon)}"></i></span>`;
     };
     const PIN_HINT = `Click the <i class="bi bi-star" role="img" aria-label="star"></i> in any tool's header to pin it here.`;
-    // Search shared by Home and the tools window: matches the tool name or its category.
+    // Search shared by Home and the tools window: matches the tool name, its category or its description.
     const filterGroups = (q, all) => toolGroups(all)
-        .map(g => ({ ...g, options: q ? g.options.filter(o => `${o.text} ${g.label}`.toLowerCase().includes(q)) : g.options }))
+        .map(g => ({ ...g, options: q ? g.options.filter(o => `${o.text} ${g.label} ${o.title}`.toLowerCase().includes(q)) : g.options }))
         .filter(g => g.options.length);
 
     // --- Home ---

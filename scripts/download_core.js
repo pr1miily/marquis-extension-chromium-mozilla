@@ -10,6 +10,7 @@
 //   redactUrl(url)                   -> URL without credentials and secret-looking query parameters
 //   createJob(req, ctx) / migrate(record) -> job | null      versioned record; bad records -> null
 //   intercepts(item, settings)       -> boolean                automatic capture rules for a browser download
+//   pageMade(item) / pageOf(item)    -> a file the page made in memory (blob:, data:) / the page it came from ('' if unknown)
 //   Sha256                           streaming SHA-256 (update(bytes) ... hex()) for checksum checks of big files
 //   fmtBytes, fmtSpeed, fmtEta, hostOf, globToRegex
 const DownloadCore = (() => {
@@ -245,8 +246,8 @@ const DownloadCore = (() => {
             conflict: r.conflict === 'overwrite' ? 'overwrite' : 'uniquify', pausedBy: ['queue', 'quota'].includes(r.pausedBy) ? r.pausedBy : (r.pausedBy ? 'user' : ''),
             profile: ['balanced', 'max', 'low'].includes(r.profile) ? r.profile : '',
             limitKBps: num(r.limitKBps) || 0, userAgent: String(r.userAgent || '').slice(0, 400),
-            // stream kind mse/blob: captured from a page's player
-            stream: r.stream && typeof r.stream === 'object' ? { kind: ['dash', 'mse', 'blob'].includes(r.stream.kind) ? r.stream.kind : 'hls', manifest: clean(String(r.stream.manifest || '')), video: clean(String(r.stream.video || '')), audio: clean(String(r.stream.audio || '')), container: String(r.stream.container || '') } : null,
+            // stream kind mse/blob: captured from a page's player; page: a blob:/data: file the page itself made (browser-managed)
+            stream: r.stream && typeof r.stream === 'object' ? { kind: ['dash', 'mse', 'blob', 'page'].includes(r.stream.kind) ? r.stream.kind : 'hls', manifest: clean(String(r.stream.manifest || '')), video: clean(String(r.stream.video || '')), audio: clean(String(r.stream.audio || '')), container: String(r.stream.container || '') } : null,
             history: Array.isArray(r.history) ? r.history.filter(h => h && typeof h.t === 'number').slice(-30).map(h => ({ t: h.t, what: String(h.what || '').slice(0, 200) })) : [],
             items: r.items && typeof r.items === 'object' ? { done: num(r.items.done) || 0, total: num(r.items.total) || 0 } : null,
             segments: Array.isArray(r.segments) ? r.segments.slice(0, 64) : [], server: String(r.server || ''), retries: num(r.retries) || 0,
@@ -259,12 +260,27 @@ const DownloadCore = (() => {
     }
 
     // Automatic capture of a download the browser started. item: { url, finalUrl, filename, mime, totalBytes, referrer, incognito }
+    // A file a web page made in memory (an export, a generated image): the browser saves it from a blob: or data: URL
+    // that only that page can read, so nobody can fetch it again. Its page: the referrer, else the blob's own origin.
+    const pageMade = (item) => /^(blob|data):/i.test(item.finalUrl || item.url || '');
+    function pageOf(item) {
+        const url = item.finalUrl || item.url || '', ref = /^https?:/i.test(item.referrer || '') ? item.referrer : '';
+        if (/^data:/i.test(url)) return ref;
+        if (!/^blob:/i.test(url)) return url;
+        let origin = '';
+        try { origin = new URL(url.slice(5)).origin; } catch { return ''; }
+        if (!/^https?:/i.test(origin)) return ''; // made by an extension page (Marquis' own saves included)
+        return ref && ref.startsWith(origin + '/') ? ref : origin + '/';
+    }
+
     function intercepts(item, settings) {
         const rules = (settings && settings.intercept) || {};
         if (!rules.enabled || item.incognito) return false;
-        const url = item.finalUrl || item.url || '';
-        if (!/^https?:/i.test(url) || isYouTube(url)) return false; // blob:/data: downloads come from the page itself
-        const ext = extOf(item.filename) || extOf(new URL(url).pathname);
+        const made = pageMade(item);
+        if (made && item.byExtensionId) return false; // a file an extension saved, not the page
+        const url = made ? pageOf(item) : item.finalUrl || item.url || '';
+        if (!/^https?:/i.test(url) || isYouTube(url)) return false;
+        const ext = extOf(item.filename) || (made ? '' : extOf(new URL(url).pathname));
         const mime = String(item.mime || '').toLowerCase();
         const byExt = (rules.exts || []).length && rules.exts.includes(ext), byMime = (rules.mimes || []).length && mime && rules.mimes.some(m => mime.startsWith(m));
         if (((rules.exts || []).length || (rules.mimes || []).length) && !byExt && !byMime) return false; // either list may match; both empty = everything
@@ -588,5 +604,5 @@ const DownloadCore = (() => {
     }
 
     return { SCHEMA, STATUS, SOURCES, DEFAULT_CATEGORIES, DEFAULT_QUEUES, DEFAULT_SETTINGS, checkUrl, classify, extOf, sanitizeName, dispositionName,
-        filenameFrom, safeSubdir, dedupeKey, redactUrl, createJob, migrate, migrateSettings, intercepts, nextAt, nextStart, quotaHit, parseHeaders, isYouTube, youtubeVideo, keyMatch, parseHls, parseMpd, parseZipTail, crc32, zipStore, Sha256, fmtBytes, fmtSpeed, fmtEta, hostOf, hostMatches, globToRegex };
+        filenameFrom, safeSubdir, dedupeKey, redactUrl, createJob, migrate, migrateSettings, intercepts, pageMade, pageOf, nextAt, nextStart, quotaHit, parseHeaders, isYouTube, youtubeVideo, keyMatch, parseHls, parseMpd, parseZipTail, crc32, zipStore, Sha256, fmtBytes, fmtSpeed, fmtEta, hostOf, hostMatches, globToRegex };
 })();

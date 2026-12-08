@@ -1,0 +1,42 @@
+{
+  "about": "Marquis purpose corrections merged into shield/trackers.json by build_trackers.mjs, on top of AdGuard companiesdb. Each entry sets the purpose (category) of the listed domains and their subdomains; name/company replace AdGuard's only when given. Only well-documented services belong here: a host Marquis cannot place stays 'Unknown service'. Categories: diagnostics (error and performance monitoring), security (bot, fraud and CAPTCHA checks), fingerprinting (device fingerprinting services), cross_site (identity graphs and data brokers that link one person across sites), consent (consent management platforms).",
+  "services": [
+    { "category": "diagnostics", "name": "Sentry", "company": "Sentry", "domains": ["sentry.io", "sentry-cdn.com"] },
+    { "category": "diagnostics", "name": "New Relic", "company": "New Relic", "domains": ["nr-data.net", "newrelic.com"] },
+    { "category": "diagnostics", "name": "Bugsnag", "company": "SmartBear", "domains": ["bugsnag.com"] },
+    { "category": "diagnostics", "name": "Datadog RUM", "company": "Datadog", "domains": ["browser-intake-datadoghq.com", "browser-intake-datadoghq.eu", "datadoghq-browser-agent.com"] },
+    { "category": "diagnostics", "name": "Raygun", "company": "Raygun", "domains": ["raygun.io", "raygun.com"] },
+    { "category": "diagnostics", "name": "Rollbar", "company": "Rollbar", "domains": ["rollbar.com"] },
+    { "category": "diagnostics", "name": "TrackJS", "company": "TrackJS", "domains": ["trackjs.com"] },
+    { "category": "diagnostics", "name": "SpeedCurve", "company": "SpeedCurve", "domains": ["speedcurve.com"] },
+
+    { "category": "security", "name": "reCAPTCHA", "company": "Google", "domains": ["recaptcha.net"] },
+    { "category": "security", "name": "hCaptcha", "company": "Intuition Machines", "domains": ["hcaptcha.com"] },
+    { "category": "security", "name": "Cloudflare Turnstile", "company": "Cloudflare", "domains": ["challenges.cloudflare.com"] },
+    { "category": "security", "name": "Arkose Labs", "company": "Arkose Labs", "domains": ["arkoselabs.com", "funcaptcha.com"] },
+    { "category": "security", "name": "DataDome", "company": "DataDome", "domains": ["datadome.co", "captcha-delivery.com"] },
+    { "category": "security", "name": "HUMAN Security", "company": "HUMAN Security", "domains": ["perimeterx.net", "px-cdn.net", "px-cloud.net"] },
+    { "category": "security", "name": "ThreatMetrix", "company": "LexisNexis Risk Solutions", "domains": ["online-metrix.net"] },
+    { "category": "security", "name": "iovation", "company": "TransUnion", "domains": ["iesnare.com"] },
+
+    { "category": "fingerprinting", "name": "Fingerprint", "company": "FingerprintJS", "domains": ["fpjs.io", "fpcdn.io", "fpnpmcdn.net", "openfpcdn.io"] },
+
+    { "category": "cross_site", "name": "LiveRamp", "company": "LiveRamp", "domains": ["rlcdn.com"] },
+    { "category": "cross_site", "name": "ID5", "company": "ID5", "domains": ["id5-sync.com"] },
+    { "category": "cross_site", "name": "Unified ID 2.0", "company": "The Trade Desk", "domains": ["uidapi.com"] },
+    { "category": "cross_site", "name": "Lotame", "company": "Lotame", "domains": ["crwdcntrl.net"] },
+    { "category": "cross_site", "name": "Oracle BlueKai", "company": "Oracle", "domains": ["bluekai.com", "bkrtx.com"] },
+    { "category": "cross_site", "name": "Adobe Audience Manager", "company": "Adobe", "domains": ["demdex.net"] },
+    { "category": "cross_site", "name": "Tapad", "company": "Experian", "domains": ["tapad.com"] },
+    { "category": "cross_site", "name": "Neustar AdAdvisor", "company": "TransUnion", "domains": ["agkn.com"] },
+    { "category": "cross_site", "name": "Zeotap", "company": "Zeotap", "domains": ["zeotap.com"] },
+
+    { "category": "consent", "name": "OneTrust", "company": "OneTrust", "domains": ["cookielaw.org", "onetrust.com"] },
+    { "category": "consent", "name": "Cookiebot", "company": "Usercentrics", "domains": ["cookiebot.com"] },
+    { "category": "consent", "name": "IAB consent framework", "company": "IAB Europe", "domains": ["consensu.org"] },
+    { "category": "consent", "name": "TrustArc", "company": "TrustArc", "domains": ["trustarc.com"] },
+    { "category": "consent", "name": "Usercentrics", "company": "Usercentrics", "domains": ["usercentrics.eu"] },
+    { "category": "consent", "name": "Didomi", "company": "Didomi", "domains": ["didomi.io"] },
+    { "category": "consent", "name": "Sourcepoint", "company": "Sourcepoint", "domains": ["privacy-mgmt.com"] }
+  ]
+}

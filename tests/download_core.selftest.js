@@ -66,7 +66,20 @@ check('intercept: small file skipped', D.intercepts(item({ totalBytes: 100 }), S
 check('intercept: excluded site (subdomain)', D.intercepts(item({ url: 'https://dl.skip.example/f.zip' }), S) === false);
 check('intercept: excluded URL pattern', D.intercepts(item({ url: 'https://a.com/private/f.zip' }), S) === false);
 check('intercept: private windows never', D.intercepts(item({ incognito: true }), S) === false);
-check('intercept: blob downloads never', D.intercepts(item({ url: 'blob:https://a.com/x', filename: 'f.zip' }), S) === false);
+// Files a page made in memory (blob:, data:) are listed as browser-managed; their site is the page that made them.
+check('intercept: a blob: file a web page made is listed', D.intercepts(item({ url: 'blob:https://a.com/1-2', filename: 'f.zip' }), S) === true
+    && D.pageMade(item({ url: 'blob:https://a.com/1-2' })) && D.pageOf(item({ url: 'blob:https://a.com/1-2', referrer: '' })) === 'https://a.com/');
+check('intercept: blob: page is the referrer when it is the same site', D.pageOf(item({ url: 'blob:https://a.com/1-2', referrer: 'https://a.com/report?id=4' })) === 'https://a.com/report?id=4'
+    && D.pageOf(item({ url: 'blob:https://a.com/1-2', referrer: 'https://other.com/' })) === 'https://a.com/');
+check('intercept: a data: file with a web page as referrer is listed', D.intercepts(item({ url: 'data:application/zip;base64,UEsFBg==', filename: 'f.zip', referrer: 'https://a.com/tool' }), S) === true
+    && D.pageOf(item({ url: 'data:text/plain,hi', referrer: 'https://a.com/tool' })) === 'https://a.com/tool');
+check('intercept: a data: file with no known page is not listed', D.intercepts(item({ url: 'data:application/zip;base64,UEsFBg==', filename: 'f.zip', referrer: '' }), S) === false);
+check("intercept: files an extension page made (including Marquis's own saves) never", D.intercepts(item({ url: 'blob:chrome-extension://abc/1-2', filename: 'f.zip' }), S) === false
+    && D.intercepts(item({ url: 'blob:moz-extension://abc/1-2', filename: 'f.zip' }), S) === false
+    && D.intercepts(item({ url: 'blob:https://a.com/1-2', filename: 'f.zip', byExtensionId: 'abc' }), S) === false);
+check('intercept: page-made files follow the same rules (site exclusion, file types, private windows)', D.intercepts(item({ url: 'blob:https://dl.skip.example/1', filename: 'f.zip' }), S) === false
+    && D.intercepts(item({ url: 'blob:https://a.com/1', filename: 'f.exe' }), S) === false && D.intercepts(item({ url: 'blob:https://a.com/1', filename: 'f.zip', incognito: true }), S) === false);
+check('migrate: a page-made file keeps its kind', D.migrate({ id: 'p', url: 'https://a.com/', stream: { kind: 'page' } }).stream.kind === 'page');
 
 // SHA-256
 const hex = (chunks) => { const h = new D.Sha256(); chunks.forEach(c => h.update(c)); return h.hex(); };

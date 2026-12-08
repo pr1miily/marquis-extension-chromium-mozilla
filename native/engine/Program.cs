@@ -257,7 +257,7 @@ static class Program
         cfg.Save();
         Directory.CreateDirectory(root);
         var launcher = Launcher();
-        var desc = "Marquis Download Engine: segmented downloads for the Marquis extension";
+        var desc = "Marquis Download Engine: segmented downloads for Marquis of Meow'An";
         if (cfg.Origins.Length > 0)
         {
             var mf = Path.Combine(AppDir, "chromium-host.json");

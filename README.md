@@ -113,7 +113,8 @@ the build stops if `background.js` imports a file that the Firefox manifest does
 | Path | What it is |
 |---|---|
 | `manifest.json` | Chromium manifest (permissions, popup, service worker, content script) |
-| `Marquis.html`, `script.js` | The popup hub: tool registry, Home, navigation, settings |
+| `Marquis.html`, `script.js` | The popup hub: Home, navigation, settings |
+| `scripts/tool_registry.js` | The one list of tools (names, icons, colours, dock widgets) used by the popup, the Command Center dock, the background script and notifications |
 | `background.js` | Background script (a service worker in Chromium, an event page in Firefox): captures, focus blocking, alarms, workspaces, dock injection |
 | `scripts/` | One script per tool, shared modules (`mq_float.js` menus, `safe_html.js`, stores), the dock (`inject_dock.js`) and vendor libraries |
 | `styles/main.css` | Design system and theme tokens (on top of Bootstrap) |
@@ -124,6 +125,11 @@ the build stops if `background.js` imports a file that the Firefox manifest does
 | `platform/firefox/` | Firefox-only manifest and event-page shim (used by the Firefox build) |
 | `tools/build.js` | Builds `dist/chrome`, `dist/firefox` and the store zips |
 | `native/` | Marquis Download Engine (C#, .NET 10): optional desktop companion of My Downloads; see `native/README.md` |
+| `uninstall-feedback/` | The voluntary feedback page opened after uninstall, published to GitHub Pages (`node tools/build.js pages`, `.github/workflows/uninstall-feedback-pages.yml`) |
+| `docs/ARCHITECTURE.md` | Tool registry, uninstall page hosting, who manages each kind of download |
+| `docs/BRAND.md` | Names (Marquis of Meow'An, Marquis), page titles and voice |
+| `docs/TEST-RESULTS-2026-12-09.md` | Latest results per browser |
+| `docs/shield/` | Marquis Shield design record and reports; tracker identification and purpose rules in `TRACKER-IDENTIFICATION.md` |
 | `docs/downloads/` | Download Manager design record, final reports (1.0 and 2.0) and the 2.0 parity audit |
 
 ## Tests
@@ -135,7 +141,8 @@ shows a pass/fail summary:
 - `tests/safe_html.selftest.html`: HTML escaping and sanitizing
 
 The `.js` self-tests run in Node: `node tests/background.selftest.js`, `node tests/url_list.selftest.js`,
-`node tests/seo_crawler.selftest.js` and `node tests/download_core.selftest.js`.
+`node tests/seo_crawler.selftest.js`, `node tests/download_core.selftest.js`, `node tests/tool_registry.selftest.js`,
+`node tests/shield.selftest.js` and the other `tests/*.selftest.js` files.
 
 Browser tests (puppeteer-core, `tools/shield-poc`, after `node tools/build.js`): `node e2e_downloads.mjs chrome`
 and the other `e2e_*.mjs` files, for `chrome`, `brave` or `firefox`. The engine: `node native/test/engine_test.mjs`

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Marquis of Meow'An",
   "version": "4.0.41927",
-  "description": "A multifunction Browser Extension designed to serve as a centralized digital workspace",
+  "description": "Notes, tasks, screen capture, downloads, an ad and tracker shield and web tools in one private, local-first browser workspace.",
   "browser_specific_settings": {
     "gecko": {
       "id": "@marquis-of-meowan",
@@ -108,6 +108,7 @@
   "background": {
     "scripts": [
       "platform/firefox/event_page.js",
+      "scripts/tool_registry.js",
       "scripts/notify_sources.js",
       "scripts/badge.js",
       "scripts/capture_store.js",

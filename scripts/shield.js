@@ -441,17 +441,25 @@ globalThis.ShieldCore = globalThis.ShieldCore || (() => {
         return null;
     }
 
-    // Category Shield shows for a blocked host: the service's own category when the data has a meaningful one, else
-    // the purpose of the list that blocked it. An ad list makes a host "Advertising", never "Tracking"; only privacy
-    // lists say "Tracking". Labels in KINDS.
-    const KINDS = { advertising: 'Advertising', analytics: 'Analytics', tracking: 'Tracking', social: 'Social media', malware: 'Malware',
-        annoyance: 'Annoyance', cookies: 'Cookie notice', customer: 'Customer interaction', player: 'Video player', cdn: 'CDN',
-        hosting: 'Hosting', essential: 'Essential', consent: 'Consent', comments: 'Comments', email: 'Email', other: 'Other' };
-    const SERVICE_KINDS = { advertising: 'advertising', pornvertising: 'advertising', site_analytics: 'analytics', mobile_analytics: 'analytics',
-        telemetry: 'analytics', social_media: 'social', customer_interaction: 'customer', audio_video_player: 'player', cdn: 'cdn',
-        hosting: 'hosting', essential: 'essential', consent: 'consent', comments: 'comments', email: 'email' };
-    const LIST_KINDS = { ads: 'advertising', video: 'advertising', privacy: 'tracking', malware: 'malware', annoyances: 'annoyance', cookies: 'cookies' };
-    const kindOf = (service, listCategory) => (service && SERVICE_KINDS[service.category]) || LIST_KINDS[listCategory] || 'other';
+    // Two separate answers for a blocked host, never mixed:
+    //   purpose   what the service is for, only from the tracker data (serviceOf). A host the data does not know is
+    //             'unknown' ("Unknown service"), whatever list blocked it: Shield does not guess a purpose from a list.
+    //   list      which kind of filter list blocked it (LIST_LABELS by catalog category; 'custom' = your filters).
+    // The data's categories are AdGuard's plus Marquis corrections (tools/shield/tracker_overrides.json); a category
+    // with no purpose here (misc, extensions, unknown) reads 'other': a known service whose purpose is not recorded.
+    const PURPOSES = { advertising: 'Advertising', analytics: 'Analytics', diagnostics: 'Diagnostics', customer: 'Customer interaction',
+        social: 'Social media', fingerprinting: 'Fingerprinting', cross_site: 'Cross-site tracking', security: 'Security', consent: 'Consent',
+        media: 'Media delivery', infrastructure: 'Infrastructure', essential: 'Site function', comments: 'Comments', email: 'Email',
+        other: 'Other', unknown: 'Unknown service' };
+    const SERVICE_PURPOSES = { advertising: 'advertising', pornvertising: 'advertising', site_analytics: 'analytics', mobile_analytics: 'analytics',
+        telemetry: 'diagnostics', diagnostics: 'diagnostics', customer_interaction: 'customer', social_media: 'social', fingerprinting: 'fingerprinting',
+        cross_site: 'cross_site', security: 'security', consent: 'consent', audio_video_player: 'media', cdn: 'infrastructure', hosting: 'infrastructure',
+        essential: 'essential', comments: 'comments', email: 'email' };
+    const purposeOf = (service) => (service ? SERVICE_PURPOSES[service.category] || 'other' : 'unknown');
+    const LIST_LABELS = { ads: 'Ad filters', regional: 'Regional ad filters', video: 'Video ad filters', privacy: 'Privacy filters',
+        malware: 'Malware filters', cookies: 'Cookie notice filters', annoyances: 'Annoyance filters', compatibility: 'Compatibility filters',
+        custom: 'Your filters' };
+    const listLabel = (category) => LIST_LABELS[category] || '';
 
     // Custom filters (local shieldCustomRules, text) and subscriptions (local shieldSubscriptions:
     // [{ url, enabled, title?, fetchedAt?, text?, error? }]). The worker compiles them (scripts/shield_custom.js),
@@ -473,8 +481,8 @@ globalThis.ShieldCore = globalThis.ShieldCore || (() => {
         await chrome.storage.local.set({ shieldSubscriptions: subs.filter(s => s.url !== url) });
     }
 
-    return { MODES, RULESETS, DEFAULTS, PROFILE_KEYS, CHOICES, ADBLOCK_CATEGORIES, SOCIAL, KINDS, catalog, isHost, normalize, parseSiteInput, hostOf,
-        serviceOf, kindOf,
+    return { MODES, RULESETS, DEFAULTS, PROFILE_KEYS, CHOICES, ADBLOCK_CATEGORIES, SOCIAL, PURPOSES, LIST_LABELS, catalog, isHost, normalize, parseSiteInput, hostOf,
+        serviceOf, purposeOf, listLabel,
         listWanted, rulesetsFor, siteRules, socialRules, scriptScope, effective, siteMatches, siteOff, siteProfile, nextExpiry, hostPattern,
         excludePatterns, exactHostRegexes, load, update, setSite, allowSite, unallowSite, setProfile, setDefaults, setMode, setRegional,
         endTemporary, repairSite, keepRepair, undoRepair, setCustomRules, addSubscription, removeSubscription };

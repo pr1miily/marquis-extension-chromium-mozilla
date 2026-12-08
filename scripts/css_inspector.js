@@ -20,7 +20,7 @@ function initCssInspector() {
             // 🟢 PRE-FLIGHT SECURITY CHECK
             const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
             if (isRestrictedUrl(tab.url)) {
-                window.showGlobalAlert("Domain Secured", "The Marquis cannot inspect Chrome system pages. Their defenses are quite absolute.", "error");
+                window.showGlobalAlert("Domain Secured", "Marquis cannot inspect the browser's own pages. Their defenses are quite absolute.", "error");
                 return;
             }
 

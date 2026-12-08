@@ -107,7 +107,7 @@ function loadWorker(setup) {
     });
     context.self = context;
     context.importScripts = (...files) => files.forEach(f => {
-        if (/notify_sources|badge|focus_timer|url_list|dnr_registry|shield|site_blocklist|download_/.test(f)) vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), context, { filename: f });
+        if (/tool_registry|notify_sources|badge|focus_timer|url_list|dnr_registry|shield|site_blocklist|download_/.test(f)) vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), context, { filename: f });
     });
     vm.runInContext(fs.readFileSync(path.join(root, 'background.js'), 'utf8'), context, { filename: 'background.js' });
     return { ...env, context };
@@ -700,8 +700,13 @@ const ids = (list, lo, hi) => list.filter(r => r.id >= lo && r.id <= hi);
             && dom(r, 'www.google-analytics.com').kind === 'analytics');
         check('inspector: unknown hosts stay listed with no invented service (CDN parent not used)', hosts.includes('ads.unknown.test') && dom(r, 'ads.unknown.test').service === null
             && dom(r, 'd1.cloudfront.net').service === null && dom(r, 'd1.cloudfront.net').n === 1);
-        check('inspector: ad-list hosts are Advertising, not Tracking; only the privacy list says Tracking', dom(r, 'ads.unknown.test').kind === 'advertising'
-            && dom(r, 'pixel.unknown.test').kind === 'tracking' && dom(r, 'securepubads.g.doubleclick.net').kind === 'advertising');
+        check('inspector: purpose comes from the tracker data only; an unknown host is "unknown" whatever list blocked it',
+            dom(r, 'ads.unknown.test').kind === 'unknown' && dom(r, 'pixel.unknown.test').kind === 'unknown' && dom(r, 'd1.cloudfront.net').kind === 'unknown'
+            && dom(r, 'securepubads.g.doubleclick.net').kind === 'advertising', ['ads.unknown.test', 'pixel.unknown.test', 'd1.cloudfront.net'].map(x => dom(r, x).kind));
+        check('inspector: the blocking list category is kept apart from the purpose', dom(r, 'ads.unknown.test').category === 'ads'
+            && dom(r, 'pixel.unknown.test').category === 'privacy'
+            // doubleclick.net sits on the privacy list in this fixture: its purpose stays Advertising, its list says privacy
+            && dom(r, 'securepubads.g.doubleclick.net').category === 'privacy' && dom(r, 'securepubads.g.doubleclick.net').kind === 'advertising');
         const ev = (host) => r.events.filter(e => e.host === host);
         check('inspector: blocks Shield cannot account for are kept apart (not in the total)', dom(r, 'other.test').n === 0 && dom(r, 'other.test').u === 1
             && r.other === 1 && ev('other.test')[0]?.basis === 'unattributed');
@@ -726,6 +731,23 @@ const ids = (list, lo, hi) => list.filter(r => r.id >= lo && r.id <= hi);
         check('inspector: a new page clears the log, count and domains', !('shieldHosts_7' in store.session) && !('shieldCount_7' in store.session) && !('shieldInspect_7' in store.session));
         const S = context.ShieldCore;
         check('inspector: lookups need the data, a bare TLD never matches', S.serviceOf(null, 'doubleclick.net') === null && S.serviceOf({ domains: { net: 0 }, services: [['X', 'advertising', null]] }, 'a.net') === null);
+        // Purpose corrections (tools/shield/tracker_overrides.json), checked against the shipped data.
+        const db = JSON.parse(fs.readFileSync(path.join(root, 'shield/trackers.json'), 'utf8'));
+        const purpose = (host) => S.purposeOf(S.serviceOf(db, host));
+        check('purpose: monitoring is Diagnostics, never Advertising (Raygun, Sentry, New Relic)', ['api.raygun.io', 'o1.ingest.sentry.io', 'bam.nr-data.net'].every(x => purpose(x) === 'diagnostics'),
+            ['api.raygun.io', 'o1.ingest.sentry.io', 'bam.nr-data.net'].map(purpose));
+        check('purpose: CAPTCHA and bot checks are Security', ['www.recaptcha.net', 'js.hcaptcha.com', 'challenges.cloudflare.com', 'client.px-cloud.net'].every(x => purpose(x) === 'security'));
+        check('purpose: CDNs and hosting are Infrastructure, not Advertising', ['jsdelivr.net', 'unpkg.com', 'fonts.googleapis.com', 'akamaihd.net'].every(x => purpose(x) === 'infrastructure'));
+        check('purpose: a subdomain of shared hosting is not credited to the host company (could be anyone)', purpose('d1abc.cloudfront.net') === 'unknown');
+        check('purpose: identity graphs are Cross-site tracking; fingerprinting services are Fingerprinting', purpose('idsync.rlcdn.com') === 'cross_site'
+            && purpose('dpm.demdex.net') === 'cross_site' && purpose('fpnpmcdn.net') === 'fingerprinting');
+        check('purpose: consent platforms are Consent', ['cdn.cookielaw.org', 'consent.cookiebot.com', 'sdk.privacy-mgmt.com'].every(x => purpose(x) === 'consent'));
+        check('purpose: ads and analytics keep their purpose', purpose('securepubads.g.doubleclick.net') === 'advertising' && purpose('www.google-analytics.com') === 'analytics');
+        check('purpose: a host the data does not know is Unknown service, not a tracker', purpose('cdn.some-unknown-site.example') === 'unknown'
+            && S.PURPOSES.unknown === 'Unknown service');
+        check('purpose: every data category maps to a purpose label', [...new Set(db.services.map(x => x[1]))].every(c => S.PURPOSES[S.purposeOf({ category: c })]));
+        check('list labels: every catalog category and custom filters have a label', [...new Set(JSON.parse(fs.readFileSync(path.join(root, 'shield/catalog.json'), 'utf8')).map(l => l.category)), 'custom']
+            .every(c => S.listLabel(c)));
     }
 
     console.log(failed ? `${failed} FAILED` : 'ALL PASS');

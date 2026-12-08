@@ -13,3 +13,4 @@ shots/
 live_video_*.json
 live_*.log
 live_probe_*.json
+live_shield_*.json

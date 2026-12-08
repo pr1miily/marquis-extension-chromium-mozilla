@@ -3,12 +3,17 @@
 For the next session: read this file. What exists and how it was tested is in [FINAL-REPORT.md](FINAL-REPORT.md) (section 2
 is the comparison with IDM). No new audit is needed.
 
-**2026-12-08 (not committed):** automatic capture of every browser download, engine takeover checks, and stream capture
+**2026-12-08 (committed in `e5497b8`):** automatic capture of every browser download, engine takeover checks, and stream capture
 (MediaSource and Blob videos rebuilt into a checked file) are in [CAPTURE-STREAMING-REPORT.md](CAPTURE-STREAMING-REPORT.md):
 what changed, test results, the TikTok result and the limits. New files: `scripts/media_mux.js`, `scripts/media_capture.js`,
 `scripts/mse_hook.js`, `tests/media_mux.selftest.js`, `tests/mse_hook.selftest.js`, and in `tools/shield-poc/`:
 `e2e_capture_all.mjs`, `e2e_mse.mjs`, `mse_player.mjs`, `mse_shots.mjs`, `live_mse.mjs`, `make_mse_fixtures.mjs`,
 `fixtures/mse/`.
+
+**2026-12-09:** files a page makes in memory (`blob:`) are captured too: listed under the page's origin, always kept by the
+browser (no engine takeover), and Try again explains instead of fetching; the `blob:` address is never stored. `data:` files
+are listed only when the browser reports their page, which Chrome, Brave and Firefox do not. Who manages each kind of download:
+[../ARCHITECTURE.md](../ARCHITECTURE.md). Tested by step 15 of `e2e_capture_all.mjs` and `tests/download_core.selftest.js`.
 
 ## Repository
 

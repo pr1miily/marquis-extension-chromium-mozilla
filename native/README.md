@@ -1,6 +1,6 @@
 # Marquis Download Engine
 
-The optional desktop companion of the Marquis Download Manager. The extension works without it (downloads then use
+The optional desktop companion of My Downloads in Marquis of Meow'An. The extension works without it (downloads then use
 the browser's own download system). With it, Marquis can download one file over several connections where the server
 allows it, resume only when the server proves the file is unchanged, enforce a real speed limit, and run scheduled
 downloads while the browser is closed.

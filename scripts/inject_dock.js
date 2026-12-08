@@ -39,21 +39,9 @@
     let settingsWidget = null;
 
     let dockTools = [];
-    // icon / color: the same Bootstrap icon and tool colour as the tool's tile on the popup's Home.
-    const defaultTools = [
-        { id: 'sticky', icon: 'journal-text', color: '#eab308', title: 'Smart Note', enabled: true },
-        { id: 'bulk', icon: 'rocket-takeoff-fill', color: '#06b6d4', title: 'Bulk URL', enabled: true },
-        { id: 'fp', icon: 'camera-reels-fill', color: '#ef4444', title: 'Capture & Record', enabled: true },
-        { id: 'kanban', icon: 'trello', color: '#8b5cf6', title: 'Task Inbox', enabled: true },
-        { id: 'qa', icon: 'bug-fill', color: '#f43f5e', title: 'QA Tool', enabled: true },
-        { id: 'seo', icon: 'search-heart', color: '#84cc16', title: 'SEO Audit', enabled: true },
-        { id: 'dict', icon: 'book-half', color: '#a855f7', title: 'Dictionary', enabled: true },
-        { id: 'hl', icon: 'pen-fill', color: '#eab308', title: 'Highlighter', enabled: true },
-        { id: 'lang', icon: 'translate', color: '#14b8a6', title: 'Locale Tools', enabled: false },
-        { id: 'focus', icon: 'stopwatch', color: '#4f46e5', title: 'Focus Timer', enabled: false },
-        { id: 'calc', icon: 'calculator', color: '#8b5cf6', title: 'Calculator', enabled: false },
-        { id: 'weather', icon: 'cloud-sun-fill', color: '#38bdf8', title: 'Weather', enabled: false }
-    ];
+    // Ids, labels, icons, colours and default on/off come from the shared registry (scripts/tool_registry.js,
+    // injected first), the same entries the popup's picker and Home are built from.
+    const defaultTools = MarquisTools.dockDefaults();
 
     // Bootstrap Icons glyphs (codepoints from styles/bootstrap-icons.css) for the icons the dock uses.
     // The font is added to the page as a private family from bytes the background sends (dockAssets): the
@@ -2263,7 +2251,7 @@
                     }
                 } catch (e) {
                     // Silently catch the invalidated context error so it doesn't flood the console
-                    console.debug("[The Marquis] Orphaned sync listener caught and suppressed.");
+                    console.debug("[Marquis] Orphaned sync listener caught and suppressed.");
                 }
             });
             window.marquisSyncAttached = true;
@@ -2623,7 +2611,7 @@
                     }
                 } catch (e) {
                     // User canceled the eyedropper
-                    console.log("[The Marquis] Eyedropper canceled by user.");
+                    console.log("[Marquis] Eyedropper canceled by user.");
                 } finally {
                     // Reset button after 3 seconds if a color was picked, or immediately if canceled
                     setTimeout(() => {
@@ -2833,7 +2821,7 @@
                 shadow.querySelector('#seo-mini-results').style.display = 'block';
 
             } catch (err) {
-                console.warn("[The Marquis] My SEO inspection was thwarted:", err.message);
+                console.warn("[Marquis] My SEO inspection was thwarted:", err.message);
                 btn.innerHTML = 'Audit Thwarted';
             }
 
@@ -2966,7 +2954,7 @@
                         dictSugBox.appendChild(div);
                     });
                     dictSugBox.style.display = 'block';
-                } catch(err) { console.error("[The Marquis] Alas, my suggestion engine encountered a hitch:", err); }
+                } catch(err) { console.error("[Marquis] Alas, my suggestion engine encountered a hitch:", err); }
             }, 300);
         });
 
@@ -2999,7 +2987,7 @@
                 const data = await response.json();
 
                 if (!response.ok) {
-                    dictResultsBox.innerHTML = `<div class="text-center" style="color: var(--mq-danger); padding: 20px 0;"><b>Word Absent</b><br>The Marquis's archives hold no record for "${escHtml(query)}".</div>`;
+                    dictResultsBox.innerHTML = `<div class="text-center" style="color: var(--mq-danger); padding: 20px 0;"><b>Word Absent</b><br>Marquis's archives hold no record of "${escHtml(query)}".</div>`;
                     return;
                 }
 
@@ -3066,7 +3054,7 @@
                         const word = e.currentTarget.getAttribute('data-word');
                         audioPlayer.currentTime = 0;
                         audioPlayer.play().catch(err => {
-                            console.warn("[The Marquis] The host page's security restricts my native audio. Fear not, I shall employ my robotic understudy (TTS) instead.", err);
+                            console.warn("[Marquis] The host page's security restricts my native audio. Fear not, I shall employ my robotic understudy (TTS) instead.", err);
                             playTTS(word);
                         });
                     });
@@ -4648,7 +4636,7 @@
                 wxContent.style.display = 'block';
 
             } catch (err) {
-                console.error("[The Marquis] Weather Engine Crash:", err);
+                console.error("[Marquis] Weather Engine Crash:", err);
                 wxFetchedAt = 0; // retry on the next open
                 wxLoader.innerHTML = `<div style="font-size: 32px; margin-bottom: 8px;">${ico('exclamation-triangle')}</div><span style="font-size: 12px; font-weight: bold; color: var(--mq-danger);">Atmospheric connection severed.</span>`;
             }

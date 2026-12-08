@@ -380,23 +380,23 @@
         const byHost = Object.fromEntries(domains.map(d => [d.host, d]));
         const match = (host, url) => !inspectFilter || host.includes(inspectFilter) || (url || '').includes(inspectFilter);
         const events = all.filter(e => match(e.host, e.url));
-        const kind = (k) => h('span', { class: 'shd-tag', text: ShieldCore.KINDS[k] || 'Other' });
+        const kind = (k) => h('span', { class: 'shd-tag', text: ShieldCore.PURPOSES[k] || ShieldCore.PURPOSES.unknown });
         const service = (host) => byHost[host] && byHost[host].service;
         const who = (host) => { const s = service(host); return s ? [s.name, s.company].filter(Boolean).join(' · ') : 'Unknown service'; };
         // Two lines per cell keep every field without a 9-column table: list over result and attribution, type over
         // party and the page that made the request, address over who runs the host.
         const by = (e) => h('div', null, listName(e.listId) || 'No Shield list',
-            h('div', { class: 'shd-row-hint', text: [RESULT[e.result], e.basis === 'unattributed' ? 'not traced to Shield' : (BASIS[e.basis] || e.basis).split(':')[0]].filter(Boolean).join(' · ') }));
+            h('div', { class: 'shd-row-hint', text: [ShieldCore.listLabel(e.category), RESULT[e.result], e.basis === 'unattributed' ? 'not traced to Shield' : (BASIS[e.basis] || e.basis).split(':')[0]].filter(Boolean).join(' · ') }));
         const show = (host) => h('button', { type: 'button', class: 'shd-link p-0 text-start', title: 'Show its requests', onclick: () => { inspectFilter = host; groupHosts = false; render(); } },
             service(host) ? service(host).name : host);
         const rows = groupHosts
             ? domains.filter(d => match(d.host)).map(d => [h('div', null, show(d.host), h('div', { class: 'shd-row-hint shd-cell-host', text: d.service ? d.host : 'Unknown service' })),
                 h('div', null, n(d.n), d.u > 0 && h('div', { class: 'shd-row-hint', text: `+${n(d.u)} not traced to Shield` })),
-                h('div', null, listName(d.listId) || 'No Shield list', d.service && d.service.company && h('div', { class: 'shd-row-hint', text: d.service.company })), kind(d.kind)])
+                h('div', null, listName(d.listId) || 'No Shield list', h('div', { class: 'shd-row-hint', text: [ShieldCore.listLabel(d.category), d.service && d.service.company].filter(Boolean).join(' · ') })), kind(d.kind)])
             : events.map(e => [h('span', { class: 'text-nowrap', text: new Date(e.at).toLocaleTimeString() }),
                 h('div', null, h('div', { class: 'shd-cell-url', title: e.url, text: e.url }), h('div', { class: 'shd-row-hint shd-cell-host', text: `${e.host} · ${who(e.host)}` })),
                 h('div', null, e.type, h('div', { class: 'shd-row-hint', text: [e.thirdParty ? 'Third party' : 'Same site', e.site && `from ${e.site}`].filter(Boolean).join(', ') })),
-                by(e), kind(byHost[e.host] ? byHost[e.host].kind : ShieldCore.kindOf(null, e.category))]);
+                by(e), kind(byHost[e.host] ? byHost[e.host].kind : 'unknown')]);
         const picker = await tabSelect(inspectTab, (v) => { inspectTab = Number(v); render(); });
         if (!picker) return [panel('No website open', 'Open a website in a tab, then come back here.', null)];
         const shown = domains.filter(d => d.n > 0), more = res.more ? '+' : '';
@@ -410,7 +410,7 @@
                     h('input', { class: 'form-control form-control-sm', type: 'search', placeholder: 'Filter by address', 'aria-label': 'Filter by address', value: inspectFilter,
                         oninput: (e) => { inspectFilter = e.target.value.trim(); render(); } }),
                     h('label', { class: 'd-flex align-items-center gap-2 small fw-semibold mb-0', for: 'groupHosts' }, sw('Group by domain', groupHosts, (v) => { groupHosts = v; render(); }, { id: 'groupHosts' }), 'Group by domain')),
-                table(groupHosts ? ['Domain', 'Requests', 'Blocked by', 'Category'] : ['Time', 'Address', 'Type', 'Blocked by', 'Category'], rows,
+                table(groupHosts ? ['Domain', 'Requests', 'Blocked by', 'Purpose'] : ['Time', 'Address', 'Type', 'Blocked by', 'Purpose'], rows,
                     'Nothing blocked on this page since it loaded. The list starts over when the tab opens another page.')),
             panel('What "Attribution" means', 'Elements hidden on the page are not requests and are not listed here.', null,
                 Object.values(BASIS).map(t => row('bi-info-circle', t)),

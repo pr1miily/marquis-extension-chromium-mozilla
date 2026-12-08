@@ -2,9 +2,9 @@
 
 _Effective: December 1, 2026._ This is the same policy shown inside the extension (popup footer → Privacy Policy).
 
-## 1. The Marquis's Vow of Discretion
+## 1. Marquis's Vow of Discretion
 
-Your data is yours alone. The Marquis works inside your browser and has no server of its own. It does not
+Your data is yours alone. Marquis works inside your browser and has no server of its own. It does not
 collect your browsing history or your tool data. A few tools need an outside service to do their job; each is
 listed below with exactly what it receives.
 
@@ -77,12 +77,13 @@ These services are contacted only when you use the tool named:
   your IP address. A proxy you set for the engine sees the engine's downloads.
 
 Tools that read a web page (SEO, QA, highlighter) do that work inside your browser.
-After uninstalling, the browser opens a short feedback page.
+After uninstalling, the browser opens a short feedback page (pr1miily.github.io). It sends nothing by itself:
+only if you fill in the form and press Send does web3forms.com receive what you typed.
 
 ## 4. Analytics & Tracking
 
-The Marquis employs no hidden trackers, no analytics engines, and no telemetry. Your workflow remains entirely
-undisturbed and unmonitored.
+Marquis uses no trackers, no analytics and no telemetry. Your workflow remains entirely undisturbed and
+unmonitored.
 
 ## Contact
 

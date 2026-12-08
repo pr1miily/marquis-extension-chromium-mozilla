@@ -116,7 +116,7 @@ function initDictionary() {
             loadingUI.classList.add('d-none');
 
             if (!response.ok) {
-                showError(data.title || "Word Absent", data.message || "The Marquis's archives hold no record for that particular word.");
+                showError(data.title || "Word Absent", data.message || "Marquis's archives hold no record of that word.");
                 return;
             }
 

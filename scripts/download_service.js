@@ -292,7 +292,7 @@ const DownloadService = (() => {
         }
         if (!s || now - s.t >= 500) samples.set(job.id, { t: now, bytes: item.bytesReceived });
         countBytes(item.bytesReceived - job.received);
-        Object.assign(job, { received: item.bytesReceived, finalUrl: item.finalUrl || job.finalUrl, path: item.filename || job.path, mime: job.mime || item.mime }); // the server's type, not Chrome's guess from the name
+        Object.assign(job, { received: item.bytesReceived, finalUrl: (!C.pageMade(item) && item.finalUrl) || job.finalUrl, path: item.filename || job.path, mime: job.mime || item.mime }); // the server's type, not Chrome's guess from the name
         if (total) {
             if (job.size && job.size !== total && item.state !== 'complete') job.warning = `The server first announced ${C.fmtBytes(job.size)}, the download reports ${C.fmtBytes(total)}.`;
             job.size = total;
@@ -444,16 +444,20 @@ const DownloadService = (() => {
             item = { ...now, mime: item.mime || now.mime, totalBytes: now.totalBytes > 0 ? now.totalBytes : now.fileSize };
         }
         if (!C.intercepts(item, S.settings)) return;
-        const original = /^https?:/i.test(item.url || '') ? item.url : item.finalUrl;
-        const { job, error } = C.createJob({ url: original, mime: item.mime, size: item.totalBytes > 0 ? item.totalBytes : null, referrer: item.referrer, source: 'intercept' },
-            { categories: S.categories, settings: S.settings });
+        // A file the page made in memory (blob:/data:) is listed and followed, but stays the browser's: only that page
+        // can read it, so the engine cannot take it over and Try again cannot fetch it. Its address is its page.
+        const made = C.pageMade(item);
+        const original = made ? C.pageOf(item) : /^https?:/i.test(item.url || '') ? item.url : item.finalUrl;
+        const { job, error } = C.createJob({ url: original, mime: item.mime, size: item.totalBytes > 0 ? item.totalBytes : null, referrer: item.referrer || (made ? original : ''), source: 'intercept',
+            stream: made ? { kind: 'page', manifest: '', video: '', audio: '', container: '' } : null }, { categories: S.categories, settings: S.settings });
         if (error) return;
         const name = String(item.filename || '').split(/[\\/]/).pop();
         Object.assign(job, { backend: 'browser', browserId: item.id, status: 'active', startedAt: Date.parse(item.startTime) || Date.now(), position: Date.now(),
-            finalUrl: item.finalUrl && item.finalUrl !== original ? item.finalUrl : '', filename: name || job.filename });
+            finalUrl: !made && item.finalUrl && item.finalUrl !== original ? item.finalUrl : '', filename: name || job.filename });
+        if (made) Object.assign(job, { dedupeKey: `page:${job.id}`, notes: 'Made by the page in memory and saved by your browser' }); // two exports from one page are two files
         job.ext = C.extOf(job.filename);
         job.category = C.classify(job, S.categories);
-        if (S.settings.intercept.engine && typeof NativeBridge !== 'undefined' && NativeBridge.ready()) {
+        if (!made && S.settings.intercept.engine && typeof NativeBridge !== 'undefined' && NativeBridge.ready()) {
             // Firefox cancels, rather than pauses, a download that has no bytes yet: let the first bytes arrive (up to 3 s).
             for (let i = 0; i < 10 && !(item.bytesReceived > 0) && item.state === 'in_progress'; i++) {
                 await new Promise(r => setTimeout(r, 300));
@@ -541,6 +545,7 @@ const DownloadService = (() => {
             if (cmd === 'resume' || cmd === 'retry') {
                 // A file made in My Downloads from a page's player has no address to fetch again.
                 if (job.stream && (job.stream.kind === 'mse' || job.stream.kind === 'blob') && (cmd === 'retry' || job.browserId == null)) return { ok: false, error: 'Capture this video again in Videos & Audio.' };
+                if (job.stream && job.stream.kind === 'page' && (cmd === 'retry' || job.browserId == null)) return { ok: false, error: 'The page made this file itself: save it again from that page.' };
                 if (quotaNow() && job.pausedBy === 'quota') return { ok: false, error: 'You reached your download limit. This download continues by itself when the limit allows it.' };
                 if (job.status === 'paused' && job.browserId == null) { job.status = 'queued'; await commit(job); pump(); return { ok: true }; }
                 const [item] = job.browserId != null && d ? await d.search({ id: job.browserId }) : [];

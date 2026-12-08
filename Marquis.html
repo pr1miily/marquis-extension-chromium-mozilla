@@ -79,44 +79,8 @@
 					<div class="card-body p-2 bg-body-tertiary rounded-bottom d-flex justify-content-center">
 						<div class="d-flex align-items-center shadow-sm rounded-pill bg-body border border-secondary-subtle w-100 px-2" style="max-width: 500px;">
 
-							<!-- Each tool's look (Home, the tools window, this picker): data-icon = Bootstrap icon, data-color = tile tint. No emoji in labels. -->
-							<select class="form-select fw-bold bg-transparent border-0 shadow-none cursor-pointer flex-grow-1 px-1 text-body" id="menuSelector" style="background-image: none;" aria-label="Tool">
-								<option value="homeSection" data-icon="bi bi-house-door-fill" data-color="var(--mq-accent)" selected>Home</option>
-								<option value="favoritesSection" data-icon="bi bi-star-fill" data-color="#eab308">My Favorites</option>
-
-								<!-- Opened from the header. -->
-								<option value="shieldSection" data-icon="bi bi-shield-check" data-color="#10b981" hidden>Marquis Shield</option>
-								<option value="downloadsSection" data-icon="bi bi-download" data-color="#0ea5e9" hidden>My Downloads</option>
-
-								<optgroup label="Productivity">
-									<option value="kanbanSection" data-icon="bi bi-trello" data-color="#8b5cf6">Kanban Board</option>
-									<option value="workspaceSection" data-icon="bi bi-collection-fill" data-color="#94a3b8">Workspace Manager</option>
-									<option value="focusSection" data-icon="bi bi-stopwatch" data-color="#4f46e5">Focus Mode & Blocker</option>
-									<option value="stickyNotesSection" data-icon="bi bi-journal-text" data-color="#eab308">Notes & Tasks</option>
-									<option value="diffCheckerSection" data-icon="bi bi-file-diff" data-color="#f97316">Diff Checker</option>
-									<option value="weatherSection" data-icon="bi bi-cloud-sun-fill" data-color="#38bdf8">Weather Center</option>
-									<option value="languageCodeSection" data-icon="bi bi-translate" data-color="#14b8a6">ISO Language Codes</option>
-									<option value="worldTime" data-icon="bi bi-clock-history" data-color="#3b82f6">World Time</option>
-									<option value="dictionarySection" data-icon="bi bi-book-half" data-color="#a855f7">Dictionary & Thesaurus</option>
-									<option value="fpSection" data-icon="bi bi-camera-reels-fill" data-color="#ef4444">Screen Capture & Recorder</option>
-								</optgroup>
-
-								<optgroup label="Web & Media Tools">
-									<option value="qadevSection" data-icon="bi bi-bug-fill" data-color="#f43f5e">QA Testing Hub</option>
-									<option value="cssInspectorSection" data-icon="bi bi-filetype-css" data-color="#d946ef">CSS Inspector</option>
-									<option value="seoSection" data-icon="bi bi-search-heart" data-color="#84cc16">SEO Spider & Audit</option>
-									<option value="buoSection" data-icon="bi bi-rocket-takeoff-fill" data-color="#06b6d4">Bulk URL Opener</option>
-									<option value="toolkitSection" data-icon="bi bi-tools" data-color="#8b5cf6">Developer Toolkit (Converters, Calc)</option>
-									<option value="extractSection" data-icon="bi bi-file-earmark-text" data-color="#334155">Text Extractor (OCR/PDF)</option>
-									<option value="highlighterSection" data-icon="bi bi-pen-fill" data-color="#eab308">Multi-Highlighter</option>
-									<option value="designSection" data-icon="bi bi-palette-fill" data-color="#ec4899">Design & Color Picker</option>
-									<option value="webPaintSection" data-icon="bi bi-brush-fill" data-color="#e83e8c">Web Paint & Draw</option>
-									<option value="imageCompressorSection" data-icon="bi bi-file-zip-fill" data-color="#8b5cf6">Image Compressor</option>
-									<option value="speedTestSection" data-icon="bi bi-speedometer2" data-color="#8b5cf6">Internet Speed Test</option>
-								</optgroup>
-
-								<option value="suggestionsSection" data-icon="bi bi-lightbulb" data-color="#eab308">Suggestions</option>
-							</select>
+							<!-- Filled by scripts/tool_registry.js (the one tool registry): name, category, icon, colour, description. -->
+							<select class="form-select fw-bold bg-transparent border-0 shadow-none cursor-pointer flex-grow-1 px-1 text-body" id="menuSelector" style="background-image: none;" aria-label="Tool"></select>
 						</div>
 					</div>
 
@@ -3120,7 +3084,7 @@
                             <input type="checkbox" name="botcheck" id="suggestionBotcheck" style="display: none;">
 
                             <button id="sendSuggestionBtn" class="btn btn-primary w-100 fw-bold shadow-sm btn-lift-hover">
-                                <i class="bi bi-send-fill me-2"></i> Send to the Marquis
+                                <i class="bi bi-send-fill me-2"></i> Send to Marquis
                             </button>
                         </div>
                     </div>
@@ -3427,7 +3391,7 @@
 					<i class="bi bi-key-fill fs-1"></i>
 				</div>
 				<h5 class="fw-bolder mb-2 text-body">Unlock Pro Features</h5>
-				<p class="small text-muted mb-3">The Marquis Command Center (floating dock) requires a valid license key.</p>
+				<p class="small text-muted mb-3">The Command Center (the floating dock on web pages) needs a valid Marquis license key.</p>
 				
 				<a href="https://marqu1s.gumroad.com/l/psqsv" target="_blank" class="btn btn-primary fw-bold w-100 rounded-pill shadow-sm mb-2 btn-lift-hover">
 					<i class="bi bi-shop me-1"></i> Get License
@@ -3625,8 +3589,8 @@
                 <div class="modal-body custom-scrollbar text-body-secondary small" style="line-height: 1.6;">
                     <!-- Keep in step with the code and with PRIVACY.md (the public copy linked from the Chrome Web Store):
                          every storage area and outside service the extension uses is listed here. -->
-                    <h6 class="fw-bold text-body mb-2">1. The Marquis's Vow of Discretion</h6>
-                    <p>Your data is yours alone. The Marquis works inside your browser and has no server of its own. It does not collect your browsing history or your tool data. A few tools need an outside service to do their job; each is listed below with exactly what it receives.</p>
+                    <h6 class="fw-bold text-body mb-2">1. Marquis's Vow of Discretion</h6>
+                    <p>Your data is yours alone. Marquis works inside your browser and has no server of its own. It does not collect your browsing history or your tool data. A few tools need an outside service to do their job; each is listed below with exactly what it receives.</p>
 
                     <h6 class="fw-bold text-body mb-2 mt-3">2. Where Your Data Lives</h6>
                     <p>Workspaces, kanban boards, notes, tasks, favorites, palettes and settings are kept in your browser's extension storage (<code>chrome.storage.local</code>). Screenshots and screen recordings are kept in the extension's own database on this device (IndexedDB). Your theme, weather unit and license key are kept in <code>chrome.storage.sync</code>, so your browser's sync (Chrome Sync with a Google account, or Firefox Sync with a Mozilla account) copies them when sync for extensions or add-ons is on. Uninstalling the extension deletes its local data.</p>
@@ -3648,10 +3612,10 @@
                         <li><strong>Marquis Shield subscriptions</strong>: only if you add a filter-list address yourself, Shield downloads that list from the address you entered, when you add it and once a day. The request carries no cookies and no data of yours; like any download, the site sees your IP address. Built-in lists are never downloaded.</li>
                         <li><strong>My Downloads</strong>: only the websites whose files you download, or that you scan for files, videos or audio, are contacted, by your browser or by the engine on this computer. Before a download starts, Marquis may ask that site for the file's size and type once, read the last part of a ZIP file to list its contents (when you ask), or read a stream's playlist to show its qualities (when you ask). Website scans (including an offline copy and a scan you scheduled) and these checks send no cookies, and scans follow robots.txt; like any download, the site sees your IP address. A proxy you set for the engine sees the engine's downloads.</li>
                     </ul>
-                    <p>Tools that read a web page (SEO, QA, highlighter) do that work inside your browser. After uninstalling, the browser opens a short feedback page.</p>
+                    <p>Tools that read a web page (SEO, QA, highlighter) do that work inside your browser. After uninstalling, the browser opens a short feedback page (pr1miily.github.io). It sends nothing by itself: only if you fill in the form and press Send does <em>web3forms.com</em> receive what you typed.</p>
 
                     <h6 class="fw-bold text-body mb-2 mt-3">4. Analytics & Tracking</h6>
-                    <p>The Marquis employs no hidden trackers, no analytics engines, and no telemetry. Your workflow remains entirely undisturbed and unmonitored.</p>
+                    <p>Marquis uses no trackers, no analytics and no telemetry. Your workflow remains entirely undisturbed and unmonitored.</p>
                 </div>
                 <div class="modal-footer py-2 px-3 bg-body border-top border-secondary-subtle">
                     <button type="button" class="btn btn-sm btn-primary fw-bold rounded-pill px-3 shadow-sm" data-bs-dismiss="modal">I Understand</button>
@@ -3672,16 +3636,16 @@
                 </div>
                 <div class="modal-body custom-scrollbar text-body-secondary small" style="line-height: 1.6;">
                     <h6 class="fw-bold text-body mb-2">1. Acceptance of Terms</h6>
-                    <p>By invoking the services of The Marquis, you agree to be bound by these terms. If you find them disagreeable, you are respectfully asked to uninstall the extension.</p>
+                    <p>By invoking the services of Marquis of Meow'An ("Marquis"), you agree to be bound by these terms. If you find them disagreeable, you are respectfully asked to uninstall the extension.</p>
 
                     <h6 class="fw-bold text-body mb-2 mt-3">2. Proper Conduct</h6>
-                    <p>The Marquis is provided as a grand toolkit for productivity, development, and design. You agree to use these tools lawfully and ethically. Misuse of the auto-clicker or network tools to harass, overload, or maliciously target external servers is strictly forbidden.</p>
+                    <p>Marquis is provided as a grand toolkit for productivity, development, and design. You agree to use these tools lawfully and ethically. Misuse of the auto-clicker or network tools to harass, overload, or maliciously target external servers is strictly forbidden.</p>
 
                     <h6 class="fw-bold text-body mb-2 mt-3">3. Disclaimer of Warranties</h6>
-                    <p>This software is provided "as is," without warranty of any kind, express or implied. The Marquis shall not be held liable for lost data, unsaved notes, or workflow interruptions resulting from browser updates or extension removals.</p>
+                    <p>This software is provided "as is," without warranty of any kind, express or implied. Marquis shall not be held liable for lost data, unsaved notes, or workflow interruptions resulting from browser updates or extension removals.</p>
 
                     <h6 class="fw-bold text-body mb-2 mt-3">4. Intellectual Property</h6>
-                    <p>The design, architecture, and persona of The Marquis remain the exclusive property of its creator. You may not claim this creation as your own.</p>
+                    <p>The design, architecture, and persona of Marquis of Meow'An remain the exclusive property of its creator. You may not claim this creation as your own.</p>
                 </div>
                 <div class="modal-footer py-2 px-3 bg-body border-top border-secondary-subtle">
                     <button type="button" class="btn btn-sm btn-primary fw-bold rounded-pill px-3 shadow-sm" data-bs-dismiss="modal">I Accept</button>
@@ -4238,6 +4202,8 @@
 	<!-- Themed floating menus/listboxes for every <select> and dropdown (MarquisFloat); started in script.js. -->
 	<script src="scripts/mq_float.js" defer></script>
 	<script src="config.js" defer></script>
+	<!-- Before notify_sources.js, script.js and favorites.js: builds #menuSelector, the tool list they read. -->
+	<script src="scripts/tool_registry.js" defer></script>
 	<!-- Before script.js: the Notifications panel lists overdue cards (KanbanStore.due) and names tools (MarquisNotifySources). -->
 	<script src="scripts/kanban_store.js" defer></script>
 	<script src="scripts/notify_sources.js" defer></script>

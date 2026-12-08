@@ -48,7 +48,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         callback(false);
                     }
                 } catch (e) {
-                    console.error("[The Marquis] License API Check Failed:", e);
+                    console.error("[Marquis] License check failed:", e);
                     const isCachedValid = res.license_status === 'valid';
                     setValidationUI(isCachedValid);
                     callback(isCachedValid);

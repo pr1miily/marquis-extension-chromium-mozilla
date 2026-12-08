@@ -112,7 +112,7 @@ const formatSize = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? 
 function renderTimer() {
     const t = formatDuration(elapsedMs());
     $('timer').textContent = t;
-    document.title = state === 'RECORDING' ? `● ${t} · Marquis Recorder` : state === 'PAUSED' ? `II ${t} · Marquis Recorder` : 'Marquis Recorder';
+    document.title = state === 'RECORDING' ? `● ${t} · Screen Recorder - Marquis` : state === 'PAUSED' ? `II ${t} · Screen Recorder - Marquis` : 'Screen Recorder - Marquis';
 }
 
 function showError(msg) {

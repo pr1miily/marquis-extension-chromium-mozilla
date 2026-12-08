@@ -4,8 +4,9 @@
 //   npm run trackers:offline                       reuse tools/shield/cache/companiesdb (no network)
 // Output (shipped; the extension never fetches it from the network):
 //   { source, url, license, updated, services: [[name, category, company|null]], domains: { domain: service index } }
-//   category is AdGuard's category name (advertising, site_analytics, social_media, cdn, ...); ShieldCore maps it to
-//   the label Shield shows. company is the company's name when AdGuard records one.
+//   category is AdGuard's category name (advertising, site_analytics, social_media, cdn, ...) or a Marquis purpose
+//   from tracker_overrides.json (diagnostics, security, fingerprinting, cross_site, consent); ShieldCore.purposeOf maps
+//   it to the purpose Shield shows. company is the company's name when AdGuard records one.
 // A download that fails validation keeps the previous shield/trackers.json and the build stops.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -50,9 +51,50 @@ for (const [domain, id] of Object.entries(trackers.trackerDomains).sort(([a], [b
     domains[host] = index.get(id);
 }
 
-const out = {
-    source: 'AdGuard companiesdb', url: 'https://github.com/AdguardTeam/companiesdb', license: 'CC BY-SA 4.0',
-    updated: trackers.timeUpdated || null, services, domains,
+// Marquis purpose corrections (tracker_overrides.json): each entry sets the category of its domains and of every
+// AdGuard domain under them (longest match wins), and adds the domains AdGuard lacks. Name and company replace
+// AdGuard's only when the entry gives them. Services that end up identical share one index.
+const overrides = JSON.parse(fs.readFileSync(path.join(HERE, 'tracker_overrides.json'), 'utf8')).services;
+const MARQUIS_CATEGORIES = ['diagnostics', 'security', 'fingerprinting', 'cross_site', 'consent'];
+const byDomain = new Map();
+for (const o of overrides) {
+    if (!MARQUIS_CATEGORIES.includes(o.category) && !Object.values(trackers.categories).includes(o.category)) throw new Error(`tracker_overrides.json: unknown category ${o.category}`);
+    for (const d of o.domains) {
+        if (!/^[a-z0-9.-]+$/.test(d) || byDomain.has(d)) throw new Error(`tracker_overrides.json: bad or repeated domain ${d}`);
+        byDomain.set(d, o);
+    }
+}
+const overrideFor = (host) => {
+    const labels = host.split('.');
+    for (let i = 0; i < labels.length - 1; i++) { const o = byDomain.get(labels.slice(i).join('.')); if (o) return o; }
+    return null;
 };
+const tuples = new Map(services.map((s, i) => [JSON.stringify(s), i]));
+const indexOf = (s) => {
+    const key = JSON.stringify(s);
+    if (!tuples.has(key)) { tuples.set(key, services.length); services.push(s); }
+    return tuples.get(key);
+};
+let corrected = 0;
+for (const host of new Set([...Object.keys(domains), ...byDomain.keys()])) {
+    const o = overrideFor(host);
+    if (!o) continue;
+    const [name, , company] = host in domains ? services[domains[host]] : [null, null, null];
+    domains[host] = indexOf([o.name || name, o.category, o.company !== undefined ? o.company : company]);
+    corrected++;
+}
+// Drop services no domain points at any more, and renumber.
+const used = new Set(Object.values(domains));
+const renumber = [], kept = [];
+services.forEach((s, i) => { if (used.has(i)) { renumber[i] = kept.length; kept.push(s); } });
+for (const host of Object.keys(domains)) domains[host] = renumber[domains[host]];
+const sorted = Object.fromEntries(Object.entries(domains).sort(([a], [b]) => a.localeCompare(b)));
+
+const out = {
+    source: 'AdGuard companiesdb, with Marquis purpose corrections (tools/shield/tracker_overrides.json)',
+    url: 'https://github.com/AdguardTeam/companiesdb', license: 'CC BY-SA 4.0',
+    updated: trackers.timeUpdated || null, services: kept, domains: sorted,
+};
+console.log(`${corrected} domains corrected from tracker_overrides.json`);
 fs.writeFileSync(OUT, JSON.stringify(out));
-console.log(`shield/trackers.json: ${services.length} services, ${count(domains)} domains, ${(fs.statSync(OUT).size / 1024).toFixed(0)} KB (data from ${out.updated})`);
+console.log(`shield/trackers.json: ${kept.length} services, ${count(domains)} domains, ${(fs.statSync(OUT).size / 1024).toFixed(0)} KB (data from ${out.updated})`);

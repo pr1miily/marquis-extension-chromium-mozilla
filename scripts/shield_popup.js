@@ -63,18 +63,19 @@
         const more = res && res.more ? '+' : '';
         const plural = (v, one, many) => `${n(v)} ${v === 1 ? one : many}`;
         const domainRow = (d) => h('li', null, h('button', { type: 'button', class: 'shd-domain', onclick: () => openPage('inspector', tab.id, d.host),
-            title: [d.host, d.service && d.service.company, 'Show its requests in the Inspector'].filter(Boolean).join('\n') },
+            title: [d.host, d.service && d.service.company, ShieldCore.listLabel(d.category) && `Blocked by: ${ShieldCore.listLabel(d.category)}`, 'Show its requests in the Inspector'].filter(Boolean).join('\n') },
             h('span', { class: 'shd-domain-text' },
                 h('span', { class: 'shd-domain-name', text: d.service ? d.service.name : d.host }),
-                h('span', { class: 'shd-domain-host', text: d.service ? d.host : 'Unknown service' })),
+                h('span', { class: 'shd-domain-host', text: d.service ? d.host : ['Unknown service', ShieldCore.listLabel(d.category)].filter(Boolean).join(' · ') })),
             h('span', { class: 'shd-domain-n', text: n(d.n), 'aria-label': plural(d.n, 'request', 'requests') })));
-        // One closed section per category (its header names it, so the rows do not), most requests first; a domain
-        // without a known category goes under Other. Which sections are open survives the live refresh.
+        // One closed section per purpose (its header names it, so the rows do not), most requests first. A host the
+        // tracker data does not know goes under "Unknown service", its row naming the filters that blocked it.
+        // Which sections are open survives the live refresh.
         const groups = new Map();
-        for (const d of domains) { const k = ShieldCore.KINDS[d.kind] ? d.kind : 'other'; groups.set(k, [...(groups.get(k) || []), d]); }
+        for (const d of domains) { const k = ShieldCore.PURPOSES[d.kind] ? d.kind : ShieldCore.purposeOf(d.service); groups.set(k, [...(groups.get(k) || []), d]); }
         const cats = [...groups].map(([kind, list]) => ({ kind, list, n: list.reduce((s, d) => s + d.n, 0) })).sort((a, b) => b.n - a.n || b.list.length - a.list.length);
         const category = (c) => h('details', { class: 'shd-cat', open: openCats.has(c.kind), ontoggle: (e) => { if (e.target.open) openCats.add(c.kind); else openCats.delete(c.kind); } },
-            h('summary', null, h('span', { class: 'shd-cat-name', text: ShieldCore.KINDS[c.kind] }),
+            h('summary', null, h('span', { class: 'shd-cat-name', text: ShieldCore.PURPOSES[c.kind] }),
                 h('span', { class: 'shd-cat-meta', text: `${plural(c.list.length, 'domain', 'domains')} · ${plural(c.n, 'request', 'requests')}` }),
                 h('i', { class: 'bi bi-chevron-down shd-chev', 'aria-hidden': 'true' })),
             h('ul', { class: 'shd-domains' }, c.list.map(domainRow)));
@@ -89,9 +90,9 @@
                 total > 0 && h('ul', { class: 'shd-split', 'aria-label': 'Domains' },
                     h('li', { title: 'Different domains the blocked requests went to. One domain can receive many requests.' },
                         h('b', { text: n(domains.length) + more }), h('span', { text: domains.length === 1 && !more ? 'domain' : 'domains' })),
-                    h('li', { title: 'Domains matched to a known company or service, using a database that ships with Marquis. Not every identified domain is a tracker: see its category.' },
+                    h('li', { title: 'Domains matched to a known company or service, using a database that ships with Marquis. Not every identified domain is a tracker: see its purpose.' },
                         h('b', { text: n(identified) }), h('span', { text: 'identified' })))),
-            cats.length > 0 && h('div', { class: 'shd-cats', role: 'group', 'aria-label': 'Blocked domains by category, most requests first' }, cats.map(category)));
+            cats.length > 0 && h('div', { class: 'shd-cats', role: 'group', 'aria-label': 'Blocked domains by purpose, most requests first' }, cats.map(category)));
     }
 
     async function render() {
