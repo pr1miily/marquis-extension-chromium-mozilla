@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- No third-party scripts, fonts or trackers: the only request that leaves this site is the form post the visitor sends. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; form-action https://api.web3forms.com https://web3forms.com 'self'; base-uri 'none'">
+    <meta name="referrer" content="no-referrer">
+    <meta name="robots" content="noindex">
+    <title>Goodbye from Marquis of Meow'An</title>
+    <link rel="icon" type="image/png" href="../img/46087a1c-4b4d-4a36-a268-1b57cb06908c.png">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+    <div id="background-collage" data-gif-count="28" data-gif-base="../img/"></div>
+
+    <main class="container">
+        <img src="../img/46087a1c-4b4d-4a36-a268-1b57cb06908c.png" alt="Marquis of Meow'An logo" class="logo-img">
+
+        <h1>Marquis of Meow'An is in big trouble...</h1>
+        <p>If you have a quick second, let us know where Marquis failed in his noble duties to assist you. We are gathering evidence to put him on trial, and your testimony will decide his fate.</p>
+
+        <form id="feedback-form" action="https://api.web3forms.com/submit" method="POST">
+            <!-- Web3Forms public access key: it only lets this form deliver messages to the developer's inbox. -->
+            <input type="hidden" name="access_key" value="40c9596d-231b-4628-94c4-5403ae4b76b7">
+            <input type="hidden" name="subject" value="Marquis of Meow'An uninstall feedback">
+            <input type="hidden" name="from_name" value="Marquis of Meow'An uninstall page">
+            <!-- feedback.js points this at thanks.html when the page is served over HTTPS. -->
+            <input type="hidden" name="redirect" value="https://web3forms.com/success">
+            <input type="checkbox" name="botcheck" class="botcheck" tabindex="-1" autocomplete="off" aria-hidden="true">
+
+            <label for="feedback">Why did you uninstall?</label>
+            <textarea id="feedback" name="feedback" rows="4" maxlength="4000" placeholder="For example: too buggy, did not need it, confusing layout..." required></textarea>
+
+            <label for="email">Email, if you would like a reply (optional)</label>
+            <input id="email" type="email" name="email" autocomplete="email" placeholder="you@example.com">
+
+            <button type="submit">Send Feedback</button>
+        </form>
+
+        <p class="privacy">Only what you type here is sent, and only when you press Send. It goes to the developer through Web3Forms. Marquis attaches nothing else: no browser details, settings or history.</p>
+    </main>
+
+    <script src="../scripts/collage_page.js"></script>
+    <script src="feedback.js"></script>
+</body>
+</html>

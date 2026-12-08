@@ -1,6 +1,6 @@
 // ============================================================
 // MARQUIS — collage_page.js
-// Floating GIF collage + back link for blocked.html and uninstall.html.
+// Floating GIF collage + back link for blocked.html and the hosted uninstall-feedback pages.
 // Lives in its own file because the MV3 extension CSP blocks inline <script>
 // (and javascript: URLs), which left both pages without their collage.
 // ============================================================
@@ -8,9 +8,10 @@
     const collage = document.getElementById('background-collage');
     if (!collage) return;
 
-    // data-gif-count keeps each page's original set (blocked: 27, uninstall: 28).
+    // data-gif-count keeps each page's original set (blocked: 27, uninstall: 28); data-gif-base is the img/ folder relative to the page.
     const gifCount = Number(collage.dataset.gifCount) || 28;
-    const gifUrls = Array.from({ length: gifCount }, (_, i) => `img/gif${i + 1}.gif`);
+    const gifBase = collage.dataset.gifBase || 'img/';
+    const gifUrls = Array.from({ length: gifCount }, (_, i) => `${gifBase}gif${i + 1}.gif`);
     let isInitialized = false;
 
     function updateCollage() {

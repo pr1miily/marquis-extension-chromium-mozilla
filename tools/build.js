@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Builds the store packages from this one source tree. No dependencies (Node 22+).
 //   node tools/build.js            -> both targets
-//   node tools/build.js firefox    -> one target (chrome | firefox)
+//   node tools/build.js firefox    -> one target (chrome | firefox | pages)
 // Output (gitignored):
 //   dist/chrome/    unpacked Chromium build: the root manifest.json, unchanged
 //   dist/firefox/   unpacked Firefox build: platform/firefox/manifest.json + platform/firefox/*.js
 //   dist/marquis-<target>-<version>.zip   store upload; same input -> byte-identical zip
+//   dist/pages/     GitHub Pages site (only on request): uninstall-feedback/ plus the img/ and scripts/ files it uses
 // The Firefox manifest takes its "version" from the root manifest, so both builds always ship the same version.
 'use strict';
 const fs = require('fs');
@@ -109,8 +110,35 @@ function build(target) {
     console.log(`${target}: ${files.size} files -> ${path.relative(ROOT, outDir)}/ and ${path.relative(ROOT, zipPath)}`);
 }
 
+// The uninstall feedback page is hosted, not packaged: chrome.runtime.setUninstallURL needs an https page.
+// The site keeps the repo's folder layout, so the pages' "../img/..." links work from a checkout and when hosted.
+// Only files the pages link to are copied (plus the collage GIFs named by data-gif-count / data-gif-base);
+// a link to a missing file fails the build.
+function buildPages() {
+    const files = new Set(walk('uninstall-feedback'));
+    for (const page of [...files].filter(f => f.endsWith('.html'))) {
+        const html = fs.readFileSync(path.join(ROOT, page), 'utf8');
+        const refs = [...html.matchAll(/\s(?:src|href)="([^"#?:]+)"/g)].map(m => m[1]);
+        const collage = html.match(/data-gif-count="(\d+)"\s+data-gif-base="([^"]+)"/);
+        if (collage) for (let i = 1; i <= Number(collage[1]); i++) refs.push(`${collage[2]}gif${i}.gif`);
+        for (const ref of refs) {
+            const rel = path.posix.normalize(path.posix.join(path.posix.dirname(page), ref));
+            if (rel.startsWith('..') || !fs.existsSync(path.join(ROOT, rel))) throw new Error(`${page} links to a missing file: ${ref}`);
+            files.add(rel);
+        }
+    }
+    const outDir = path.join(DIST, 'pages');
+    fs.rmSync(outDir, { recursive: true, force: true });
+    for (const f of files) {
+        fs.mkdirSync(path.dirname(path.join(outDir, f)), { recursive: true });
+        fs.copyFileSync(path.join(ROOT, f), path.join(outDir, f));
+    }
+    console.log(`pages: ${files.size} files -> ${path.relative(ROOT, outDir)}/`);
+}
+
 const targets = process.argv.slice(2);
 for (const t of targets.length ? targets : ['chrome', 'firefox']) {
-    if (!['chrome', 'firefox'].includes(t)) throw new Error(`Unknown target "${t}" (chrome | firefox)`);
+    if (t === 'pages') { buildPages(); continue; }
+    if (!['chrome', 'firefox'].includes(t)) throw new Error(`Unknown target "${t}" (chrome | firefox | pages)`);
     build(t);
 }

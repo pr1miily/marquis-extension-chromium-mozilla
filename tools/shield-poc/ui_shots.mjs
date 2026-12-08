@@ -19,7 +19,7 @@ const t = await start('chrome', (u, req, res) => {
 }, { grant: ['downloads'] });
 const PAGES = [['download_manager.html#downloads', 'dm_downloads'], ['download_manager.html#media', 'dm_media'], ['download_manager.html#site-crawl', 'dm_site'], ['download_manager.html#queues', 'dm_queues'], ['download_manager.html#categories', 'dm_categories'],
     ['download_manager.html#settings', 'dm_settings'], ['shield.html', 'shield'], ['workspace_fullscreen.html', 'workspace'], ['kanban_fullscreen.html', 'kanban'], ['bulk_url_tools.html', 'bulk'], ['seo_spider.html', 'seo'], ['recorder.html', 'recorder'],
-    ['preview.html', 'preview'], ['simulator.html', 'simulator'], ['diffWindow.html', 'diff'], ['uninstall.html', 'uninstall'], ['site_blocked.html', 'site_blocked']];
+    ['preview.html', 'preview'], ['simulator.html', 'simulator'], ['diffWindow.html', 'diff'], ['site_blocked.html', 'site_blocked']];
 async function sheet(name, list, w, cols) {
     const p = await t.browser.newPage();
     await p.setViewport({ width: w * cols + 16 * (cols + 1), height: 400 });
