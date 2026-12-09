@@ -54,6 +54,8 @@ desktop.ini
 
 # Local captures, recordings and exports made while testing the extension
 *.webm
+# ...but the test fixtures are inputs of the self-tests and browser suites, not captures
+!tools/shield-poc/fixtures/**/*.webm
 captures/
 recordings/
 exports/
