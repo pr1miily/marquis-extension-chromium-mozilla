@@ -28,6 +28,10 @@ required browser suites; see "Tests" in the README.
 - After that: My Downloads opens from the popup header, and the popup section links only to My Downloads. The list has an X on
   every finished, failed and cancelled row and one **Clear list** (asks first). Both remove records only; the service refuses
   to remove a download that still runs, waits, is paused or is scheduled. "Choose links from a page…" is in Add a download.
+- 2026-12-10: the popup's My Downloads section has them too. Each finished, failed or cancelled row has an X, and the
+  footer has **Clear list** (shown only when there is something to clear; no question, as only list records go and it says
+  the files stay). Both use the same service calls as the page (`control` `remove`, `clearHistory`). e2e_downloads_ui checks
+  that the X and Clear list leave the files on disk and running, waiting and paused downloads in the list.
 - `Marquis Store Images/` stays untracked.
 - New files: `native/engine/EngineMore.cs`, `scripts/timer_worker.js`, `docs/downloads/V2-PARITY-AUDIT.md`, this file, and
   in `tools/shield-poc/`: `e2e_v2.mjs`, `e2e_v2_native.mjs`, `e2e_v2_grabber.mjs`, `e2e_join.mjs` (2.0); `e2e_players.mjs`, `live_players.mjs` and `scripts/site_grabber_redirect.js` (2.1);

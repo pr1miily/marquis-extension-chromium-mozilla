@@ -5,11 +5,12 @@
     const root = document.getElementById('downloadsPopup');
     if (!root || root.dataset.ready) return;
     root.dataset.ready = '1';
-    const { h, icon, btn } = MarquisUI;
+    const { h, icon, btn, iconBtn } = MarquisUI;
     const C = DownloadCore;
     const send = (op, extra = {}) => chrome.runtime.sendMessage({ action: 'dl', op, ...extra }).catch(e => ({ ok: false, error: e.message }));
     const S = { jobs: new Map(), permissions: {}, today: 0 };
     let note = '';
+    const live = (j) => ['queued', 'scheduled', 'active', 'paused'].includes(j.status);
 
     const input = h('input', { class: 'form-control form-control-sm', type: 'url', placeholder: 'Paste a link to a file', 'aria-label': 'Link to a file',
         onkeydown: (e) => { if (e.key === 'Enter') addNow(); } });
@@ -19,6 +20,17 @@
         const r = await send('add', { req: { url, source: 'manual' } });
         note = r.ok ? `Added ${r.job.filename}.` : r.error;
         if (r.ok) input.value = '';
+        render();
+    }
+
+    // Both take records off the list only: the downloaded files stay where they are (as in My Downloads).
+    async function removeOne(j) {
+        const r = await send('control', { id: j.id, cmd: 'remove' });
+        if (!r.ok) { note = r.error; render(); }
+    }
+    async function clearList() {
+        const r = await send('clearHistory');
+        note = r.ok ? `Cleared ${r.removed} download${r.removed === 1 ? '' : 's'} from the list. The files stay on your device.` : r.error;
         render();
     }
 
@@ -34,7 +46,8 @@
                 failed: j.error ? `Failed: ${j.error.message}` : 'Failed', canceled: 'Cancelled', scheduled: 'Scheduled' }[j.status];
             return h('li', null, h('span', { class: 'mdl-file-icon' }, icon(j.status === 'completed' ? 'bi-check2' : j.status === 'failed' ? 'bi-exclamation-triangle' : 'bi-download')),
                 h('span', { class: 'mdl-name-text' }, h('span', { class: 'mdl-file', title: j.filename, text: j.filename }), h('span', { class: 'mdl-sub', text: status }),
-                    j.status === 'active' && h('div', { class: 'mdl-progress mdl-tone-info' }, h('div', { class: 'mdl-progress-bar', style: `width:${p == null ? 30 : p}%` }))));
+                    j.status === 'active' && h('div', { class: 'mdl-progress mdl-tone-info' }, h('div', { class: 'mdl-progress-bar', style: `width:${p == null ? 30 : p}%` }))),
+                !live(j) && iconBtn(`Remove ${j.filename} from the list (the file stays)`, 'bi-x-lg', () => removeOne(j)));
         };
         root.replaceChildren(...[
             h('div', { class: 'shd-count' },
@@ -46,7 +59,8 @@
             note && h('div', { class: 'shd-hint', role: 'status', text: note }),
             recent.length ? h('ul', { class: 'mdl-pop-list' }, recent.map(item)) : null,
             h('div', { class: 'shd-links' },
-                h('button', { type: 'button', class: 'shd-link', onclick: () => send('open', { hash: 'downloads' }) }, icon('bi-box-arrow-up-right'), 'Open My Downloads'))].filter(Boolean));
+                h('button', { type: 'button', class: 'shd-link', onclick: () => send('open', { hash: 'downloads' }) }, icon('bi-box-arrow-up-right'), 'Open My Downloads'),
+                all.some(j => !live(j)) && h('button', { type: 'button', class: 'shd-link', title: 'Remove finished, failed and cancelled downloads from the list (the files stay)', onclick: clearList }, icon('bi-eraser'), 'Clear list'))].filter(Boolean));
     }
 
     let renderTimer = 0;

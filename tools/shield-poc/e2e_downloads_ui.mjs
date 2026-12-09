@@ -273,6 +273,23 @@ try {
     const pop = await popup.evaluate(() => { const r = document.getElementById('downloadsPopup'); return { text: r?.innerText || '', input: !!r?.querySelector('input'), links: [...(r?.querySelectorAll('.shd-link') || [])].map(b => b.textContent.trim()), today: Number(r?.querySelector('.shd-split li:last-child b')?.textContent) }; });
     check('Popup: the count, the add field and one link, Open My Downloads', /downloads? running/.test(pop.text) && pop.input && pop.links.join() === 'Open My Downloads', pop);
     check('Popup: "done today" still counts what was cleared from the list', pop.today >= 5, pop.today);
+    // Popup: an X on each finished row and Clear list, both taking records off the list only
+    const p1 = await add('pop1.bin?size=900'), p2 = await add('pop2.bin?size=900');
+    await until(async () => (await jobs()).filter(j => [p1, p2].includes(j.id) && j.status === 'completed').length === 2);
+    const onDisk = () => fs.readdirSync(DIR).length, disk = onDisk();
+    const popRows = () => popup.evaluate(() => [...document.querySelectorAll('#downloadsPopup .mdl-pop-list > li')].map(li => ({ name: li.querySelector('.mdl-file').textContent, x: li.querySelector('.mq-icon-btn')?.getAttribute('aria-label') || null })));
+    const rows1 = await until(async () => { const r = await popRows(); return r.filter(x => x.x).length === 2 && r; }, 5000);
+    check('Popup: finished downloads have an X; running, waiting and paused ones do not', rows1 && rows1.every(r => !!r.x === /^pop[12].bin$/.test(r.name)) && rows1.every(r => !r.x || /the file stays/.test(r.x)), rows1 || await popRows());
+    await popup.evaluate(() => [...document.querySelectorAll('#downloadsPopup .mq-icon-btn')].find(b => /pop1.bin/.test(b.getAttribute('aria-label')))?.click());
+    const afterX = await until(async () => { const js = await jobs(); return !js.some(j => j.id === p1) && js; });
+    check('Popup X: removes that download from the list only; the others and the file stay', afterX && afterX.some(j => j.id === p2) && afterX.length === 4 && onDisk() === disk
+        && !(await popRows()).some(r => r.name === 'pop1.bin'), { jobs: (await jobs()).map(j => [j.filename, j.status]), disk: [disk, onDisk()] });
+    await popup.evaluate(() => [...document.querySelectorAll('#downloadsPopup .shd-link')].find(b => b.textContent.trim() === 'Clear list')?.click());
+    const afterClear = await until(async () => { const js = await jobs(); return js.length === 3 && js; });
+    const popAfter = await until(async () => { const v = await popup.evaluate(() => { const r = document.getElementById('downloadsPopup'); return { note: r.querySelector('.shd-hint')?.textContent || '', links: [...r.querySelectorAll('.shd-link')].map(b => b.textContent.trim()) }; }); return /files stay/.test(v.note) && v; }, 5000);
+    check('Popup Clear list: finished downloads leave the list; running, waiting and paused ones and the files stay; it says so',
+        afterClear && Object.entries(stay).every(([st, id]) => afterClear.find(j => j.id === id)?.status === st) && onDisk() === disk && popAfter && popAfter.links.join() === 'Open My Downloads',
+        { jobs: (await jobs()).map(j => [j.filename, j.status]), disk: [disk, onDisk()], popAfter });
     const nav = await page.evaluate(() => document.body.innerText);
     check('My Downloads still leads to Videos & Audio and Find Website Files', /Videos & Audio/.test(nav) && /Scan Website/.test(nav) && /Found Files/.test(nav));
     check('No script errors on the pages', errors.length === 0, errors);

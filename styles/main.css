@@ -2097,6 +2097,8 @@ body,
 .mdl-pop-list > li { display: flex; align-items: center; gap: 0.625rem; padding: 0.5rem var(--mq-pad); border-top: 1px solid var(--mq-divider); }
 .mdl-pop-list .mdl-name-text { flex: 1; }
 .mdl-pop-list .mdl-progress { margin-top: 0.25rem; }
+.mdl-pop-list > li > .mq-icon-btn { flex: none; color: var(--mq-text-2); }
+.mdl-pop-list > li > .mq-icon-btn:hover { color: var(--mq-text); }
 
 /* Download Manager 2.0: toolbar, category/queue tree, sortable columns, menus, dialogs, segment graph, options nav.
    Nothing here changes size or position on hover. */
