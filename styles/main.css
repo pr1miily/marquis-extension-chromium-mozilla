@@ -1603,7 +1603,9 @@ body,
     *::after {
         animation-duration: 1ms !important;
         animation-iteration-count: 1 !important;
-        transition-duration: 1ms !important;
+        /* none, not a 1ms duration: the default transition-property is "all", so a duration alone made every change of
+           every property (colours on a theme switch, a panel's max-height before it is measured) a transition */
+        transition: none !important;
         scroll-behavior: auto !important;
     }
 }

@@ -79,6 +79,24 @@ stays attached to the worker and Chrome will not stop it, so the three checks th
 works: a thrown error and a rejected promise planted in the worker, and an error planted in an extension page, were
 all reported.
 
+## GitHub Actions (`.github/workflows/ci.yml`)
+
+The first runs on GitHub's runners found three problems that this computer did not show:
+
+1. `tests/media_mux.selftest.js` could not read `tools/shield-poc/fixtures/mse/av.webm`: the root `.gitignore`
+   ignores `*.webm` (local captures), so the fixture had never been committed. It is now (`!tools/shield-poc/fixtures/**/*.webm`).
+2. `tests/mq_float.selftest.html`, "an open panel follows a theme change immediately", failed in Chrome and Firefox.
+   The runners report `prefers-reduced-motion: reduce` (Windows animations off). For that setting `styles/main.css` set
+   `transition-duration: 1ms !important` on every element; the default `transition-property` is `all`, so every
+   change of every property became a transition, and the panel's colour read right after the switch was still the old
+   one (the theme's variable had already changed). A user with reduced motion got the same: transitions on every
+   colour and size change, including a panel's `max-height` set just before it is measured. Reduced motion now means
+   `transition: none`; animations keep their 1 ms. Reproduced here by emulating reduced motion; the self-test pages
+   now run in Chromium with reduced motion both off and on.
+3. Firefox `e2e_stage2`, "Focus end removes only Focus rules", once found the Focus rule still there and Shield's
+   rules not yet back, one second after the change (the suite waited a fixed second). The three rule checks now wait
+   until the rules settle, at most 10 s; the expected rules are the same.
+
 ## Shield on real sites (`live_shield.mjs`, real network)
 
 20 sites: DuckDuckGo, Bing, Pinterest, Reddit, eBay, Walmart, The Guardian, CNN, Dailymotion, Vimeo, Notion, Slack,

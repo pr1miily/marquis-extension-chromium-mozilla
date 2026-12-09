@@ -156,7 +156,8 @@ node tools/ci/e2e.mjs --set full chrome firefox brave edge
 ```
 
 - `tools/ci/selftests.mjs` runs every `tests/*.selftest.js` and `.mjs` in Node. `tests/mq_float.selftest.html` and
-  `tests/safe_html.selftest.html` run in a browser page (`tools/shield-poc/selftest_pages.mjs`, part of the browser suites).
+  `tests/safe_html.selftest.html` run in a browser page (`tools/shield-poc/selftest_pages.mjs`, part of the browser suites;
+  in Chromium each page runs with reduced motion off and on).
 - `tools/ci/validate.mjs` checks the built packages: manifests, every referenced file, no development files, personal
   paths or keys, store zip = folder, a strict page CSP, every permission explained below, an https uninstall page.
 - `tools/ci/e2e.mjs` runs the browser suites of `tools/shield-poc` one at a time (they share ports 8765, 8766 and 443).

@@ -14,6 +14,10 @@ const t = await start(process.argv[2] || 'chrome', (u, req, res) => {
 const { call, visit, check, open, base, hits } = t;
 const dynamic = () => call(async () => (await chrome.declarativeNetRequest.getDynamicRules()).map(r => ({ id: r.id, p: r.priority, t: r.action.type })));
 const session = () => call(async () => (await chrome.declarativeNetRequest.getSessionRules()).map(r => ({ id: r.id, p: r.priority, tabs: r.condition.tabIds })));
+// Focus and Shield apply rule changes from storage listeners in the worker: wait until the expected rules show (at
+// most 10 s) rather than for a fixed second, which a slow machine (a CI runner's Firefox) can overrun.
+const FOCUS = (r) => r.id >= 7000 && r.id <= 7999, SHIELD = (r) => r.id >= 10000 && r.id <= 14999;
+const settled = async (ready) => { const end = Date.now() + 10000; let r = await dynamic(); while (!ready(r) && Date.now() < end) { await sleep(250); r = await dynamic(); } return r; };
 const setShield = (patch) => call(async (patch) => {
     const { shieldConfig } = await chrome.storage.local.get('shieldConfig');
     await chrome.storage.local.set({ shieldConfig: { version: 1, enabled: true, mode: 'standard', custom: { rulesets: [] }, sites: {}, ...shieldConfig, ...patch } });
@@ -37,8 +41,7 @@ try {
     await call(async () => chrome.storage.local.set({ focusBlockedSites: ['focus.test'],
         focusState: { isRunning: true, startTime: Date.now(), duration: 1500, mode: 'focus' } }));
     await setShield({ sites: { 'focus.test': { enabled: false } } });
-    await sleep(1000);
-    let rules = await dynamic();
+    let rules = await settled(r => r.some(FOCUS) && r.some(SHIELD));
     const focusRule = rules.find(r => r.id >= 7000 && r.id <= 7999), siteRule = rules.find(r => r.id >= 10000 && r.id <= 14999);
     check('Focus rule in its band', focusRule && focusRule.p === 14000000 && focusRule.t === 'redirect', focusRule);
     check('Shield site exception in its band', siteRule && siteRule.p === 8000000 && siteRule.t === 'allowAllRequests', siteRule);
@@ -46,8 +49,7 @@ try {
     check('Focus blocks the site despite the Shield exception', /blocked\.html/.test(v1), v1);
 
     await setShield({ enabled: false });
-    await sleep(1000);
-    rules = await dynamic();
+    rules = await settled(r => r.some(FOCUS) && !r.some(SHIELD));
     check('Shield off removes only Shield rules', rules.some(r => r.id >= 7000 && r.id <= 7999) && !rules.some(r => r.id >= 10000 && r.id <= 14999), rules);
     check('Focus still blocks with Shield off', /blocked\.html/.test(await visit('http://focus.test:8765/page.html')));
     const kept = await call(async () => (await chrome.storage.local.get('shieldConfig')).shieldConfig);
@@ -55,8 +57,7 @@ try {
 
     await setShield({ enabled: true });
     await call(async () => chrome.storage.local.remove('focusState'));
-    await sleep(1000);
-    rules = await dynamic();
+    rules = await settled(r => !r.some(FOCUS) && r.some(SHIELD));
     check('Focus end removes only Focus rules', !rules.some(r => r.id >= 7000 && r.id <= 7999) && rules.some(r => r.id >= 10000 && r.id <= 14999), rules);
     check('Site opens after Focus ends', /focus\.test:8765\/page\.html/.test(await visit('http://focus.test:8765/page.html')));
 
