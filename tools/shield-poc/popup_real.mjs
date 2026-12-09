@@ -43,7 +43,8 @@ try {
     await openPopup();
     const size = await ev((w) => ({ window: [w.innerWidth, w.innerHeight], body: Math.round(w.document.body.getBoundingClientRect().width),
         popup: w.document.body.classList.contains('popup-mode') }));
-    check('Real popup opens with the 600 px popup body', size && size.popup && size.body === 600, size);
+    // 600 px, or the whole width the browser gives when that is less (Edge fits a popup inside a narrow window)
+    check('Real popup opens with the popup body: 600 px, or all the width it is given', size && size.popup && size.body === Math.min(600, size.window[0]), size);
     // Shield and My Downloads open from the header, beside Notifications, and no tool list shows them.
     const head = await ev((w) => {
         const d = w.document, bell = d.getElementById('notifContainer'), next = [bell.nextElementSibling, bell.nextElementSibling.nextElementSibling];

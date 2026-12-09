@@ -27,7 +27,8 @@ await popup.evaluate(() => { location.href = '/Marquis.html'; });
 const errors = [];
 popup.on('pageerror', e => errors.push(String(e)));
 popup.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|net::ERR|NS_ERROR/.test(m.text())) errors.push(m.text()); });
-await sleep(1500);
+// The picker and Home are filled once script.js has run: wait for them (a fixed 1.5 s pause was too short on a busy CI runner)
+await popup.waitForFunction(() => document.getElementById('menuSelector')?.options.length > 0 && document.querySelector('#homeSection [data-value]'), { timeout: 15000 }).catch(() => {});
 
 const picker = await popup.evaluate(() => {
     const sel = document.getElementById('menuSelector');

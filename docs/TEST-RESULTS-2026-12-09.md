@@ -113,6 +113,12 @@ FFmpeg on the runner), Firefox 26 passed, Edge 24 of 26:
   server answers because every host points at it. The check now counts only requests to the test sites (`*.test`),
   the only hosts the crawl visits. The same run: Edge `e2e_capture_all` passed with the safety-hold change; Chrome 26
   passed (1 skipped, no FFmpeg), Firefox 26 passed.
+- Third full run (48347748026): Chrome 26 passed (1 skipped), Firefox 26 passed, Edge 25 of 26. The one Edge failure
+  was the check that the popup body is exactly 600px; with the narrow-window change it is 530px there by design. The
+  check now expects 600px, or all the width the browser gives when that is less.
+- The push run of the same commit (48347746779) failed Chrome `e2e_command_center` (empty picker, no Home tiles)
+  while the full run passed it twice: the suite paused a fixed 1.5 s after loading the popup page and the busy runner
+  had not filled it yet. It now waits for the picker and the Home tiles (up to 15 s).
 - Locally, Firefox `popup_real` failed twice in one run: `ib.adnxs.com` received as many requests as doubleclick and
   was listed first. Both orders satisfy "most requests first"; the checks now test that rule and open the Inspector
   for the row actually clicked.
