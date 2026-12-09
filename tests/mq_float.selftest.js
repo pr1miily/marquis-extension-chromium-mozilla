@@ -268,9 +268,13 @@
         document.documentElement.dataset.marquisTheme = 'light';
         document.documentElement.dataset.bsTheme = 'light';
         const after = getComputedStyle(p).backgroundColor;
+        // What the panel saw, for a failure on another machine: the theme's surface at the root and in the panel
+        const seen = { root: getComputedStyle(document.documentElement).getPropertyValue('--mq-surface').trim(),
+            panel: getComputedStyle(p).getPropertyValue('--mq-surface').trim(), parent: p.parentNode && p.parentNode.nodeName,
+            open: !p.hidden, connected: p.isConnected, anim: p.getAnimations ? p.getAnimations().map(a => a.animationName || a.transitionProperty) : null };
         document.documentElement.dataset.marquisTheme = 'default';
         document.documentElement.dataset.bsTheme = 'dark';
-        assert(before !== after, `background unchanged (${before})`);
+        assert(before !== after, `background unchanged (${before}) ${JSON.stringify(seen)}`);
         eq(after, 'rgb(255, 255, 255)', 'light surface');
     });
 
