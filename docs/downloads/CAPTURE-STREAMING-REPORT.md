@@ -193,6 +193,9 @@ Screenshots of the capture list and dialog (collecting, complete, failed) in all
   `data:` link is saved by the browser but not listed: no browser reports the page it came from, and Marquis does not
   guess it. This is different from a video whose whole file sits in the page's memory as a Blob: that one is read from
   the player and joined by Marquis (Section 2).
+- A file the browser's own safety check holds (Safe Browsing in Chrome, SmartScreen in Edge, e.g. an installer from
+  an unknown site) is shown as "Held by the browser's safety check" until the person keeps or deletes it in the
+  browser's downloads list. Marquis cannot keep it for them.
 - Stream capture needs the user to play the video to its end in its tab; parts skipped are missing and the file is not saved.
 - Only fragmented MP4 (one or two SourceBuffers) and single-SourceBuffer WebM are joined; MPEG-TS through Media Source,
   two WebM SourceBuffers, live streams, DRM and encrypted media are refused with the reason. Capture holds at most 768 MB.

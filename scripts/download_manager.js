@@ -239,6 +239,7 @@
     const sizeText = (j) => (live(j) && j.received && j.size ? `${C.fmtBytes(j.received)} of ${C.fmtBytes(j.size)}` : C.fmtBytes(j.size) || (j.received ? C.fmtBytes(j.received) : 'Unknown'));
     const statusCell = (j) => h('div', null, h('span', { class: `mdl-status mdl-tone-${TONE[j.status]}`, text: STATUS[j.status] }),
         j.status === 'active' && h('div', { class: 'mdl-sub', text: [!columns().includes('speed') && C.fmtSpeed(j.speed), !columns().includes('eta') && j.eta != null ? `${C.fmtEta(j.eta)} left` : ''].filter(Boolean).join(' · ') }),
+        j.status === 'active' && j.safetyHold && h('div', { class: 'mdl-sub text-warning-emphasis', text: 'Held by the browser\'s safety check: keep or delete it in the browser\'s downloads list' }),
         j.pausedBy === 'quota' && j.status === 'paused' && h('div', { class: 'mdl-sub', text: 'Download limit reached' }),
         j.status === 'failed' && j.error && h('div', { class: 'mdl-sub text-danger-emphasis', title: j.error.message, text: j.error.message }));
 

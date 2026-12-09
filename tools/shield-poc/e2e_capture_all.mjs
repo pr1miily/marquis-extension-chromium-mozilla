@@ -64,8 +64,10 @@ try {
         await click(page, id);
         const list = await find(re);
         const j = list[0] && await done(list[0].id);
-        check(label, list.length === 1 && j && j.source === 'intercept' && j.status === 'completed' && extra(j),
-            j && { n: list.length, status: j.status, filename: j.filename, category: j.category, mime: j.mime, size: j.size, url: j.url, finalUrl: j.finalUrl });
+        // Completed, or held by the browser's own safety check (Edge's SmartScreen holds installers from an unknown
+        // site until the person keeps them): the browser's decision, which Marquis must report as such.
+        check(label, list.length === 1 && j && j.source === 'intercept' && (j.status === 'completed' || (j.status === 'active' && !!j.safetyHold)) && extra(j),
+            j && { n: list.length, status: j.status, safetyHold: j.safetyHold, filename: j.filename, category: j.category, mime: j.mime, size: j.size, url: j.url, finalUrl: j.finalUrl });
         return j;
     };
     const pdf = await one('pdf', /manual\.pdf/, '1. PDF link (download attribute) captured and completed, category Documents', (j) => j.category === 'documents' && j.ext === 'pdf');

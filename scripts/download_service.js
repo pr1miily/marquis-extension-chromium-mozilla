@@ -281,6 +281,8 @@ const DownloadService = (() => {
         FILE_HASH_MISMATCH: 'The file is not the one that was expected (its check code differs)', FILE_SAME_AS_SOURCE: 'The file would overwrite its source', FILE_FAILED: 'Saving the file failed',
         CRASH: 'The browser closed during the download', USER_SHUTDOWN: 'The browser closed during the download', USER_CANCELED: 'Cancelled'
     };
+    // DownloadItem.danger values that do not hold a file back (Chrome, Edge and Firefox name the rest)
+    const SAFE_DANGER = new Set(['safe', 'accepted', 'allowlistedByPolicy', 'deepScannedSafe', 'deepScannedOpenedDangerous']);
 
     async function applyItem(job, item) {
         const now = Date.now();
@@ -306,6 +308,9 @@ const DownloadService = (() => {
         }
         job.eta = job.speed > 0 && job.size ? (job.size - job.received) / job.speed : null;
         job.resume = { ...job.resume, canResume: !!item.canResume };
+        // The browser holds a file its safety check flags (Safe Browsing, SmartScreen) until the person keeps or deletes
+        // it in the browser's own downloads; Marquis cannot decide that and says so instead of showing it as downloading.
+        job.safetyHold = item.state === 'in_progress' && item.danger && !SAFE_DANGER.has(item.danger) ? item.danger : null;
         if (item.state === 'complete') return complete(job, item);
         // Firefox reports a paused download as state "interrupted" with paused: true.
         if (item.paused && job.status !== 'paused') { job.status = 'paused'; job.speed = 0; job.eta = null; await commit(job); return pump(); }

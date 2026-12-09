@@ -85,7 +85,11 @@ try {
         const r = w.document.getElementById('shieldPopup');
         return { host: r.querySelector('.shd-title')?.textContent, state: r.querySelector('.shd-state')?.textContent,
             count: Number(r.querySelector('.shd-count-value')?.textContent.replace(/\D/g, '')), siteSwitch: !!r.querySelector('#shieldSite'),
-            overflowX: w.document.documentElement.scrollWidth > w.innerWidth, undefinedText: /undefined|null/.test(r.textContent) };
+            overflowX: w.document.documentElement.scrollWidth > w.innerWidth, undefinedText: /undefined|null/.test(r.textContent),
+            // Which elements reach past the window, if any (a failure in another browser names them)
+            wide: w.document.documentElement.scrollWidth > w.innerWidth ? { scrollWidth: w.document.documentElement.scrollWidth, innerWidth: w.innerWidth,
+                clientWidth: w.document.documentElement.clientWidth, past: [...w.document.querySelectorAll('body *')].filter(e => e.getClientRects().length && e.getBoundingClientRect().right > w.innerWidth + 0.5)
+                    .slice(0, 6).map(e => `${e.tagName.toLowerCase()}${e.id ? '#' + e.id : ''}.${[...e.classList].slice(0, 3).join('.')} right=${Math.round(e.getBoundingClientRect().right)}`) } : null };
     });
     check('Popup shows the active tab, its state and what was blocked on it', shown.host === 'news.test' && /up for this site/.test(shown.state) && shown.count >= 1 && shown.siteSwitch, shown);
     check('No horizontal overflow and no stray text', !shown.overflowX && !shown.undefinedText, shown);
@@ -105,7 +109,10 @@ try {
         && list.count === list.rows.reduce((a, x) => a + x.n, 0) && list.count > list.rows.length && list.tiles[0] === `${list.rows.length}domains`, list);
     check('Popup: domains named by service, filed under their category, most requests first', dom(list, 'securepubads.g.doubleclick.net').name === 'Google Marketing'
         && dom(list, 'securepubads.g.doubleclick.net').kind === 'Advertising' && dom(list, 'www.google-analytics.com').name === 'Google Analytics'
-        && dom(list, 'www.google-analytics.com').kind === 'Analytics' && list.rows[0].host === 'securepubads.g.doubleclick.net', list);
+        && dom(list, 'www.google-analytics.com').kind === 'Analytics'
+        // most requests first in each section (hosts with as many requests may come in either order: Firefox sometimes
+        // asks a page script twice, which ties ib.adnxs.com with doubleclick)
+        && list.rows.every((x, i, a) => i === 0 || a[i - 1].kind !== x.kind || a[i - 1].n >= x.n) && list.rows[0].n === Math.max(...list.rows.map(x => x.n)), list);
     const plural = (v, one) => `${v} ${v === 1 ? one : one + 's'}`;
     check('Popup: one closed section per category, its header counting its domains and requests, most requests first, no Inspector link', list.cats.length > 1
         && new Set(list.cats.map(c => c.name)).size === list.cats.length && list.cats.every(c => !c.open && c.meta === `${plural(c.rows, 'domain')} · ${plural(c.n, 'request')}`)
@@ -191,10 +198,13 @@ try {
         await openPopup();
         await sleep(1000);
         const before = await call(async () => (await chrome.tabs.query({})).map(x => x.id));
-        await ev((w) => { w.document.querySelector('.shd-cat > summary').click(); return new Promise(r => setTimeout(r, 300)).then(() => w.document.querySelector('.shd-cat[open] .shd-domain').click()); }).catch(() => {});
+        // The first domain of the first section; its row's tooltip starts with its host
+        const clicked = await ev((w) => { w.document.querySelector('.shd-cat > summary').click(); return new Promise(r => setTimeout(r, 300))
+            .then(() => { const b = w.document.querySelector('.shd-cat[open] .shd-domain'); b.click(); return b.title.split('\n')[0]; }); }).catch(() => null);
         await sleep(1500);
         const tab = await call(async (ids) => (await chrome.tabs.query({})).find(x => !ids.includes(x.id)), before);
-        check('A domain opens the Inspector on this tab, filtered to that host', !!tab && /shield\.html\?tab=\d+&host=securepubads\.g\.doubleclick\.net#inspector$/.test(tab.url), tab && tab.url);
+        check('A domain opens the Inspector on this tab, filtered to that host', !!tab && !!clicked && /\.(test|com|net)$/.test(clicked)
+            && new RegExp(`shield\\.html\\?tab=\\d+&host=${clicked.replace(/\./g, '\\.')}#inspector$`).test(tab.url), { url: tab && tab.url, clicked });
         if (tab) await call((id) => chrome.tabs.remove(id), tab.id);
     }
     check('The four actions open their pages', opened.join() === 'shield.html#statistics,shield.html#sites,shield.html#lists,shield.html#overview', opened);

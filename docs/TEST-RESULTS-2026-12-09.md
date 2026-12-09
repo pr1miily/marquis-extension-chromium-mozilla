@@ -97,6 +97,18 @@ The first runs on GitHub's runners found three problems that this computer did n
    rules not yet back, one second after the change (the suite waited a fixed second). The three rule checks now wait
    until the rules settle, at most 10 s; the expected rules are the same.
 
+The full manual run (`workflow_dispatch`, `full=true`, run 48259837996): Chrome 26 passed (`e2e_join` skipped: no
+FFmpeg on the runner), Firefox 26 passed, Edge 24 of 26:
+
+- Edge `e2e_capture_all`: the `.exe` and `.msi` were captured (one job each, category Programs) but stayed "active":
+  Edge's SmartScreen holds installers from an unknown site until the person keeps them. My Downloads showed them as
+  downloading, which was wrong. The browser's `danger` state is now kept on the job and shown as "Held by the
+  browser's safety check"; the check accepts completed or held-and-reported.
+- Edge `popup_real`: "No horizontal overflow" failed. The check now names the elements that reach past the window.
+- Locally, Firefox `popup_real` failed twice in one run: `ib.adnxs.com` received as many requests as doubleclick and
+  was listed first. Both orders satisfy "most requests first"; the checks now test that rule and open the Inspector
+  for the row actually clicked.
+
 ## Shield on real sites (`live_shield.mjs`, real network)
 
 20 sites: DuckDuckGo, Bing, Pinterest, Reddit, eBay, Walmart, The Guardian, CNN, Dailymotion, Vimeo, Notion, Slack,

@@ -30,7 +30,7 @@
         const recent = [...act, ...all.filter(j => j.status !== 'active').sort((a, b) => (b.completedAt || b.createdAt) - (a.completedAt || a.createdAt))].slice(0, 4);
         const item = (j) => {
             const p = j.size ? Math.min(100, Math.floor((j.received / j.size) * 100)) : null;
-            const status = { active: [C.fmtSpeed(j.speed), p != null ? `${p}%` : C.fmtBytes(j.received)].filter(Boolean).join(' · '), queued: 'Waiting', paused: 'Paused', completed: 'Done',
+            const status = { active: j.safetyHold ? 'Held by the browser\'s safety check' : [C.fmtSpeed(j.speed), p != null ? `${p}%` : C.fmtBytes(j.received)].filter(Boolean).join(' · '), queued: 'Waiting', paused: 'Paused', completed: 'Done',
                 failed: j.error ? `Failed: ${j.error.message}` : 'Failed', canceled: 'Cancelled', scheduled: 'Scheduled' }[j.status];
             return h('li', null, h('span', { class: 'mdl-file-icon' }, icon(j.status === 'completed' ? 'bi-check2' : j.status === 'failed' ? 'bi-exclamation-triangle' : 'bi-download')),
                 h('span', { class: 'mdl-name-text' }, h('span', { class: 'mdl-file', title: j.filename, text: j.filename }), h('span', { class: 'mdl-sub', text: status }),
