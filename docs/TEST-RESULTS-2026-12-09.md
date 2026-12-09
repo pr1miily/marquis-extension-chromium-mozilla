@@ -67,9 +67,10 @@ suite's own totals, all passed).
    protocol timeout (the browser was launched but never connected; the user's own Firefox was open at the time).
    Run again on its own right after: 15/15. Counted as an environment failure, not a Marquis defect.
 
-Edge: not tested. Every Edge suite stopped at installing the extension: "Loading of unpacked extensions is disabled by
-the administrator" (a policy on this computer). Only the two self-test pages, which need no extension, ran in Edge.
-The CI's weekly full run includes Edge on GitHub's runners, where no such policy is set; it has not run yet.
+Edge, on this computer: not tested. Every Edge suite stopped at installing the extension: "Loading of unpacked
+extensions is disabled by the administrator" (a policy on this computer). Only the two self-test pages, which need no
+extension, ran in Edge here. Edge was tested on GitHub's runners instead (see GitHub Actions below): all 26 suites
+passed in full run 48355341961.
 
 Errors collected by the harness: Marquis' own pages, every suite, every browser: none. Marquis' worker (Chrome, a full
 run of all 25 suites with `MARQUIS_WATCH_WORKER=1`): no exception and no unhandled rejection. In that mode DevTools
@@ -119,6 +120,9 @@ FFmpeg on the runner), Firefox 26 passed, Edge 24 of 26:
 - The push run of the same commit (48347746779) failed Chrome `e2e_command_center` (empty picker, no Home tiles)
   while the full run passed it twice: the suite paused a fixed 1.5 s after loading the popup page and the busy runner
   had not filled it yet. It now waits for the picker and the Home tiles (up to 15 s).
+- Fourth full run (48355341961, commit af893ac): Chrome 26 passed (1 skipped: `e2e_join`, no FFmpeg on the runner),
+  Firefox 26 passed, Edge 26 passed. The push run of that commit (48355340720): checks, engine, Chrome 11 and
+  Firefox 11 required suites passed.
 - Locally, Firefox `popup_real` failed twice in one run: `ib.adnxs.com` received as many requests as doubleclick and
   was listed first. Both orders satisfy "most requests first"; the checks now test that rule and open the Inspector
   for the row actually clicked.
