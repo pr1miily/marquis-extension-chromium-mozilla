@@ -104,7 +104,15 @@ FFmpeg on the runner), Firefox 26 passed, Edge 24 of 26:
   Edge's SmartScreen holds installers from an unknown site until the person keeps them. My Downloads showed them as
   downloading, which was wrong. The browser's `danger` state is now kept on the job and shown as "Held by the
   browser's safety check"; the check accepts completed or held-and-reported.
-- Edge `popup_real`: "No horizontal overflow" failed. The check now names the elements that reach past the window.
+- Edge `popup_real`: "No horizontal overflow" failed. The second full run (48265843634) named the cause: the popup
+  body is 600px wide, Edge fits a popup inside the browser window and gave it 530px, so the right of the header was
+  cut off (a half-screen Edge window on a laptop would do the same). The popup now takes the width it is given when
+  that is under 600px; Chrome and Firefox still give it 600px, which a Chrome check now guards.
+- Edge `e2e_grabber` (second full run): "No cookies sent with any crawl request" listed
+  `/bloomfilterfiles/ExpandedDomainsFilterGlobal.json`, Edge's own tracking-prevention download, which the test
+  server answers because every host points at it. The check now counts only requests to the test sites (`*.test`),
+  the only hosts the crawl visits. The same run: Edge `e2e_capture_all` passed with the safety-hold change; Chrome 26
+  passed (1 skipped, no FFmpeg), Firefox 26 passed.
 - Locally, Firefox `popup_real` failed twice in one run: `ib.adnxs.com` received as many requests as doubleclick and
   was listed first. Both orders satisfy "most requests first"; the checks now test that rule and open the Inspector
   for the row actually clicked.

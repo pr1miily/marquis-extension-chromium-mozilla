@@ -5,6 +5,16 @@ document.addEventListener("DOMContentLoaded", async function () {
     // floating panel instead of the browser's native list; the <select> elements stay as the data source.
     MarquisFloat.enhanceAll(document);
 
+    // The popup is 600px wide, but Edge fits a popup inside the browser window: in a narrow window (a half-screen
+    // window on a laptop) it gets less and the right of the header was cut off. Take the width given instead.
+    // Under 320px the browser is still sizing the popup (it starts tiny and grows to its content): leave it.
+    const fitPopupWidth = () => {
+        const w = window.innerWidth;
+        document.body.style.width = w >= 320 && w < 600 ? `${w}px` : '';
+    };
+    window.addEventListener('resize', fitPopupWidth);
+    fitPopupWidth();
+
     // ==========================================
     // 🎨 THEME ENGINE (Google Sync + Dock Sync)
     // ==========================================

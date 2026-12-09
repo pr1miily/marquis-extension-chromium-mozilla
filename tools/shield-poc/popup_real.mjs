@@ -85,7 +85,7 @@ try {
         const r = w.document.getElementById('shieldPopup');
         return { host: r.querySelector('.shd-title')?.textContent, state: r.querySelector('.shd-state')?.textContent,
             count: Number(r.querySelector('.shd-count-value')?.textContent.replace(/\D/g, '')), siteSwitch: !!r.querySelector('#shieldSite'),
-            overflowX: w.document.documentElement.scrollWidth > w.innerWidth, undefinedText: /undefined|null/.test(r.textContent),
+            width: w.innerWidth, overflowX: w.document.documentElement.scrollWidth > w.innerWidth, undefinedText: /undefined|null/.test(r.textContent),
             // Which elements reach past the window, if any (a failure in another browser names them)
             wide: w.document.documentElement.scrollWidth > w.innerWidth ? { scrollWidth: w.document.documentElement.scrollWidth, innerWidth: w.innerWidth,
                 clientWidth: w.document.documentElement.clientWidth, past: [...w.document.querySelectorAll('body *')].filter(e => e.getClientRects().length && e.getBoundingClientRect().right > w.innerWidth + 0.5)
@@ -93,6 +93,8 @@ try {
     });
     check('Popup shows the active tab, its state and what was blocked on it', shown.host === 'news.test' && /up for this site/.test(shown.state) && shown.count >= 1 && shown.siteSwitch, shown);
     check('No horizontal overflow and no stray text', !shown.overflowX && !shown.undefinedText, shown);
+    // Chrome gives a popup the width it asks for: narrowing to the width given (for Edge) must not leave it narrower
+    if (which === 'chrome') check('Popup keeps its full 600px width when the browser gives it', shown.width === 600, shown.width);
     const blocked = () => ev((w) => {
         const r = w.document.getElementById('shieldPopup');
         return { count: Number(r.querySelector('.shd-count-value')?.textContent.replace(/\D/g, '')),

@@ -30,7 +30,9 @@ const SITE = {
     '/list.html': page(Array.from({ length: 12 }, (_, i) => `<a href="/p${i}.html">p${i}</a>`).join(' ')),
 };
 const t = await start(which, (u, req, res) => {
-    if (req.headers.cookie) cookies.push(u.pathname);
+    // Only the test sites (*.test) are crawled: a browser's own requests to its vendor (Edge fetches
+    // /bloomfilterfiles/... for its tracking prevention) also land here and are not crawl requests.
+    if (req.headers.cookie && u.hostname.endsWith('.test')) cookies.push(u.pathname);
     // robots.txt answer classes (RFC 9309) on their own hosts: 404 = no rules, 500 / dropped = unreachable
     if (u.pathname === '/robots.txt' && u.hostname === 'r404.test') { res.statusCode = 404; res.end('none'); return; }
     if (u.pathname === '/robots.txt' && u.hostname === 'r500.test') { res.statusCode = 503; res.end('busy'); return; }
