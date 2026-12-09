@@ -25,7 +25,7 @@ for (const f of pages) {
     if (!ok) failed++;
     console.log(`${ok ? 'PASS' : 'FAIL'} ${f}  ${summary}${errors.length ? '  page errors: ' + JSON.stringify(errors.slice(0, 3)) : ''}`);
     // The failing checks themselves (both pages keep their results in window.__mqResults)
-    if (!ok) for (const r of await page.evaluate(() => (window.__mqResults || []).filter(x => !x.ok).map(x => `${x.name}: ${String(x.detail).slice(0, 300)}`)).catch(() => [])) console.log(`    ${r}`);
+    if (!ok) for (const r of await page.evaluate(() => (window.__mqResults || []).filter(x => !x.ok).map(x => `${x.name}: ${String(x.detail).slice(0, 300)}`)).catch(() => [])) console.log(`FAIL   ${r}`);
     await page.close();
 }
 await browser.close();
