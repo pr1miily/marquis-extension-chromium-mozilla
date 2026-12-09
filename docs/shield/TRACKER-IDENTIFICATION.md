@@ -41,6 +41,11 @@ monitor was added.
 
 - Hosts missing from the AdGuard data, including first-party subdomains used for tracking (CNAME cloaking) and
   random subdomains on shared CDNs or cloud hosting.
+- First-party tracking: a blocked host on the page's own site (same registrable domain) is marked "part of this site"
+  in the popup, the Inspector and the site report. That is a confirmed fact about the address, not a finding that it
+  tracks. Such a host can be an alias (CNAME) for a tracker's servers; Marquis does not resolve names, so it cannot
+  confirm or name the service behind it and leaves it "Unknown service". Resolving it would need the Firefox-only
+  `dns` permission (Chrome has no such API); it is not requested.
 - Fingerprinting: AdGuard records almost none; Marquis adds only documented fingerprinting services (Fingerprint) in
   `tools/shield/tracker_overrides.json`. Fingerprinting done by a site's own scripts is not visible as a host.
 - On Firefox a likely block is an aborted request (`NS_ERROR_ABORT`) on a host that an enabled Shield list blocks;
@@ -174,7 +179,7 @@ Rules:
 - Analytics, diagnostics, security, infrastructure and consent are never shown as advertising, even when an ad list
   blocks them. `tests/shield.selftest.js` checks this against the shipped data.
 - A host with no service is "Unknown service" in every view (popup row, Inspector, grouping), with the list next to
-  it ("Unknown service · Privacy filters").
+  it ("Unknown service · Privacy filters"), and "part of this site" when the host is on the page's own site.
 - The popup groups domains by purpose. Row tooltips add "Blocked by: <list>". The Inspector has a Purpose column
   and names the list in its hints.
 

@@ -848,26 +848,31 @@ const DownloadService = (() => {
         const pid = String(id || '').replace(/[^a-z0-9_]/gi, '');
         const rec = await DownloadStore.get('projects', pid).catch(() => null);
         const when = rec && grabberNext(rec.schedule);
-        if (when) chrome.alarms.create(`sg_${pid}`, { when }); else await chrome.alarms.clear(`sg_${pid}`);
+        if (when) await chrome.alarms.create(`sg_${pid}`, { when }); else await chrome.alarms.clear(`sg_${pid}`);
         return { ok: true, next: when || null };
     }
     async function onGrabberAlarm(alarm) {
         const id = alarm.name.slice(3);
         const rec = await DownloadStore.get('projects', id).catch(() => null);
         if (!rec || !rec.schedule) return;
+        const once = rec.schedule.mode === 'once';
+        // A daily run sets the next one before it starts: a run that cannot open its page must not end the schedule.
+        if (!once) await grabberSchedule(id);
         const url = chrome.runtime.getURL(`download_manager.html#site-run=${id}`);
         const [open] = await chrome.tabs.query({ url: `${chrome.runtime.getURL('download_manager.html')}*` }).catch(() => []);
         if (open) await chrome.tabs.update(open.id, { url }); else await chrome.tabs.create({ url, active: false });
-        if (rec.schedule.mode === 'once') { rec.schedule = null; await DownloadStore.put('projects', rec); }
-        await grabberSchedule(id);
+        if (once) { rec.schedule = null; await DownloadStore.put('projects', rec); await grabberSchedule(id); }
     }
     async function onAlarm(alarm) {
         const m = /^dlq_(start|stop)_(.+)$/.exec(alarm.name);
         if (!m) return;
-        await load();
-        if (S.queues.some(q => q.id === m[2] && q.schedule && q.schedule.enabled)) await queueRun(m[2], m[1] === 'start');
-        await chrome.alarms.clear(alarm.name);
-        await syncSchedule();
+        try {
+            await load();
+            if (S.queues.some(q => q.id === m[2] && q.schedule && q.schedule.enabled)) await queueRun(m[2], m[1] === 'start');
+        } finally { // the next start or stop is set even when this one failed
+            await chrome.alarms.clear(alarm.name);
+            await syncSchedule();
+        }
     }
 
     // Context menus and the floating-button script follow the settings and the downloads permission (see capture

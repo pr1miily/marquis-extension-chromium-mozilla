@@ -1,0 +1,136 @@
+# Quality checks for every change to main. Nothing here uses the network beyond installing tools, and nothing
+# is published: the extension is built and tested, never uploaded to a store.
+#   checks    Node self-tests, both builds, package checks (Linux)
+#   engine    Marquis Download Engine build and its tests (Windows: the engine uses Windows APIs)
+#   browsers  the required browser suites in Chrome and Firefox (Windows runner: the test server listens on 443)
+#   full      every deterministic browser suite in Chrome, Firefox and Edge, with the engine (manual or weekly)
+# Run the same checks locally: see "Tests" in README.md. Real-website checks are in compat.yml, not here.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Also run every browser suite in Chrome, Firefox and Edge
+        type: boolean
+        default: false
+  schedule:
+    - cron: '17 4 * * 1' # Mondays: the full browser run, to catch browser updates
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PUPPETEER_CORE: puppeteer-core@25.19.0 # the version tools/shield-poc/package.json pins
+
+jobs:
+  checks:
+    name: Self-tests and package checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Node self-tests
+        run: node tools/ci/selftests.mjs
+      - name: Build Chrome, Firefox and the feedback page
+        run: node tools/build.js chrome firefox pages
+      - name: Package checks
+        run: node tools/ci/validate.mjs
+      - name: The build changes no tracked file
+        run: git diff --exit-code
+
+  engine:
+    name: Download engine
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the engine
+        run: dotnet build native/engine -c Release -o dist/native/engine
+      - name: Engine tests
+        run: node native/test/engine_test.mjs
+
+  browsers:
+    name: Browser suites (${{ matrix.browser }})
+    needs: checks
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome, firefox]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the test driver
+        run: npm install --no-save --no-package-lock --no-audit --no-fund "$PUPPETEER_CORE"
+      - name: Build
+        run: node tools/build.js chrome firefox pages
+      - name: Required browser suites
+        run: node tools/ci/e2e.mjs --set required ${{ matrix.browser }}
+      - name: Keep the results of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.browser }}
+          path: tools/shield-poc/result_*.json
+          retention-days: 14
+
+  full:
+    name: All browser suites (${{ matrix.browser }})
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full)
+    needs: checks
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome, firefox, edge]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install the test driver
+        run: npm install --no-save --no-package-lock --no-audit --no-fund "$PUPPETEER_CORE"
+      - name: Build the extension and the engine
+        run: |
+          node tools/build.js chrome firefox pages
+          dotnet build native/engine -c Release -o dist/native/engine
+      - name: All browser suites
+        run: node tools/ci/e2e.mjs --set full ${{ matrix.browser }}
+      - name: Keep the results of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-full-${{ matrix.browser }}
+          path: tools/shield-poc/result_*.json
+          retention-days: 14

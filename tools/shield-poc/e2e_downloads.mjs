@@ -14,13 +14,16 @@ fs.mkdirSync(DIR, { recursive: true });
 const t = await start(which, fileRoute, { grant: ['downloads'], downloadDir: DIR });
 const { check } = t;
 const F = 'https://files.test:8766/files';
-const dl = (msg) => t.call((m) => chrome.runtime.sendMessage({ action: 'dl', ...m }), msg);
+// A message sent just as the test stops the worker (the restart check) can stay unanswered: Chrome drops it with the
+// worker. Give up on it after 10 s, so the wait below asks again instead of hanging until the protocol timeout.
+const dl = (msg) => t.call((m) => Promise.race([chrome.runtime.sendMessage({ action: 'dl', ...m }),
+    new Promise((_, no) => setTimeout(() => no(new Error('no answer from the worker in 10 s')), 10000))]), msg);
 const jobs = async () => (await dl({ op: 'snapshot' })).jobs;
 const job = async (id) => (await jobs()).find(j => j.id === id);
 async function until(id, pred, ms = 20000) {
     const end = Date.now() + ms;
     let j;
-    while (Date.now() < end) { j = await job(id); if (j && pred(j)) return j; await sleep(250); }
+    while (Date.now() < end) { j = await job(id).catch(() => null); if (j && pred(j)) return j; await sleep(250); }
     return j;
 }
 const onDisk = (name) => { const p = path.join(DIR, name); return fs.existsSync(p) ? sha256(fs.readFileSync(p)) : null; };

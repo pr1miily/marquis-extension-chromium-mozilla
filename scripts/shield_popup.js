@@ -63,10 +63,10 @@
         const more = res && res.more ? '+' : '';
         const plural = (v, one, many) => `${n(v)} ${v === 1 ? one : many}`;
         const domainRow = (d) => h('li', null, h('button', { type: 'button', class: 'shd-domain', onclick: () => openPage('inspector', tab.id, d.host),
-            title: [d.host, d.service && d.service.company, ShieldCore.listLabel(d.category) && `Blocked by: ${ShieldCore.listLabel(d.category)}`, 'Show its requests in the Inspector'].filter(Boolean).join('\n') },
+            title: [d.host, d.service && d.service.company, d.firstParty && 'Part of this site', ShieldCore.listLabel(d.category) && `Blocked by: ${ShieldCore.listLabel(d.category)}`, 'Show its requests in the Inspector'].filter(Boolean).join('\n') },
             h('span', { class: 'shd-domain-text' },
                 h('span', { class: 'shd-domain-name', text: d.service ? d.service.name : d.host }),
-                h('span', { class: 'shd-domain-host', text: d.service ? d.host : ['Unknown service', ShieldCore.listLabel(d.category)].filter(Boolean).join(' · ') })),
+                h('span', { class: 'shd-domain-host', text: d.service ? d.host : ['Unknown service', d.firstParty && 'part of this site', ShieldCore.listLabel(d.category)].filter(Boolean).join(' · ') })),
             h('span', { class: 'shd-domain-n', text: n(d.n), 'aria-label': plural(d.n, 'request', 'requests') })));
         // One closed section per purpose (its header names it, so the rows do not), most requests first. A host the
         // tracker data does not know goes under "Unknown service", its row naming the filters that blocked it.

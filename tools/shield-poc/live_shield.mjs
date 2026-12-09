@@ -9,10 +9,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
+import { browserPath } from './harness.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const EXES = { chrome: 'C:/Program Files/Google/Chrome/Application/chrome.exe', brave: 'C:/Program Files/BraveSoftware/Brave-Browser/Application/brave.exe',
-    firefox: 'C:/Program Files/Mozilla Firefox/firefox.exe' };
+const EXES = new Proxy({}, { get: (_, w) => browserPath(w) });
 const FF_UUID = '6f1d0c52-3a59-4e0b-9a51-2f0c5e7d9b11';
 const which = process.argv[2] || 'chrome', ff = which === 'firefox';
 const only = process.env.ONLY ? process.env.ONLY.split(',') : null;

@@ -167,7 +167,8 @@ try {
     const ran = await until(async () => (await dl({ op: 'snapshot' })).jobs.find(j => /new-report\.pdf/.test(j.url) && j.source === 'grabber'), 45000);
     const recAfter = await t.call(async (id) => new Promise(r => { const q = indexedDB.open('marquis-downloads'); q.onsuccess = () => { const s = q.result.transaction('projects').objectStore('projects').get(id); s.onsuccess = () => r(s.result); }; }), sid);
     check('Scheduled run: the page opens, crawls again and adds only the new file found', !!ran && (await dl({ op: 'snapshot' })).jobs.filter(j => j.source === 'grabber').length === 1 && recAfter.runs === (rec.runs || 0) + 1, { ran: ran && ran.url, runs: recAfter && recAfter.runs });
-    check('Scheduled run: the daily alarm is set again', (await t.call(async () => (await chrome.alarms.getAll()).some(a => a.name.startsWith('sg_') && a.scheduledTime > Date.now() + 60000))));
+    const after = await t.call(async () => (await chrome.alarms.getAll()).map(a => ({ name: a.name, at: a.scheduledTime })));
+    check('Scheduled run: the daily alarm is set again', after.some(a => a.name.startsWith('sg_') && a.at > Date.now() + 60000), { now: Date.now(), alarms: after });
 
     check('No script errors', errors.length === 0, errors);
 } catch (e) {

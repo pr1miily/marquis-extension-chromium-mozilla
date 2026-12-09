@@ -11,12 +11,20 @@ import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const EXES = {
+// Browser programs: MARQUIS_<NAME>_PATH (e.g. MARQUIS_CHROME_PATH) wins, else the usual install path on this system.
+const DEFAULT_EXES = process.platform === 'win32' ? {
     chrome: 'C:/Program Files/Google/Chrome/Application/chrome.exe',
     brave: 'C:/Program Files/BraveSoftware/Brave-Browser/Application/brave.exe',
     edge: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
     firefox: 'C:/Program Files/Mozilla Firefox/firefox.exe',
-};
+} : process.platform === 'darwin' ? {
+    chrome: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    brave: '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+    edge: '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    firefox: '/Applications/Firefox.app/Contents/MacOS/firefox',
+} : { chrome: '/usr/bin/google-chrome', brave: '/usr/bin/brave-browser', edge: '/usr/bin/microsoft-edge', firefox: '/usr/bin/firefox' };
+export const browserPath = (which) => process.env[`MARQUIS_${String(which).toUpperCase()}_PATH`] || DEFAULT_EXES[which];
+const EXES = new Proxy({}, { get: (_, which) => browserPath(which) });
 const FF_UUID = '6f1d0c52-3a59-4e0b-9a51-2f0c5e7d9b11';
 export const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
@@ -84,6 +92,31 @@ export async function start(which, route, opts = {}) {
     }
     const id = await browser.installExtension(extDir);
     const base = which === 'firefox' ? `moz-extension://${FF_UUID}` : `chrome-extension://${id}`;
+    // Diagnostics: uncaught exceptions and unhandled rejections thrown by Marquis code (its worker, its pages, its
+    // content scripts) while a suite runs. Errors of the test pages themselves are not counted.
+    const extErrors = [];
+    let closing = false; // errors raised by the browser closing at the end are not the extension's
+    const ours = (text) => text.includes(base) || text.includes('-extension://');
+    const note = (where, text) => { if (!closing && extErrors.length < 200) extErrors.push(`${where}: ${String(text).slice(0, 400)}`); };
+    const watchPage = (p) => {
+        p.on('pageerror', (e) => { const s = `${e && e.message}\n${e && e.stack || ''}`; if (p.url().startsWith(base) || ours(s)) note(`page ${p.url().slice(0, 80)}`, s); });
+    };
+    // The worker (Chromium) only with MARQUIS_WATCH_WORKER=1: watching it attaches DevTools, and Chrome does not stop a
+    // worker that DevTools is attached to, so the checks that stop the worker (e2e_downloads, e2e_players,
+    // e2e_hardening) cannot pass while it is watched. Run a full pass with it to look for worker errors.
+    const watchWorker = async (t) => {
+        if (process.env.MARQUIS_WATCH_WORKER !== '1') return;
+        try {
+            const s = await t.createCDPSession();
+            s.on('Runtime.exceptionThrown', ({ exceptionDetails: d }) => note('worker', `${d.text} ${d.exception && d.exception.description || ''}`));
+            await s.send('Runtime.enable');
+        } catch { /* the worker stopped before it could be watched */ }
+    };
+    browser.on('targetcreated', async (t) => {
+        if (t.type() === 'page') { const p = await t.page().catch(() => null); if (p) watchPage(p); }
+        else if (which !== 'firefox' && t.type() === 'service_worker' && t.url().startsWith(base)) watchWorker(t);
+    });
+    for (const t of browser.targets()) if (which !== 'firefox' && t.type() === 'service_worker' && t.url().startsWith(base)) watchWorker(t);
     await sleep(2500); // onInstalled work (Focus + Shield sync)
 
     // Firefox (BiDi) never reports a navigation to a moz-extension page as finished, though the page loads:
@@ -115,9 +148,15 @@ export async function start(which, route, opts = {}) {
             console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail !== undefined ? '  ' + JSON.stringify(detail) : ''}`);
         },
         async finish(label) {
+            closing = true;
             await browser.close();
             servers.forEach(s => s.close());
             fs.writeFileSync(path.join(HERE, `result_${label}_${which}.json`), JSON.stringify(results, null, 1));
+            if (extErrors.length) {
+                console.log(`Marquis errors during this run (${extErrors.length}):`);
+                for (const e of extErrors.slice(0, 20)) console.log('  ' + e.replace(/\s+/g, ' ').slice(0, 300));
+            }
+            fs.writeFileSync(path.join(HERE, `result_${label}_${which}.errors.json`), JSON.stringify(extErrors, null, 1));
             const failed = results.filter(r => !r.ok).length;
             console.log(`${which}: ${results.length - failed}/${results.length} passed`);
             process.exitCode = failed ? 1 : 0;

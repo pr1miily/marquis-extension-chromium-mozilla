@@ -9,6 +9,7 @@ import http from 'node:http';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
+import { browserPath } from './harness.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DLL = path.resolve(HERE, '../../dist/native/engine/MarquisDownloadEngine.dll');
@@ -25,7 +26,7 @@ let failed = 0, total = 0;
 const check = (name, ok, info) => { total++; if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}`, info === undefined ? '' : JSON.stringify(info)); };
 const files = { '/page.html': Buffer.from('<!doctype html><title>media</title>') }, U = 'http://127.0.0.1:8795';
 const server = http.createServer((req, res) => { const b = files[req.url.split('?')[0]]; if (!b) { res.statusCode = 404; return res.end(); } res.setHeader('content-length', b.length); if (req.url.endsWith('.webm')) res.setHeader('content-type', 'video/webm'); res.end(b); }).listen(8795);
-const browser = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
+const browser = await puppeteer.launch({ executablePath: browserPath('chrome'), headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
 try {
     const page = await browser.newPage();
     await page.goto(`${U}/page.html`);

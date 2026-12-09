@@ -63,3 +63,20 @@ Every download in My Downloads says who moves its bytes:
 
 Not done, by design: DRM-protected media (Encrypted Media Extensions) is not captured or decrypted. Pages behind
 paywalls or sign-ins are not fetched with borrowed credentials. No site gets its own download code.
+
+## Checks and CI
+
+| Layer | Where | Runs |
+|-------|-------|------|
+| Node self-tests (`tests/*.selftest.js`, `.mjs`) | `tools/ci/selftests.mjs` | every push and pull request (Linux) |
+| Builds and package checks | `tools/build.js`, `tools/ci/validate.mjs` | every push and pull request (Linux) |
+| Download engine and its tests | `native/engine`, `native/test/engine_test.mjs` | every push and pull request (Windows: the engine uses Windows APIs) |
+| Required browser suites | `tools/ci/e2e.mjs --set required` | every push and pull request, Chrome and Firefox (Windows) |
+| All deterministic browser suites | `tools/ci/e2e.mjs --set full` | weekly and on request, Chrome, Firefox and Edge, with the engine |
+| Real websites | `tools/shield-poc/live_shield.mjs`, uninstall page check | weekly and on request (`compat.yml`), never blocking |
+
+The browser suites serve every website from a local test server: the browser is told that all names resolve to
+127.0.0.1, so a test never reaches the real site of the name it uses. Each run also collects exceptions and unhandled
+rejections thrown by Marquis' own pages and worker (`result_<suite>_<browser>.errors.json`). Brave is not installed on
+GitHub's runners: it is checked locally only. A failed suite is not retried; a skipped suite (no engine, no FFmpeg)
+is reported as skipped.

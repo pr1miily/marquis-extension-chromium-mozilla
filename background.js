@@ -1041,6 +1041,7 @@ function flushShieldEvents() {
                 h ||= tally.hosts[e.host] = { n: 0, u: 0, listId: null, category: null, service: ShieldCore.serviceOf(db, e.host) };
                 if (e.basis === 'unattributed') h.u++;
                 else { h.n++; h.listId ||= e.listId; h.category ||= e.category; }
+                if (e.thirdParty === false) h.firstParty = true; // the page's own site (same registrable domain): where first-party tracking hides
                 h.kind = ShieldCore.purposeOf(h.service); // purpose; the list category stays in h.category
             }
             await chrome.storage.session.set({ [key]: [...events.reverse(), ...list].slice(0, SHIELD_INSPECT_MAX), [countKey]: attributed, [hostsKey]: tally });

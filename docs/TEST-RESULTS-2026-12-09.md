@@ -1,9 +1,13 @@
 # Test results, 2026-12-09
 
-Version 4.0.41927, after `node tools/build.js chrome firefox` and
+Version 4.0.41927, after `node tools/build.js chrome firefox pages` and
 `dotnet build native/engine -c Release -o dist/native/engine`. Windows 11, Chrome, Brave and Firefox (release
-channels installed on this computer), headless, driven by puppeteer-core. Each browser suite ran on its own: they
-share the harness ports.
+channels installed on this computer), headless, driven by puppeteer-core. The browser suites ran one at a time through
+`node tools/ci/e2e.mjs --set full chrome firefox brave edge` (they share the harness ports); no suite was retried.
+
+Second run of the day, after the reliability pass: schedules that survive a failed run, "part of this site" for
+blocked hosts on the page's own site, CI workflows, package checks, and the harness's error collection. The first
+run's notes are kept below where they still apply.
 
 Changes covered by this run: one tool registry for the popup and the Command Center, the uninstall feedback page
 hosted on GitHub Pages, brand wording, Shield purpose and list kept apart (with Marquis purpose corrections), and files
@@ -11,18 +15,24 @@ a page makes in memory (`blob:`) captured into My Downloads.
 
 ## Node self-tests
 
-All pass: `background`, `download_core`, `media_mux`, `mse_hook`, `seo_crawler`, `shield`, `shield_content`,
-`shield_custom`, `tool_registry`, `url_list` (`tests/*.selftest.js`) and `scriptlets` (`tests/scriptlets.selftest.mjs`).
+`node tools/ci/selftests.mjs`: 11 passed, 0 failed: `background`, `download_core`, `media_mux`, `mse_hook`,
+`seo_crawler`, `shield`, `shield_content`, `shield_custom`, `tool_registry`, `url_list` (`tests/*.selftest.js`) and
+`scriptlets` (`tests/scriptlets.selftest.mjs`).
+
+Package checks: `node tools/ci/validate.mjs` on `dist/chrome`, `dist/firefox` and `dist/pages`: all passed. The
+uninstall page (`CONFIG.UNINSTALL_URL`) answered 200.
 
 Download engine: `node native/test/engine_test.mjs` all passed. `node tools/shield-poc/e2e_join.mjs` (engine joins
 WebM video and audio with Playwright's FFmpeg) 6/6.
 
 ## Self-test pages
 
-| Page | Chrome | Brave | Firefox |
-| --- | --- | --- | --- |
-| `tests/mq_float.selftest.html` | 29/29 | 29/29 | 29/29 |
-| `tests/safe_html.selftest.html` | 12/12 | 12/12 | 12/12 |
+`tools/shield-poc/selftest_pages.mjs` opens both pages; each must show "all N passed".
+
+| Page | Chrome | Brave | Firefox | Edge |
+| --- | --- | --- | --- | --- |
+| `tests/mq_float.selftest.html` | 29/29 | 29/29 | 29/29 | 29/29 |
+| `tests/safe_html.selftest.html` | 12/12 | 12/12 | 12/12 | 12/12 |
 
 ## Browser suites (`tools/shield-poc`)
 
@@ -33,23 +43,41 @@ WebM video and audio with Playwright's FFmpeg) 6/6.
 | `e2e_capture_all` | every kind of browser download captured once; `blob:` files listed and browser-managed; `data:` files left to the browser; filters; engine takeover fallback | 29/29 | 29/29 | 29/29 |
 | `e2e_downloads` | My Downloads core | 22/22 | 22/22 | 21/21 |
 | `e2e_downloads_capture` | capture rules | 19/19 | 19/19 | 19/19 |
-| `e2e_downloads_ui` | list, menus, Properties, dialogs | 44/44 (2) | 44/44 | 44/44 |
-| `e2e_grabber`, `e2e_v2_grabber` | Find Website Files | 27/27, 28/28 | 27/27, 28/28 | 27/27, 28/28 (3) |
+| `e2e_downloads_ui` | list, menus, Properties, dialogs | 44/44 | 44/44 | 44/44 |
+| `e2e_grabber`, `e2e_v2_grabber` | Find Website Files | 27/27, 28/28 | 27/27, 28/28 | 27/27, 28/28 (2) |
 | `e2e_v2`, `e2e_v2_native`, `e2e_native` | queues, schedules, the engine | 44/44, 25/25, 12/12 | 44/44, 25/25, 12/12 | 44/44, 25/25, 12/12 |
 | `e2e_media`, `e2e_mse`, `e2e_players`, `e2e_video` | page videos, MediaSource and Blob capture, players, video filters | 23, 40, 46, 36 (all) | 23, 40, 46, 36 (all) | 23, 40, 45, 36 (all) |
-| `e2e_stage2` to `e2e_stage8` | Shield: Focus Mode, filtering, sites, video, Inspector, repair/picker, UI | 18, 25, 18, 16, 14, 15, 7 (all) | 18, 25, 18, 16, 14, 15, 7 (all) | 18, 26, 18, 16, 14, 15, 7 (all) |
+| `e2e_stage2` to `e2e_stage8` | Shield: Focus Mode, filtering, sites, video, Inspector, repair/picker, UI | 18, 25, 18, 16, 14, 15, 7 (all) | 18, 25, 18, 16, 14, 15, 7 (all) | 18, 26, 18, 16, 14, 15 (3), 7 (all) |
 | `e2e_shield2`, `e2e_hardening` | Shield 2.0, hardening | 28/28, 15/15 | 28/28, 15/15 | 27/27, 10/10 |
 | `popup_real` | Shield popup counts, purpose sections, live update | 25/25 | 25/25 | 25/25 |
+| `e2e_join` | the engine joins WebM video and audio (Playwright's FFmpeg), Chrome plays the result | 6/6 | not run | not run |
 
 Check counts differ between browsers where a suite skips what a browser does not have (the numbers are each
 suite's own totals, all passed).
 
 1. Firefox: the dock's buttons sit in a closed shadow root and Firefox has no CDP to reach them, so the three dock
    button checks are skipped there. The dock itself, its launcher and on/off are checked.
-2. Chrome `e2e_downloads_ui` was run again after the "Copy page address" label change: 44/44.
-3. Firefox `e2e_v2_grabber` failed "Scheduled run: the daily alarm is set again" once in the full run and passed 28/28
-   in two runs right after. No code it uses changed (only the `site_grabber.html` title), so this is timing; the
-   flaky check is named here.
+2. Firefox `e2e_v2_grabber`, "Scheduled run: the daily alarm is set again", failed once in the first run. The
+   worker set the next daily alarm only after the scheduled run's page had opened (`tabs.update` of an open My
+   Downloads tab to a new `#site-run` address); when that call is slow or fails, the run still happens through the
+   page and the schedule ends. This is the likely cause; it was not reproduced. The next alarm is now set before the
+   page opens (a one-time schedule is still cleared after), and the check prints the alarms it found when it fails.
+   28/28 in this run.
+3. Firefox `e2e_stage7` did not start in the full run: Firefox did not answer the driver's `session.new` within the
+   protocol timeout (the browser was launched but never connected; the user's own Firefox was open at the time).
+   Run again on its own right after: 15/15. Counted as an environment failure, not a Marquis defect.
+
+Edge: not tested. Every Edge suite stopped at installing the extension: "Loading of unpacked extensions is disabled by
+the administrator" (a policy on this computer). Only the two self-test pages, which need no extension, ran in Edge.
+The CI's weekly full run includes Edge on GitHub's runners, where no such policy is set; it has not run yet.
+
+Errors collected by the harness: Marquis' own pages, every suite, every browser: none. Marquis' worker (Chrome, a full
+run of all 25 suites with `MARQUIS_WATCH_WORKER=1`): no exception and no unhandled rejection. In that mode DevTools
+stays attached to the worker and Chrome will not stop it, so the three checks that stop the worker failed
+(`e2e_downloads` "Worker stopped mid-download", `e2e_players` "After the extension was stopped", `e2e_hardening`
+"Badge restart"); the steps after them then failed or did not run. They pass with the mode off (this run). A probe confirmed the collection
+works: a thrown error and a rejected promise planted in the worker, and an error planted in an extension page, were
+all reported.
 
 ## Shield on real sites (`live_shield.mjs`, real network)
 

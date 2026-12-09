@@ -722,6 +722,12 @@ const ids = (list, lo, hi) => list.filter(r => r.id >= lo && r.id <= hi);
         r = await send({ action: 'shieldInspect', tabId: 7 });
         check('inspector: the log keeps the newest 200, the totals keep counting', r.events.length === 200 && r.cap === 200 && r.total === 260
             && dom(r, 'securepubads.g.doubleclick.net').n === 253);
+        fire(9, 'https://metrics.news.test/m.js'); // the page's own site (news.test): first party, still not named
+        fire(9, 'https://ads.unknown.test/c.js');
+        await wait(1300);
+        r = await send({ action: 'shieldInspect', tabId: 9 });
+        check('inspector: a host of the page\'s own site is marked as part of it; a third party is not', dom(r, 'metrics.news.test').firstParty === true
+            && dom(r, 'metrics.news.test').service === null && !dom(r, 'ads.unknown.test').firstParty, r.domains);
         for (let i = 0; i < 1005; i++) fire(8, `https://x${i}.doubleclick.net/a.js`);
         await wait(1500);
         r = await send({ action: 'shieldInspect', tabId: 8 });

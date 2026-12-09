@@ -390,7 +390,7 @@
         const show = (host) => h('button', { type: 'button', class: 'shd-link p-0 text-start', title: 'Show its requests', onclick: () => { inspectFilter = host; groupHosts = false; render(); } },
             service(host) ? service(host).name : host);
         const rows = groupHosts
-            ? domains.filter(d => match(d.host)).map(d => [h('div', null, show(d.host), h('div', { class: 'shd-row-hint shd-cell-host', text: d.service ? d.host : 'Unknown service' })),
+            ? domains.filter(d => match(d.host)).map(d => [h('div', null, show(d.host), h('div', { class: 'shd-row-hint shd-cell-host', text: d.service ? d.host : ['Unknown service', d.firstParty && 'part of this site'].filter(Boolean).join(' · ') })),
                 h('div', null, n(d.n), d.u > 0 && h('div', { class: 'shd-row-hint', text: `+${n(d.u)} not traced to Shield` })),
                 h('div', null, listName(d.listId) || 'No Shield list', h('div', { class: 'shd-row-hint', text: [ShieldCore.listLabel(d.category), d.service && d.service.company].filter(Boolean).join(' · ') })), kind(d.kind)])
             : events.map(e => [h('span', { class: 'text-nowrap', text: new Date(e.at).toLocaleTimeString() }),
@@ -416,7 +416,7 @@
                 Object.values(BASIS).map(t => row('bi-info-circle', t)),
                 row('bi-info-circle', 'Blocked: the browser reported that an extension blocked the request (Chrome-based browsers).'),
                 row('bi-info-circle', 'Stopped: Firefox reported the request as aborted. Shield counts it only when one of its lists or rules accounts for it.'),
-                row('bi-info-circle', 'Service and category: matched on this device against a database that ships with Marquis (AdGuard companies database). Hosts it does not know show "Unknown service" and the purpose of the list that blocked them.')),
+                row('bi-info-circle', 'Service and category: matched on this device against a database that ships with Marquis (AdGuard companies database). Hosts it does not know show "Unknown service" with the list that blocked them; nothing is guessed. A host of the page\'s own site ("part of this site") may still track you: such addresses can point to a tracker\'s servers (CNAME cloaking), which an address alone cannot show.')),
             !res.exact && panel('Exact attribution', 'Asks the browser which rule matched. It needs one more permission, which the browser describes as reading your browsing history; nothing leaves this device.',
                 btn('Allow exact attribution', async () => { await chrome.permissions.request({ permissions: ['declarativeNetRequestFeedback'] }); render(); }, 'btn-outline-secondary', 'bi-key')),
         ];
@@ -449,7 +449,7 @@
                     btn('Try for 30 minutes', () => ShieldCore.repairSite(info.site, s.kind, { hosts: s.hosts, minutes: 30 }), i ? 'btn-outline-secondary' : 'btn-primary'), s.why))
                     : body(empty('Nothing to suggest for this page.'))),
             panel('What Shield blocked here', info.evidence.scriptletLists.length ? `Anti-adblock fixes here come from: ${info.evidence.scriptletLists.join(', ')}.` : null, null,
-                table(['Host', 'Requests', 'Lists'], info.evidence.blocked.map(b => [h('span', { class: 'shd-mono', text: b.host + (b.firstParty ? ' (this site)' : '') }), n(b.count), b.lists.map(listName).join(', ')]),
+                table(['Host', 'Requests', 'Lists'], info.evidence.blocked.map(b => [h('span', { class: 'shd-mono', text: b.host + (b.firstParty ? ' (part of this site)' : '') }), n(b.count), b.lists.map(listName).join(', ')]),
                     'Nothing blocked on this page since it loaded. Reload the page and look again.')),
             panel('Hide an element yourself', 'Point at the element on the page, click it, then Save. Saved elements are listed under Advanced and can be removed. In a private window the picker works when the browser allows Marquis there; what you hide is saved as a normal filter and also applies in regular windows.',
                 btn('Pick an element', async () => { const r = await chrome.runtime.sendMessage({ action: 'shieldPickerStart', tabId: inspectTab }); if (r && r.ok) chrome.tabs.update(inspectTab, { active: true }); }, 'btn-outline-secondary', 'bi-cursor')),

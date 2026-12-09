@@ -1,0 +1,58 @@
+# Real-website checks. They depend on sites Marquis does not control (content, bot checks for data-centre
+# addresses, outages), so they never gate a change: run them by hand or let the weekly run report.
+#   shield        tools/shield-poc/live_shield.mjs: 20 public sites, blocked requests, identification, badge count
+#   feedback-page CONFIG.UNINSTALL_URL answers 200
+name: Real-website compatibility
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 5 * * 3' # Wednesdays
+
+permissions:
+  contents: read
+
+env:
+  PUPPETEER_CORE: puppeteer-core@25.19.0
+
+jobs:
+  shield:
+    name: Shield on real sites (${{ matrix.browser }})
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome, firefox]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the test driver
+        run: npm install --no-save --no-package-lock --no-audit --no-fund "$PUPPETEER_CORE"
+      - name: Build
+        run: node tools/build.js chrome firefox
+      - name: Visit the sites
+        run: node tools/shield-poc/live_shield.mjs ${{ matrix.browser }} | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-shield-${{ matrix.browser }}
+          path: tools/shield-poc/live_shield_*.json
+          retention-days: 30
+
+  feedback-page:
+    name: Uninstall feedback page
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: CONFIG.UNINSTALL_URL answers
+        run: |
+          url=$(grep -oE 'UNINSTALL_URL: *"[^"]+"' config.js | sed -E 's/.*"([^"]+)"/\1/')
+          echo "Checking $url"
+          curl -fsSL -o /dev/null -w '%{http_code}\n' "$url"

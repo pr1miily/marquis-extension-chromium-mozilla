@@ -33,8 +33,10 @@ The listener existed, but four things stopped almost every download from reachin
   ("Captured from your browser"). A job whose name arrives late is filed again under the right category.
 - One job per browser download: Marquis' own downloads (in flight or listed) and downloads a job already follows are skipped,
   so nothing is fetched twice and there is one progress row and one file.
-- Private windows are never captured. YouTube is never captured. Downloads a page makes from its own memory (`blob:`,
-  `data:`) stay with the browser and are not listed (see Limitations).
+- Private windows are never captured. YouTube is never captured. A file a page builds in its memory and saves through a
+  `blob:` link is listed as "Made on page" with the page's address (the `blob:` address is never stored); the browser
+  saves it and Marquis does not fetch it again. A `data:` file is listed only when the browser reports the page it came
+  from, which Chrome, Brave and Firefox do not: such files are saved by the browser and not listed (see Limitations).
 - Settings: "Automatically capture browser downloads" (on/off), "Let Marquis Download Engine take over" (shown when the
   engine is connected), file types, size limits, excluded sites and addresses. Turning capture on or off by hand records the
   decision (`asked`), so it is never overwritten.
@@ -187,7 +189,10 @@ Screenshots of the capture list and dialog (collecting, complete, failed) in all
 
 - Mode A downloads are the browser's: Marquis lists and controls them through the browser; it does not replace the
   browser's download system. Firefox gives extensions only the final address after a redirect.
-- Downloads a page builds itself (`blob:`, `data:` links, e.g. some "Export" buttons) are not listed.
+- A file a page builds itself is listed for `blob:` links ("Made on page"; Try again cannot rebuild it and says so). A
+  `data:` link is saved by the browser but not listed: no browser reports the page it came from, and Marquis does not
+  guess it. This is different from a video whose whole file sits in the page's memory as a Blob: that one is read from
+  the player and joined by Marquis (Section 2).
 - Stream capture needs the user to play the video to its end in its tab; parts skipped are missing and the file is not saved.
 - Only fragmented MP4 (one or two SourceBuffers) and single-SourceBuffer WebM are joined; MPEG-TS through Media Source,
   two WebM SourceBuffers, live streams, DRM and encrypted media are refused with the reason. Capture holds at most 768 MB.

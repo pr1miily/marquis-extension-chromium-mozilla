@@ -15,6 +15,11 @@ browser (no engine takeover), and Try again explains instead of fetching; the `b
 are listed only when the browser reports their page, which Chrome, Brave and Firefox do not. Who manages each kind of download:
 [../ARCHITECTURE.md](../ARCHITECTURE.md). Tested by step 15 of `e2e_capture_all.mjs` and `tests/download_core.selftest.js`.
 
+**2026-12-09, reliability pass:** schedules survive a failed run: a daily Site Grabber schedule sets its next run before
+the run opens its page, and a queue's start or stop time is set again even when that run failed (`download_service.js`,
+`onGrabberAlarm`, `onAlarm`). CI (`.github/workflows/ci.yml`) runs the self-tests, package checks, the engine and the
+required browser suites; see "Tests" in the README.
+
 ## Repository
 
 - On `main`: 1.0 is `ac96f09`, 2.0 is `2971133`, 2.1 is `aeb2eba` (player recognition, video control, right-click

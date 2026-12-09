@@ -134,25 +134,53 @@ the build stops if `background.js` imports a file that the Firefox manifest does
 
 ## Tests
 
-Open the `.html` files in `tests/` directly in Chrome or Firefox (`file://`); each page runs its checks and
-shows a pass/fail summary:
+GitHub Actions runs the checks on every push and pull request to `main` (`.github/workflows/ci.yml`): the Node
+self-tests, the Chrome and Firefox builds, the package checks, the download engine and its tests, and the required
+browser suites in Chrome and Firefox. Every deterministic browser suite in Chrome, Firefox and Edge runs weekly or on
+request (Actions > CI > Run workflow > "Also run every browser suite"). Checks on real websites are separate
+(`.github/workflows/compat.yml`, weekly or on request) and never block a change: they depend on sites Marquis
+does not control.
 
-- `tests/mq_float.selftest.html`: floating menus and custom selects
-- `tests/safe_html.selftest.html`: HTML escaping and sanitizing
+The same checks on your computer (Node 22+; Windows for the engine and the browser suites, which also need Chrome
+and Firefox installed and permission to listen on port 443):
 
-The `.js` self-tests run in Node: `node tests/background.selftest.js`, `node tests/url_list.selftest.js`,
-`node tests/seo_crawler.selftest.js`, `node tests/download_core.selftest.js`, `node tests/tool_registry.selftest.js`,
-`node tests/shield.selftest.js` and the other `tests/*.selftest.js` files.
+```
+node tools/ci/selftests.mjs
+node tools/build.js chrome firefox pages
+node tools/ci/validate.mjs
+dotnet build native/engine -c Release -o dist/native/engine
+node native/test/engine_test.mjs
+cd tools/shield-poc && npm install && cd ../..
+node tools/ci/e2e.mjs --set required chrome firefox
+node tools/ci/e2e.mjs --set full chrome firefox brave edge
+```
 
-Browser tests (puppeteer-core, `tools/shield-poc`, after `node tools/build.js`): `node e2e_downloads.mjs chrome`
-and the other `e2e_*.mjs` files, for `chrome`, `brave` or `firefox`. The engine: `node native/test/engine_test.mjs`
-(after building it, see `native/README.md`).
+- `tools/ci/selftests.mjs` runs every `tests/*.selftest.js` and `.mjs` in Node. `tests/mq_float.selftest.html` and
+  `tests/safe_html.selftest.html` run in a browser page (`tools/shield-poc/selftest_pages.mjs`, part of the browser suites).
+- `tools/ci/validate.mjs` checks the built packages: manifests, every referenced file, no development files, personal
+  paths or keys, store zip = folder, a strict page CSP, every permission explained below, an https uninstall page.
+- `tools/ci/e2e.mjs` runs the browser suites of `tools/shield-poc` one at a time (they share ports 8765, 8766 and 443).
+  A failed suite is not retried. Browser programs are found in their usual place; `MARQUIS_CHROME_PATH` (and
+  `_FIREFOX_`, `_BRAVE_`, `_EDGE_`) point elsewhere. Suites that need the engine or FFmpeg are reported as skipped
+  when those are missing, never as passed. `--clean` removes the test profiles afterwards.
+- Every suite lists exceptions and unhandled rejections from Marquis' own pages (`result_<suite>_<browser>.errors.json`).
+  `MARQUIS_WATCH_WORKER=1` adds the worker (Chromium); DevTools then stays attached to it, so the three checks that stop
+  the worker (in `e2e_downloads`, `e2e_players`, `e2e_hardening`) fail in that mode.
+- Single suites: `node tools/shield-poc/e2e_downloads.mjs chrome` (or `firefox`, `brave`, `edge`).
+- Real sites: `node tools/shield-poc/live_shield.mjs chrome`.
+
+The latest recorded results are in [docs/TEST-RESULTS-2026-12-09.md](docs/TEST-RESULTS-2026-12-09.md).
 
 ## Permissions
 
 | Permission | Used for |
 |---|---|
-| `<all_urls>`, `tabs`, `scripting`, `activeTab` | Page tools (SEO, QA, highlighter, CSS inspector, capture) and the floating dock |
+| `<all_urls>`, `http://*/*`, `https://*/*`, `tabs`, `scripting`, `activeTab` | Page tools (SEO, QA, highlighter, CSS inspector, capture), the floating dock and Shield's page filters (the three host entries cover the same web pages; Firefox lists only `<all_urls>`) |
+| `webRequest` | Marquis Shield: sees which requests the browser blocked or stopped (nothing is blocked through it), to count them per page and name the service |
+| `declarativeNetRequestFeedback` (optional) | Marquis Shield: names the exact filter that blocked a request (Chrome `getMatchedRules`, Firefox `testMatchOutcome`) |
+| `privacy` (optional) | Marquis Shield privacy settings: block third-party cookies; in Firefox also reject all cookies and "resist fingerprinting" |
+| `contentSettings` (optional, Chromium only) | Marquis Shield per-site JavaScript and cookie settings |
+| `browsingData` (optional) | Marquis Shield "forget this site": removes the site's cookies and stored data when you ask |
 | `storage`, `unlimitedStorage` | Settings, boards, notes and workspaces; captures and recordings in IndexedDB |
 | `tabGroups`, `windows` | Workspace Manager |
 | `declarativeNetRequest` | Focus Mode site blocking and the Device Simulator |
