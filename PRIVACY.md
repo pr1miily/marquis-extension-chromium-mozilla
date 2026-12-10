@@ -1,6 +1,6 @@
 # Marquis of Meow'An: Privacy Policy
 
-_Effective: December 1, 2026._ This is the same policy shown inside the extension (popup footer → Privacy Policy).
+_Effective: December 10, 2026._ This is the same policy shown inside the extension (popup footer → Privacy Policy).
 
 ## 1. Marquis's Vow of Discretion
 
@@ -64,7 +64,10 @@ These services are contacted only when you use the tool named:
 - **SEO Audit**: Google's favicon service receives the domain of the page you audit.
 - **License**: *gumroad.com* receives your license key when you activate or re-check it.
 - **Feedback**: *web3forms.com* receives your message, your email if you give it, your browser's user agent and
-  the extension version.
+  the extension version. In Firefox the user agent and version are sent only if you allow Marquis "technical and
+  interaction data" (when you install it, or later in `about:addons`).
+- **SEO Spider**: only the website you enter is crawled, by your browser, as a signed-out visitor (no cookies),
+  and robots.txt is always followed; like any visit, the site sees your IP address.
 - **Support**: the *ko-fi.com* page loads only when you open "A bowl of milk?".
 - **Marquis Shield subscriptions**: only if you add a filter-list address yourself, Shield downloads that list
   from the address you entered, when you add it and once a day. The request carries no cookies and no data of
@@ -84,6 +87,32 @@ only if you fill in the form and press Send does web3forms.com receive what you 
 
 Marquis uses no trackers, no analytics and no telemetry. Your workflow remains entirely undisturbed and
 unmonitored.
+
+## 5. What the Browser Stores Are Told
+
+The stores ask every extension which kinds of data leave the browser. Marquis answers from the list above, and only
+for data that leaves the browser because you used a tool; it never sells data, uses it for advertising or credit
+decisions, or uses it for anything but the tool you used.
+
+Firefox (shown when you install Marquis):
+
+- Authentication information: your license key (Gumroad); a site or proxy password you type for the Download
+  Engine goes only to the engine on this computer.
+- Personally identifying information: the email address you may add to feedback.
+- Personal communications: your feedback message.
+- Location: the weather city or GPS coordinates.
+- Browsing activity: the page address you analyze with PageSpeed, the domain whose icon the SEO Audit shows, and
+  the download addresses handed to the Download Engine on this computer.
+- Website content: the image or PDF you send to the Text Extractor (for example a capture of a page).
+- Search terms: the word you look up in the Dictionary and the place you search in Weather.
+- Technical and interaction data (optional, off unless you allow it): your browser's user agent and the
+  extension version, with feedback.
+
+Chrome Web Store: personally identifiable information (feedback email), authentication information (license key),
+personal communications (feedback message), location (weather), web history (the page address for PageSpeed and the
+domain for the SEO Audit icon) and website content (Text Extractor images and PDFs). Health, financial and payment
+information and user activity are not collected. The Chrome Web Store has no category for search words; they are
+listed above.
 
 ## Contact
 

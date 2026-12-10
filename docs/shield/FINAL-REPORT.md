@@ -1,5 +1,9 @@
 # Marquis Shield — final report (Stage 9)
 
+Release status (2026-12-10): first shipped in version 4.0.41928, the release candidate recorded in
+[docs/TEST-RESULTS-2026-12-10.md](../TEST-RESULTS-2026-12-10.md); store submission is a manual step. The Firefox submission needs the
+source of the generated files (`scripts/shield_engine.js`, `scripts/shield_content.js`, `shield/`), built by `tools/shield`.
+
 2026-12-02. Committed and pushed in 4a3eb2e (not published to any store). Details for each point are in `docs/shield/STAGE1`…`STAGE8`; Shield 2.0 (Brave-style controls) is reported in `docs/shield/SHIELD2-REPORT.md`.
 Legend: **Done** (built and tested in real browsers), **Partial**, **Unsupported** (by design or browser limits), **Untested**.
 

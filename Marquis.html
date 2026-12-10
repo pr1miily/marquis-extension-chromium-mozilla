@@ -3607,7 +3607,8 @@
                         <li><strong>Device Simulator</strong>: Google PageSpeed Insights receives the page address you analyze (with your own API key, if you add one).</li>
                         <li><strong>SEO Audit</strong>: Google's favicon service receives the domain of the page you audit.</li>
                         <li><strong>License</strong>: <em>gumroad.com</em> receives your license key when you activate or re-check it.</li>
-                        <li><strong>Feedback</strong>: <em>web3forms.com</em> receives your message, your email if you give it, your browser's user agent and the extension version.</li>
+                        <li><strong>Feedback</strong>: <em>web3forms.com</em> receives your message, your email if you give it, your browser's user agent and the extension version. In Firefox the user agent and version are sent only if you allow Marquis "technical and interaction data" (when you install it, or later in about:addons).</li>
+                        <li><strong>SEO Spider</strong>: only the website you enter is crawled, by your browser, as a signed-out visitor (no cookies), and robots.txt is always followed; like any visit, the site sees your IP address.</li>
                         <li><strong>Support</strong>: the <em>ko-fi.com</em> page loads only when you open "A bowl of milk?".</li>
                         <li><strong>Marquis Shield subscriptions</strong>: only if you add a filter-list address yourself, Shield downloads that list from the address you entered, when you add it and once a day. The request carries no cookies and no data of yours; like any download, the site sees your IP address. Built-in lists are never downloaded.</li>
                         <li><strong>My Downloads</strong>: only the websites whose files you download, or that you scan for files, videos or audio, are contacted, by your browser or by the engine on this computer. Before a download starts, Marquis may ask that site for the file's size and type once, read the last part of a ZIP file to list its contents (when you ask), or read a stream's playlist to show its qualities (when you ask). Website scans (including an offline copy and a scan you scheduled) and these checks send no cookies, and scans follow robots.txt; like any download, the site sees your IP address. A proxy you set for the engine sees the engine's downloads.</li>
@@ -3616,6 +3617,21 @@
 
                     <h6 class="fw-bold text-body mb-2 mt-3">4. Analytics & Tracking</h6>
                     <p>Marquis uses no trackers, no analytics and no telemetry. Your workflow remains entirely undisturbed and unmonitored.</p>
+
+                    <h6 class="fw-bold text-body mb-2 mt-3">5. What the Browser Stores Are Told</h6>
+                    <p>The stores ask every extension which kinds of data leave the browser. Marquis answers from the list above, and only for data that leaves the browser because you used a tool; it never sells data, uses it for advertising or credit decisions, or uses it for anything but the tool you used.</p>
+                    <p>Firefox (shown when you install Marquis):</p>
+                    <ul class="ps-3 mb-2">
+                        <li><strong>Authentication information</strong>: your license key (Gumroad); a site or proxy password you type for the Download Engine goes only to the engine on this computer.</li>
+                        <li><strong>Personally identifying information</strong>: the email address you may add to feedback.</li>
+                        <li><strong>Personal communications</strong>: your feedback message.</li>
+                        <li><strong>Location</strong>: the weather city or GPS coordinates.</li>
+                        <li><strong>Browsing activity</strong>: the page address you analyze with PageSpeed, the domain whose icon the SEO Audit shows, and the download addresses handed to the Download Engine on this computer.</li>
+                        <li><strong>Website content</strong>: the image or PDF you send to the Text Extractor (for example a capture of a page).</li>
+                        <li><strong>Search terms</strong>: the word you look up in the Dictionary and the place you search in Weather.</li>
+                        <li><strong>Technical and interaction data</strong> (optional, off unless you allow it): your browser's user agent and the extension version, with feedback.</li>
+                    </ul>
+                    <p>Chrome Web Store: personally identifiable information (feedback email), authentication information (license key), personal communications (feedback message), location (weather), web history (the page address for PageSpeed and the domain for the SEO Audit icon) and website content (Text Extractor images and PDFs). Health, financial and payment information and user activity are not collected. The Chrome Web Store has no category for search words; they are listed above.</p>
                 </div>
                 <div class="modal-footer py-2 px-3 bg-body border-top border-secondary-subtle">
                     <button type="button" class="btn btn-sm btn-primary fw-bold rounded-pill px-3 shadow-sm" data-bs-dismiss="modal">I Understand</button>

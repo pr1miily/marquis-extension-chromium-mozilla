@@ -1,5 +1,9 @@
 # Marquis Download Manager: final report
 
+Release status (2026-12-10): first shipped in version 4.0.41928, the release candidate recorded in
+[docs/TEST-RESULTS-2026-12-10.md](../TEST-RESULTS-2026-12-10.md); store submission is a manual step. Since then, "Open" and the engine's Connect ask for
+their permission first in the click, as Firefox requires.
+
 Version 1.0 is commit `ac96f09`, 2.0 is `2971133`; 2.1, `aeb2eba`, brought player recognition, the video control
 and the Site Grabber into one application. The commit after it renamed what people see (Site Grabber is "Find Website Files",
 and so on: see the table in the continuation state); this report keeps the names used in the code. What is left to do:

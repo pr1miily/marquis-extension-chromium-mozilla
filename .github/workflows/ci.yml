@@ -1,6 +1,6 @@
 # Quality checks for every change to main. Nothing here uses the network beyond installing tools, and nothing
 # is published: the extension is built and tested, never uploaded to a store.
-#   checks    Node self-tests, both builds, package checks (Linux)
+#   checks    Node self-tests, both builds, package checks, Mozilla's add-on linter (Linux)
 #   engine    Marquis Download Engine build and its tests (Windows: the engine uses Windows APIs)
 #   browsers  the required browser suites in Chrome and Firefox (Windows runner: the test server listens on 443)
 #   full      every deterministic browser suite in Chrome, Firefox and Edge, with the engine (manual or weekly)
@@ -47,6 +47,8 @@ jobs:
         run: node tools/build.js chrome firefox pages
       - name: Package checks
         run: node tools/ci/validate.mjs
+      - name: Mozilla's add-on linter on the Firefox package (fails on errors; warnings are listed)
+        run: npx --yes addons-linter@10.17.0 "dist/marquis-firefox-$(node -p "require('./manifest.json').version").zip"
       - name: The build changes no tracked file
         run: git diff --exit-code
 

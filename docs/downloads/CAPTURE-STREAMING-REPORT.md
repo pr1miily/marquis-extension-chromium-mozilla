@@ -1,7 +1,7 @@
 # My Downloads: automatic capture, engine takeover and stream capture (2026-12-08)
 
 The report the spec "Marquis My Downloads — Automatic Download Capture, Download Management, and Streaming Support" asks
-for. Nothing is committed. Names: "My Downloads" is the Download Manager, "Videos & Audio" is the media panel, "Download
+for. Committed in `e5497b8` (2026-12-09); first shipped in 4.0.41928. Names: "My Downloads" is the Download Manager, "Videos & Audio" is the media panel, "Download
 engine" is the native engine (see CONTINUATION-STATE.md for the old names in the code).
 
 ## 1. Why downloads were not captured

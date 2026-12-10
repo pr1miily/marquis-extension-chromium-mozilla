@@ -260,9 +260,8 @@ function initCalculator() {
         if (!stdExpr) return;
         try {
             const expr = stdExpr.replace(/×/g, '*').replace(/÷/g, '/');
-            const result = typeof math !== 'undefined'
-                ? String(math.evaluate(expr))
-                : String(Function('"use strict"; return (' + expr + ')')());
+            // math.js only: the extension's CSP blocks eval and Function, so a fallback could never run.
+            const result = String(math.evaluate(expr));
 
             if (!isFinite(Number(result))) throw new Error('Not finite');
             pushHistory(stdExpr + ' =', result);

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Marquis of Meow'An",
-  "version": "4.0.41927",
+  "version": "4.0.41928",
   "description": "Notes, tasks, screen capture, downloads, an ad and tracker shield and web tools in one private, local-first browser workspace.",
   "permissions": [
     "activeTab",

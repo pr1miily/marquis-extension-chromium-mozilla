@@ -1,7 +1,7 @@
 # Marquis of Meow'An: architecture notes
 
 Short notes on the parts that several features share. Names and voice: [BRAND.md](BRAND.md). Shield:
-[shield/](shield/). My Downloads: [downloads/](downloads/). Test results: [TEST-RESULTS-2026-12-09.md](TEST-RESULTS-2026-12-09.md).
+[shield/](shield/). My Downloads: [downloads/](downloads/). Test results: [TEST-RESULTS-2026-12-10.md](TEST-RESULTS-2026-12-10.md).
 
 ## One tool registry
 
@@ -39,8 +39,9 @@ Licensing is unchanged: the tools are free, and the Command Center dock as a who
 - Publish: `.github/workflows/uninstall-feedback-pages.yml` builds `dist/pages` and deploys it to GitHub Pages on a
   push to `main` that touches the page, or by hand (workflow_dispatch).
 - URL: `https://pr1miily.github.io/marquis-extension-chromium-mozilla/uninstall-feedback/`, set in
-  `config.js` (`CONFIG.UNINSTALL_URL`). The earlier page (`https://pr1miily.github.io/marquis-feedback/`) stays up
-  for versions that still point to it.
+  `config.js` (`CONFIG.UNINSTALL_URL`). The earlier page (`https://pr1miily.github.io/marquis-feedback/`), which 4.0.41927
+  and older open, answers 404 since GitHub Pages was turned off for that repository (checked 2026-12-10); turning it
+  back on there, or redirecting it, is a manual step outside this repository.
 - Privacy: the page loads only its own files (its CSP allows only itself, plus form posts to Web3Forms). Nothing is
   sent unless the person types feedback and presses Send. Then Web3Forms receives what they typed and, if they gave
   one, their email. The extension adds no browser details, settings, history or uninstall reason.

@@ -292,6 +292,15 @@ try {
         { jobs: (await jobs()).map(j => [j.filename, j.status]), disk: [disk, onDisk()], popAfter });
     const nav = await page.evaluate(() => document.body.innerText);
     check('My Downloads still leads to Videos & Audio and Find Website Files', /Videos & Audio/.test(nav) && /Scan Website/.test(nav) && /Found Files/.test(nav));
+    if (which === 'firefox') { // Firefox accepts permissions.request only before the click handler's first await
+        const o = await add('open-me.pdf?size=900');
+        await until(async () => (await jobs()).find(j => j.id === o)?.status === 'completed');
+        const mgr = await openExt('/download_manager.html', errors);
+        await mgr.click('button[aria-label="Open file"]');
+        await sleep(2000);
+        const note = await mgr.evaluate(() => { const n = document.getElementById('dmNotice'); return n && !n.hidden ? n.innerText : ''; });
+        check('Open file asks for "downloads.open" from the click (no "user input handler" refusal)', !/user input handler|not allowed/i.test(note), note);
+    }
     check('No script errors on the pages', errors.length === 0, errors);
 } catch (e) {
     check('harness', false, String(e && e.stack || e));

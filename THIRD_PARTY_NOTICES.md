@@ -14,7 +14,8 @@ header stripped, so this file carries the attribution for them.
 | diff-match-patch | `scripts/diffchecker.min.js` | not recorded in the file | Apache-2.0 | Google Inc. — https://github.com/google/diff-match-patch |
 | jsPDF | `scripts/jspdf.umd.min.js` | 2.5.1 | MIT (and the licenses of its bundled modules, listed in the file header) | James Hall, yWorks GmbH and contributors — https://github.com/parallax/jsPDF |
 | Ghostery adblocker (`@ghostery/adblocker`, `-content`, `-extended-selectors`, `@ghostery/url-parser`) | `scripts/shield_engine.js`, `scripts/shield_content.js` | 2.20.3 (url-parser 1.3.1) | MPL-2.0 | Ghostery GmbH — https://github.com/ghostery/adblocker (unmodified; the bundled source files are available there at that version) |
-| tldts-experimental | `scripts/shield_engine.js` | 7.6.4 | MIT | Rémi Berson — https://github.com/remusao/tldts |
+| tldts-experimental | `scripts/shield_engine.js`, `scripts/shield_content.js` | 7.6.4 | MIT | Rémi Berson — https://github.com/remusao/tldts |
+| parsel (extended by Ghostery inside `@ghostery/adblocker-extended-selectors`) | `scripts/shield_content.js` | as resolved by Ghostery 2.20.3 | MIT | Lea Verou — https://github.com/LeaVerou/parsel (license header kept in the file) |
 | @remusao/smaz, small, guess-url-type (Ghostery dependencies) | `scripts/shield_engine.js` | as resolved by Ghostery 2.20.3 | MIT | Rémi Berson — https://github.com/remusao |
 
 Apache-2.0 components require that a copy of the Apache License 2.0 accompanies redistributed copies:

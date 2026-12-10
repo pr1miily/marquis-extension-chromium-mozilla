@@ -1,5 +1,8 @@
 # Marquis Shield 2.0 — Brave-style controls: audit and implementation report
 
+Release status (2026-12-10): first shipped in version 4.0.41928, the release candidate recorded in
+[docs/TEST-RESULTS-2026-12-10.md](../TEST-RESULTS-2026-12-10.md); store submission is a manual step.
+
 2026-12-02. Baseline `4a3eb2e`. An enhancement of the existing Shield, not a rewrite: the Ghostery cosmetic engine, the
 DNR list pipeline, the DNR owner registry, Repair, Inspector, statistics and the `.shd-*` UI are reused.
 Legend: **Done** (built, and tested in real browsers on local fixture pages), **Partial**, **Unsupported** (the browser
@@ -153,7 +156,8 @@ What `e2e_shield2.mjs` checks, in the browser:
 - **Private-window picker untested,** because the test browsers cannot allow private access.
 - **Firefox `!#if` lines.** They are still resolved for Chromium.
 - **Remaining unsupported redirects:** `didomi-loader.js` (consent, which is excluded on purpose), `fingerprintjs2/3.js`, `google-analytics.js`, `gemius.js`, `prevent-*`, `noopvmap01.xml` and `3x2-transparent.png`.
-- **Release work:** version bump, AMO source submission for `tools/shield`, and Edge and Opera validation.
+- **Release work:** version bump, AMO source submission for `tools/shield`, and Edge and Opera validation. Done for 4.0.41928:
+  the version bump and Edge (GitHub runners). Still open: the AMO source submission (manual) and Opera.
 
 ## 11. Live-site manual checklist (not run)
 

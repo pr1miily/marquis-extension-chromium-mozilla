@@ -206,4 +206,4 @@ developer, education, government, banking and independent sites) with the real n
 usable, robot check, blocked requests against the toolbar badge, domains, identified, unknown (all must read
 "Unknown service") and hosts whose service is analytics, diagnostics, security or infrastructure but read as
 advertising. Results go to `live_shield_<browser>.json` (not committed: they name the hosts of live pages). The
-results of the 2026-12-09 run are in `docs/TEST-RESULTS-2026-12-09.md`.
+results of the 2026-12-09 run were in `docs/TEST-RESULTS-2026-12-09.md` (replaced by `docs/TEST-RESULTS-2026-12-10.md` for release 4.0.41928).

@@ -52,7 +52,7 @@ shared by the popup, the full-screen pages and the dock.
 
 | Browser | Minimum | Notes |
 |---|---|---|
-| Chrome, Edge, Brave, Opera (Chromium) | Chromium with Manifest V3 | Every feature |
+| Chrome, Edge, Brave, Opera (Chromium) | Chromium with Manifest V3 | Every feature (tested in Chrome, Edge and Brave; Opera is not tested) |
 | Firefox (desktop) | 140 | Same tools; the differences below come from Firefox's APIs |
 
 What works differently in Firefox:
@@ -97,7 +97,7 @@ A temporary add-on is removed when Firefox closes. After a code change, run the 
 ```
 node tools/build.js            # both targets (Node 22+, no dependencies)
 node tools/build.js firefox    # one target: chrome | firefox
-npx web-ext lint -s dist/firefox
+npx --yes addons-linter@10.17.0 dist/marquis-firefox-<version>.zip   # Mozilla's linter, as CI runs it
 ```
 
 Output goes to `dist/` (gitignored): `dist/chrome/` and `dist/firefox/` are loadable unpacked builds, and
@@ -128,7 +128,7 @@ the build stops if `background.js` imports a file that the Firefox manifest does
 | `uninstall-feedback/` | The voluntary feedback page opened after uninstall, published to GitHub Pages (`node tools/build.js pages`, `.github/workflows/uninstall-feedback-pages.yml`) |
 | `docs/ARCHITECTURE.md` | Tool registry, uninstall page hosting, who manages each kind of download |
 | `docs/BRAND.md` | Names (Marquis of Meow'An, Marquis), page titles and voice |
-| `docs/TEST-RESULTS-2026-12-09.md` | Latest results per browser |
+| `docs/TEST-RESULTS-2026-12-10.md` | Latest results per browser (release 4.0.41928) |
 | `docs/shield/` | Marquis Shield design record and reports; tracker identification and purpose rules in `TRACKER-IDENTIFICATION.md` |
 | `docs/downloads/` | Download Manager design record, final reports (1.0 and 2.0) and the 2.0 parity audit |
 
@@ -148,6 +148,7 @@ and Firefox installed and permission to listen on port 443):
 node tools/ci/selftests.mjs
 node tools/build.js chrome firefox pages
 node tools/ci/validate.mjs
+npx --yes addons-linter@10.17.0 dist/marquis-firefox-<version>.zip
 dotnet build native/engine -c Release -o dist/native/engine
 node native/test/engine_test.mjs
 cd tools/shield-poc && npm install && cd ../..
@@ -170,7 +171,7 @@ node tools/ci/e2e.mjs --set full chrome firefox brave edge
 - Single suites: `node tools/shield-poc/e2e_downloads.mjs chrome` (or `firefox`, `brave`, `edge`).
 - Real sites: `node tools/shield-poc/live_shield.mjs chrome`.
 
-The latest recorded results are in [docs/TEST-RESULTS-2026-12-09.md](docs/TEST-RESULTS-2026-12-09.md).
+The latest recorded results are in [docs/TEST-RESULTS-2026-12-10.md](docs/TEST-RESULTS-2026-12-10.md).
 
 ## Permissions
 
@@ -184,7 +185,7 @@ The latest recorded results are in [docs/TEST-RESULTS-2026-12-09.md](docs/TEST-R
 | `browsingData` (optional) | Marquis Shield "forget this site": removes the site's cookies and stored data when you ask |
 | `storage`, `unlimitedStorage` | Settings, boards, notes and workspaces; captures and recordings in IndexedDB |
 | `tabGroups`, `windows` | Workspace Manager |
-| `declarativeNetRequest` | Focus Mode site blocking and the Device Simulator |
+| `declarativeNetRequest` | Marquis Shield filtering and Website Blocklist, Focus Mode site blocking and the Device Simulator |
 | `alarms`, `notifications` | Focus timer, Kanban reminders, Keep Awake timer |
 | `power`, `offscreen` | Keep Awake (Chromium only) |
 | `webNavigation` | Device Simulator (frame list) |
@@ -195,17 +196,18 @@ The latest recorded results are in [docs/TEST-RESULTS-2026-12-09.md](docs/TEST-R
 | `downloads.open` (optional) | Open a finished file from My Downloads; asked for on the first Open |
 | `nativeMessaging` (optional) | Talk to the Marquis Download Engine on this computer; asked for on Connect |
 
-The Firefox build asks for the same permissions except `power`, `offscreen` and `windows`, which Firefox does
-not have. It also declares the data Marquis sends to outside services (Firefox shows this when you install):
-the license key, feedback text and email, weather location, OCR images, dictionary words, site domains for
-favicons and PageSpeed. Browser and version details for feedback are optional.
+The Firefox build asks for the same permissions except `power`, `offscreen`, `windows` and the optional
+`contentSettings`, which Firefox does not have. It also declares the data Marquis sends outside the browser
+(Firefox shows this when you install): the license key, feedback text and email, weather location, OCR images and
+PDFs, dictionary words and weather place searches, the page address for PageSpeed, the domain for the SEO Audit
+icon, and download addresses handed to the Download Engine on this computer. Browser and version details for
+feedback are optional. [PRIVACY.md](PRIVACY.md) section 5 lists each category for Firefox and the Chrome Web Store.
 
 ## Privacy
 
 Marquis has no server of its own and no analytics. Data stays in the browser (theme, weather unit and
 license key also follow Chrome Sync or Firefox Sync), except where a tool needs an outside service (weather, OCR,
-dictionary, PageSpeed, license check, feedback) and a small connection check behind the header's network
-indicator. The full list, with what each service receives, is in [PRIVACY.md](PRIVACY.md) (also shown in
+dictionary, PageSpeed, SEO Audit icons, license check, feedback). The full list, with what each service receives, is in [PRIVACY.md](PRIVACY.md) (also shown in
 the popup footer → Privacy Policy).
 
 ## Third-party software

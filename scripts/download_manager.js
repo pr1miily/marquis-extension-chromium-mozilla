@@ -222,7 +222,8 @@
     // Opening a file needs "downloads.open", asked for on the first click (the browser needs that click).
     async function openFile(j) {
         try {
-            if (!(await chrome.permissions.contains({ permissions: ['downloads.open'] })) && !(await chrome.permissions.request({ permissions: ['downloads.open'] }))) return flash('Opening files was not allowed.');
+            // Firefox accepts the request only before the handler's first await; granted already = true, no prompt.
+            if (!(await chrome.permissions.request({ permissions: ['downloads.open'] }))) return flash('Opening files was not allowed.');
             await chrome.downloads.open(j.browserId);
         } catch (e) { flash(e.message); }
     }
@@ -1270,7 +1271,8 @@
         const s = S.settings, set = (patch) => send('setSettings', { patch });
         const desc = 'An optional desktop app for Windows. It can download faster, limit the speed and run with the browser closed.';
         const connect = async () => {
-            if (!(await chrome.permissions.contains({ permissions: ['nativeMessaging'] })) && !(await chrome.permissions.request({ permissions: ['nativeMessaging'] }).catch(() => false))) return flash('Talking to the engine was not allowed.');
+            // Asked first in the click (Firefox refuses it after an await); granted already = true, no prompt.
+            if (!(await chrome.permissions.request({ permissions: ['nativeMessaging'] }).catch(() => false))) return flash('Talking to the engine was not allowed.');
             const r = await send('native', { cmd: 'connect' });
             if (!r.ok) flash(r.native && r.native.status === 'not-installed' ? 'The engine is not installed for this browser yet.' : ((r.native && r.native.error) || r.error || 'The engine did not answer.'));
             refresh();
