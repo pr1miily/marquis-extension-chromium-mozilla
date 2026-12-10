@@ -96,9 +96,18 @@ for the self-test pages exited at launch (code 0) while the computer's own Edge 
 also has the policy `NativeMessagingUserLevelHosts = 0` here, which blocks the engine's per-user registration in Edge
 on this computer. Edge is tested on GitHub's runners (below).
 
-## GitHub Actions
+## GitHub Actions (`.github/workflows/ci.yml`, commit d72e914)
 
-Recorded after the push of this candidate; see the section added below.
+GitHub-hosted runners: `ubuntu-latest` for the checks, `windows-latest` (image windows-2025-vs2026 20261129.326.1)
+for the engine and the browsers, with the browsers that image installs.
+
+- Push run 48536433767: success. Self-tests and package checks (including the new `addons-linter` step), the download
+  engine and its tests, and the 11 required browser suites in Chrome and in Firefox.
+- Full run 48536453012 (`workflow_dispatch`, full=true): success.
+  - Edge: 26 passed, 0 failed, 0 skipped (the same counts as Brave above; `e2e_downloads_ui` 47/47).
+  - Chrome: 26 passed, 0 failed, 1 skipped (`e2e_join`: no FFmpeg on the runner).
+  - Firefox: 26 passed, 0 failed, 0 skipped (`e2e_downloads_ui` 48/48 with the new "Open" check).
+- The commit that adds this section changes only this file; its own push run is listed in the release report.
 
 ## Not covered by this run
 
