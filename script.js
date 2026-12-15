@@ -121,7 +121,7 @@ document.addEventListener("DOMContentLoaded", async function () {
         seoSection:             ['scripts/seo_crawler.js', 'scripts/seo.js'],
         buoSection:             ['scripts/url_list.js', 'scripts/bulk-url.js'],
         downloadsSection:       ['scripts/url_list.js', 'scripts/download_core.js', 'scripts/page_ui.js', 'scripts/downloads_popup.js'],
-        toolkitSection:         ['scripts/math.min.js', 'scripts/calculator.js', 'scripts/toolkitSection.js'],
+        toolkitSection:         ['scripts/math.js', 'scripts/calculator.js', 'scripts/toolkitSection.js'],
         extractSection:         ['scripts/extractor.js'],
         highlighterSection:     ['scripts/highlighter.js'],
         designSection:          ['scripts/design_tools.js'],

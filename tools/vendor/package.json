@@ -1,0 +1,14 @@
+{
+  "name": "marquis-vendor-tools",
+  "private": true,
+  "description": "Builds the readable copies of math.js and jsPDF in scripts/. Nothing here ships except the files it writes.",
+  "type": "module",
+  "scripts": {
+    "build": "node build_vendor.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "jspdf": "2.5.1",
+    "mathjs": "14.2.1"
+  }
+}

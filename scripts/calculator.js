@@ -1,7 +1,7 @@
 // =============================================================================
 // MARQUIS — COMPUTE & CONVERSION ENGINE
 // Drives the #calculator tab-pane in the Developer Toolkit.
-// Depends on math.js (already loaded as scripts/math.min.js).
+// Depends on math.js (already loaded as scripts/math.js).
 // =============================================================================
 
 function initCalculator() {

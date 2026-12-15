@@ -259,7 +259,7 @@ action('downloadPdfBtn', async () => {
     if (!window.jspdf) {
         await new Promise((resolve, reject) => {
             const s = document.createElement('script');
-            s.src = 'scripts/jspdf.umd.min.js';
+            s.src = 'scripts/jspdf.umd.js';
             s.onload = resolve;
             s.onerror = () => reject(new Error('The PDF library failed to load.'));
             document.head.appendChild(s);
